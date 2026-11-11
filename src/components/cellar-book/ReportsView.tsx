@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { downloadCsv, money } from "@/lib/cellar-utils";
 import { productYields, salesWeeks } from "@/lib/cellar-sales";
-import type { CellarDocument, Product, StockCategory, WeeklyProductSale } from "@/lib/cellar-data";
+import type { CellarDocument, Product, StockCategory, StockTransfer, WeeklyProductSale } from "@/lib/cellar-data";
 import { toast } from "sonner";
 
 type ReportTab = "gross-profit" | "variance" | "deliveries";
@@ -126,7 +126,7 @@ function productTotals(rows: WeeklyProductSale[], products: Product[], categoryF
   });
 }
 
-function varianceTotals(rows: WeeklyProductSale[], products: Product[], categoryFilter: string): VarianceRow[] {
+function varianceTotals(rows: WeeklyProductSale[], products: Product[], categoryFilter: string, transfersInPeriod: StockTransfer[], selectedSiteIds: string[], useLiveClosing: boolean): VarianceRow[] {
   const productRows = productTotals(rows, products, categoryFilter);
   const weeksByProduct = new Map<string, WeeklyProductSale[]>();
   for (const row of rows) weeksByProduct.set(row.productId, [...(weeksByProduct.get(row.productId) ?? []), row]);
@@ -139,8 +139,11 @@ function varianceTotals(rows: WeeklyProductSale[], products: Product[], category
     const opening = sumBy(siteHistories, (siteHistory) => siteHistory[0]?.openingStock ?? 0);
     const deliveries = sumBy(history, (row) => row.deliveriesIn);
     const credits = sumBy(history, (row) => row.creditsOut);
-    const transfers = sumBy(history, (row) => row.transfers);
-    const closing = sumBy(siteHistories, (siteHistory) => siteHistory[siteHistory.length - 1]?.closingStock ?? 0);
+    const recordedTransfers = transfersInPeriod.filter((transfer) => transfer.productId === totals.product.id).reduce((sum, transfer) => sum + (selectedSiteIds.includes(transfer.toSiteId) ? transfer.quantity : 0) - (selectedSiteIds.includes(transfer.fromSiteId) ? transfer.quantity : 0), 0);
+    const transfers = sumBy(history, (row) => row.transfers) + recordedTransfers;
+    const closing = useLiveClosing
+      ? selectedSiteIds.reduce((sum, id) => sum + (totals.product.stock[id] ?? 0), 0)
+      : sumBy(siteHistories, (siteHistory) => siteHistory[siteHistory.length - 1]?.closingStock ?? 0);
     const actualUsage = Math.max(0, opening + deliveries + credits + transfers - closing);
     const yieldPerUnit = productYields[totals.product.id] ?? 1;
     const theoreticalUsage = totals.unitsSold / yieldPerUnit;
@@ -314,6 +317,8 @@ export default function ReportsView() {
   const siteIds = scopedSiteIds(role, data.sites, siteId);
   const weeks = scopedWeeks(period);
   const weekSet = new Set(weeks);
+  const transfersInPeriod = data.transfers.filter((transfer) => weekSet.has(mondayForDate(transfer.date)) && (siteIds.includes(transfer.fromSiteId) || siteIds.includes(transfer.toSiteId)));
+  const useLiveClosing = weekSet.has(mondayForDate(new Date().toISOString().slice(0, 10)));
   const allSalesRows = data.weeklySales.filter((row) => weekSet.has(row.weekStart) && siteIds.includes(row.siteId));
   const salesRows = allSalesRows.filter((row) => {
     const product = data.products.find((item) => item.id === row.productId);
@@ -321,7 +326,7 @@ export default function ReportsView() {
   });
   const categoriesSummary = categoryTotals(salesRows, data.products, categoryFilter);
   const productsSummary = productTotals(salesRows, data.products, categoryFilter);
-  const varianceRows = varianceTotals(salesRows, data.products, categoryFilter);
+  const varianceRows = varianceTotals(salesRows, data.products, categoryFilter, transfersInPeriod, siteIds, useLiveClosing);
   const totalSales = round(sumBy(categoriesSummary, (row) => row.sales));
   const totalCogs = round(sumBy(categoriesSummary, (row) => row.cogs));
   const totalGrossProfit = round(sumBy(categoriesSummary, (row) => row.grossProfit));

@@ -19,6 +19,7 @@ const permissions: Array<{ label: string; allowed: (role: Role) => boolean }> = 
   { label: "Edit document", allowed: (role) => can(role, "edit") },
   { label: "View supplier prices", allowed: (role) => can(role, "view-prices") },
   { label: "Run stock take", allowed: (role) => can(role, "stock-take") },
+  { label: "Transfer stock between pubs", allowed: (role) => can(role, "transfer-stock") },
   { label: "Manage products", allowed: (role) => can(role, "edit") },
   { label: "Manage suppliers", allowed: (role) => can(role, "edit") },
   { label: "Manage users", allowed: (role) => can(role, "manage-users") },

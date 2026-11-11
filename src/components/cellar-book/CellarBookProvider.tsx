@@ -18,6 +18,7 @@ import {
   type Site,
   type SiteDraughtLine,
   type StockCount,
+  type StockTransfer,
   type TeamMember,
   type UploadReviewDraft,
   type WeeklyProductSale,
@@ -50,6 +51,7 @@ interface CellarBookContextValue {
   addCount: (count: StockCount) => void;
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
+  addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => boolean;
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
   addSite: (site: Site, supplierIds: string[]) => boolean;
@@ -90,6 +92,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
                 : getDefaultDraughtLines(site.id, loadedProducts),
             })),
             suppliers: Array.isArray(parsed.data.suppliers) ? parsed.data.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
+            transfers: Array.isArray(parsed.data.transfers) ? parsed.data.transfers : [],
             weeklySales: Array.isArray(parsed.data.weeklySales) ? parsed.data.weeklySales : createInitialState().weeklySales,
           });
         }
@@ -231,6 +234,39 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       products: current.products.map((product) => count.quantities[product.id] === undefined ? product : { ...product, stock: { ...product.stock, [count.siteId]: count.quantities[product.id] } }),
     }));
   };
+  const addStockTransfer = (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => {
+    if (!can(role, "transfer-stock") || input.fromSiteId === input.toSiteId || !input.date || !Number.isFinite(input.quantity) || input.quantity <= 0) return false;
+    if (role === "Site Manager" && input.fromSiteId !== siteId && input.toSiteId !== siteId) return false;
+    if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return false;
+    const product = data.products.find((item) => item.id === input.productId);
+    if (!product || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return false;
+    const transfer: StockTransfer = {
+      ...input,
+      id: crypto.randomUUID(),
+      unit: product.unit,
+      transferredBy: data.users.find((user) => user.role === role)?.name ?? "Demo user",
+      notes: input.notes.trim(),
+    };
+    setData((current) => {
+      const currentProduct = current.products.find((item) => item.id === transfer.productId);
+      if (!currentProduct || (currentProduct.stock[transfer.fromSiteId] ?? 0) < transfer.quantity) return current;
+      const sourceBalance = currentProduct.stock[transfer.fromSiteId] ?? 0;
+      const destinationBalance = currentProduct.stock[transfer.toSiteId] ?? 0;
+      return {
+        ...current,
+        transfers: [transfer, ...current.transfers],
+        products: current.products.map((item) => item.id !== transfer.productId ? item : {
+          ...item,
+          stock: {
+            ...item.stock,
+            [transfer.fromSiteId]: Number((sourceBalance - transfer.quantity).toFixed(4)),
+            [transfer.toSiteId]: Number((destinationBalance + transfer.quantity).toFixed(4)),
+          },
+        }),
+      };
+    });
+    return true;
+  };
   const addProduct = (product: Product) => setData((current) => ({ ...current, products: [...current.products, product] }));
   const updateProduct = (product: Product) => setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
   const addSite = (site: Site, supplierIds: string[]) => {
@@ -265,6 +301,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       suppliers: current.suppliers.map((supplier) => ({ ...supplier, sites: supplier.sites.filter((siteId) => siteId !== id) })),
       documents: current.documents.filter((document) => document.siteId !== id),
       counts: current.counts.filter((count) => count.siteId !== id),
+      transfers: current.transfers.filter((transfer) => transfer.fromSiteId !== id && transfer.toSiteId !== id),
       weeklySales: current.weeklySales.filter((record) => record.siteId !== id),
       users: current.users.map((user) => ({ ...user, sites: user.sites.filter((siteId) => siteId !== id) })),
       products: current.products.map((product) => {
@@ -340,6 +377,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     addCount,
     updateCount,
     completeCount,
+    addStockTransfer,
     addProduct,
     updateProduct,
     addSite,

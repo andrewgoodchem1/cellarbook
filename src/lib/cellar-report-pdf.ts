@@ -1,11 +1,12 @@
 import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
-import type { CellarDocument, Product, Site, StockCount, Supplier } from "@/lib/cellar-data";
+import type { CellarDocument, Product, Site, StockCount, StockTransfer, Supplier } from "@/lib/cellar-data";
 import type { CleaningRecord, WastageRecord } from "@/lib/cellar-operations";
 
 interface CellarReportPdfOptions {
   documents: CellarDocument[];
   counts: StockCount[];
+  transfers: StockTransfer[];
   wastage: WastageRecord[];
   cleaning: CleaningRecord[];
   suppliers: Supplier[];
@@ -58,7 +59,7 @@ function photoAsJpeg(photo: Blob): Promise<string> {
 }
 
 export async function downloadCellarReportPdf(options: CellarReportPdfOptions): Promise<CellarReportPdfResult> {
-  const { documents, counts, wastage, cleaning, suppliers, sites, products, fromDate, toDate, showPrices } = options;
+  const { documents, counts, transfers, wastage, cleaning, suppliers, sites, products, fromDate, toDate, showPrices } = options;
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
@@ -388,6 +389,17 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     ];
   });
   drawTableSection("Line-cleaning report", ["DATE · TIME", "PUB", "BEER LINE", "SET PER CLEAN", "DRAW-OFF", "METHOD · STAFF · NOTES"], [58, 56, 78, 80, 92, contentWidth - 364], cleaningRows);
+
+  const transferRows = transfers.map((transfer) => [
+    reportDate(transfer.date),
+    siteNames.get(transfer.fromSiteId) ?? "Unknown pub",
+    siteNames.get(transfer.toSiteId) ?? "Unknown pub",
+    productNames.get(transfer.productId) ?? "Removed product",
+    `${quantity(transfer.quantity)} ${transfer.unit}`,
+    transfer.transferredBy,
+    transfer.notes,
+  ]);
+  drawTableSection("Site transfer report", ["DATE", "SENDING PUB", "RECEIVING PUB", "PRODUCT", "QUANTITY", "MOVED BY", "NOTE"], [54, 65, 65, 100, 60, 75, contentWidth - 419], transferRows);
 
   for (let page = 1; page <= pdf.getNumberOfPages(); page += 1) {
     pdf.setPage(page);

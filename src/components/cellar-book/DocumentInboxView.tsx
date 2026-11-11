@@ -107,18 +107,19 @@ export default function DocumentInboxView() {
     setIsExporting(true);
     try {
       const counts = data.counts.filter((count) => reportSiteIds.includes(count.siteId) && (!fromDate || count.date >= fromDate) && (!toDate || count.date <= toDate));
+      const transfers = data.transfers.filter((transfer) => reportSiteIds.includes(transfer.fromSiteId) || reportSiteIds.includes(transfer.toSiteId)).filter((transfer) => (!fromDate || transfer.date >= fromDate) && (!toDate || transfer.date <= toDate));
       const operations = readCellarOperations();
       const wastage = operations.wastage.filter((record) => reportSiteIds.includes(record.siteId) && (!fromDate || record.date >= fromDate) && (!toDate || record.date <= toDate));
       const cleaning = operations.cleaning.filter((record) => reportSiteIds.includes(record.siteId) && (!fromDate || record.date >= fromDate) && (!toDate || record.date <= toDate));
-      if (filtered.length + counts.length + wastage.length + cleaning.length === 0) {
+      if (filtered.length + counts.length + transfers.length + wastage.length + cleaning.length === 0) {
         toast.info("No matching cellar records", { description: "Adjust the date or pub filters, then try again." });
         return;
       }
-      const result = await downloadCellarReportPdf({ documents: filtered, counts, wastage, cleaning, suppliers, sites, products: data.products, fromDate, toDate, showPrices });
+      const result = await downloadCellarReportPdf({ documents: filtered, counts, transfers, wastage, cleaning, suppliers, sites, products: data.products, fromDate, toDate, showPrices });
       const photoSummary = result.photosMissing > 0
         ? `${result.photosIncluded} photos attached; ${result.photosMissing} saved photo${result.photosMissing === 1 ? " is" : "s are"} unavailable.`
         : `${result.photosIncluded} photo${result.photosIncluded === 1 ? "" : "s"} attached.`;
-      toast.success("Combined PDF downloaded", { description: `${filtered.length} documents, ${counts.length} stocktakes, ${wastage.length} wastage entries and ${cleaning.length} line cleans. ${photoSummary}` });
+      toast.success("Combined PDF downloaded", { description: `${filtered.length} documents, ${counts.length} stocktakes, ${transfers.length} transfers, ${wastage.length} wastage entries and ${cleaning.length} line cleans. ${photoSummary}` });
     } catch {
       toast.error("The PDF couldn’t be prepared", { description: "Try again after checking that the matching paperwork is still available." });
     } finally {

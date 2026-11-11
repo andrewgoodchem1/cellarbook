@@ -123,6 +123,18 @@ export interface StockCount {
   expected: Record<string, number>;
 }
 
+export interface StockTransfer {
+  id: string;
+  date: string;
+  fromSiteId: string;
+  toSiteId: string;
+  productId: string;
+  quantity: number;
+  unit: string;
+  transferredBy: string;
+  notes: string;
+}
+
 export interface WeeklyProductSale {
   weekStart: string;
   siteId: string;
@@ -143,6 +155,7 @@ export interface CellarState {
   documents: CellarDocument[];
   products: Product[];
   counts: StockCount[];
+  transfers: StockTransfer[];
   weeklySales: WeeklyProductSale[];
   users: TeamMember[];
   threshold: number;
@@ -298,6 +311,7 @@ export function createInitialState(): CellarState {
     documents: seededDocuments,
     products: seededProducts,
     counts: seedCounts,
+    transfers: [],
     weeklySales: seedWeeklyProductSales(seededProducts, sites, seededDocuments),
     users: seedUsers,
     threshold: 5,
@@ -310,10 +324,10 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
     .map((product) => ({ productId: product.id, cleaningPints: 3 }));
 }
 
-export function can(role: Role, action: "approve" | "upload-any" | "upload-delivery" | "edit" | "manage-users" | "stock-take" | "view-prices" | "view-sites"): boolean {
+export function can(role: Role, action: "approve" | "upload-any" | "upload-delivery" | "edit" | "manage-users" | "stock-take" | "transfer-stock" | "view-prices" | "view-sites"): boolean {
   if (role === "Group Admin") return true;
-  if (role === "Area Manager") return ["approve", "view-prices", "view-sites"].includes(action);
-  if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "view-prices", "view-sites"].includes(action);
+  if (role === "Area Manager") return ["approve", "transfer-stock", "view-prices", "view-sites"].includes(action);
+  if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "transfer-stock", "view-prices", "view-sites"].includes(action);
   if (role === "Stock Taker") return ["stock-take", "view-prices", "view-sites"].includes(action);
   return ["upload-delivery"].includes(action);
 }

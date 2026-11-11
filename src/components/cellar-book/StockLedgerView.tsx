@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDownRight, ArrowUpRight, Boxes, ChevronRight, Download, Search } from "lucide-react";
+import { ArrowDownRight, ArrowRightLeft, ArrowUpRight, Boxes, ChevronRight, Download, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,7 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { parForSite, type Product, type StockCategory } from "@/lib/cellar-data";
 import { dateLabel, downloadCsv, money, siteName as getSeedSiteName, supplierName } from "@/lib/cellar-utils";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
+import SiteTransferDialog from "@/components/cellar-book/SiteTransferDialog";
 
 const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
 
@@ -22,6 +23,7 @@ export default function StockLedgerView() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [transferOpen, setTransferOpen] = useState(false);
   useEffect(() => {
     const productId = new URLSearchParams(window.location.search).get("product");
     if (productId) setSelectedProduct(data.products.find((product) => product.id === productId) ?? null);
@@ -29,6 +31,7 @@ export default function StockLedgerView() {
   const showPrices = canDo("view-prices");
   const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
+  const transferSites = role === "Site Manager" ? sites : sites.filter((site) => allowedSiteIds.includes(site.id));
   const filteredProducts = useMemo(() => data.products.filter((product) => {
     return (category === "all" || product.category === category) && `${product.name} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
   }), [data.products, category, query]);
@@ -42,6 +45,7 @@ export default function StockLedgerView() {
       value: lines.reduce((sum, line) => sum + (document.type === "Credit note" || line.credit ? -Math.abs(line.lineTotal) : Math.abs(line.lineTotal)), 0),
     }];
   }).sort((a, b) => b.document.date.localeCompare(a.document.date)) : [];
+  const selectedTransfers = selectedProduct ? data.transfers.filter((transfer) => transfer.productId === selectedProduct.id && (activeSiteIds.includes(transfer.fromSiteId) || activeSiteIds.includes(transfer.toSiteId))).sort((a, b) => b.date.localeCompare(a.date)) : [];
 
   const metrics = (product: Product) => {
     const opening = activeSiteIds.reduce((sum, id) => sum + (product.opening[id] ?? 0), 0);
@@ -49,16 +53,21 @@ export default function StockLedgerView() {
     const approved = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && document.status === "Approved");
     const deliveries = approved.filter((document) => document.type === "Delivery note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id && !line.credit).reduce((lineSum, line) => lineSum + Math.abs(line.quantity), 0), 0);
     const credits = approved.filter((document) => document.type === "Credit note" || document.type === "Delivery note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id && (document.type === "Credit note" || line.credit)).reduce((lineSum, line) => lineSum + Math.abs(line.quantity), 0), 0);
-    return { opening, deliveries, credits, closing, usage: Math.max(0, opening + deliveries - credits - closing), value: closing * product.cost };
+    const transfers = data.transfers.reduce((sum, transfer) => {
+      if (transfer.productId !== product.id) return sum;
+      return sum + (activeSiteIds.includes(transfer.toSiteId) ? transfer.quantity : 0) - (activeSiteIds.includes(transfer.fromSiteId) ? transfer.quantity : 0);
+    }, 0);
+    return { opening, deliveries, credits, transfers, closing, usage: Math.max(0, opening + deliveries - credits + transfers - closing), value: closing * product.cost };
   };
   const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Product", "Category", "Pack", "Opening", "Deliveries in", "Credits out", "Transfers", "Theoretical usage", "Closing", ...(showPrices ? ["Value"] : [])], ...filteredProducts.map((product) => {
     const row = metrics(product);
-    return [product.name, product.category, product.pack, row.opening, row.deliveries, row.credits, 0, row.usage, row.closing, ...(showPrices ? [row.value.toFixed(2)] : [])];
+    return [product.name, product.category, product.pack, row.opening, row.deliveries, row.credits, row.transfers, row.usage, row.closing, ...(showPrices ? [row.value.toFixed(2)] : [])];
   })]);
+  const recentTransfers = data.transfers.filter((transfer) => activeSiteIds.includes(transfer.fromSiteId) || activeSiteIds.includes(transfer.toSiteId)).slice(0, 8);
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex gap-2"><Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex flex-wrap gap-2">{canDo("transfer-stock") && transferSites.length > 1 && <Button variant="outline" className="h-9 gap-2" onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} /> Transfer stock</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
 
       <section className="grid gap-3 sm:grid-cols-3">
         <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Products on ledger</p><p className="mt-2 font-heading text-3xl tabular-nums">{data.products.length}</p><p className="mt-1 text-[10px] text-muted-foreground">Across {activeSiteIds.length} {activeSiteIds.length === 1 ? "site" : "sites"}</p></article>
@@ -80,7 +89,7 @@ export default function StockLedgerView() {
               return <TableBody key={group}><TableRow className="bg-background/60 hover:bg-background/60"><TableHead colSpan={8} className="px-5 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">{group} <span className="ml-1 font-normal text-muted-foreground">{groupProducts.length} products</span></TableHead></TableRow>{groupProducts.map((product) => {
                 const row = metrics(product);
                 return <TableRow key={product.id} className="cursor-pointer" onClick={() => setSelectedProduct(product)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedProduct(product); } }} tabIndex={0} aria-label={`View movements for ${product.name}`}>
-                  <TableCell className="max-w-[260px] px-5 py-3"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · {supplierName(product.supplierId)}</span></TableCell><TableCell className="px-3 py-3 text-right tabular-nums">{row.opening}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-success">+{row.deliveries}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-warning">−{row.credits}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-muted-foreground">0</TableCell><TableCell className="px-3 py-3 text-right tabular-nums">{row.usage}</TableCell><TableCell className="px-3 py-3 text-right font-bold tabular-nums">{row.closing} <span className="font-normal text-muted-foreground">{product.unit}</span></TableCell><TableCell className="px-5 py-3 text-right font-semibold tabular-nums">{showPrices ? money(row.value) : "••••"}</TableCell>
+                  <TableCell className="max-w-[260px] px-5 py-3"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · {supplierName(product.supplierId)}</span></TableCell><TableCell className="px-3 py-3 text-right tabular-nums">{row.opening}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-success">+{row.deliveries}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-warning">−{row.credits}</TableCell><TableCell className={`px-3 py-3 text-right tabular-nums ${row.transfers > 0 ? "text-success" : row.transfers < 0 ? "text-warning" : "text-muted-foreground"}`}>{row.transfers > 0 ? "+" : ""}{row.transfers}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums">{row.usage}</TableCell><TableCell className="px-3 py-3 text-right font-bold tabular-nums">{row.closing} <span className="font-normal text-muted-foreground">{product.unit}</span></TableCell><TableCell className="px-5 py-3 text-right font-semibold tabular-nums">{showPrices ? money(row.value) : "••••"}</TableCell>
                 </TableRow>;
               })}</TableBody>;
             })}
@@ -92,12 +101,17 @@ export default function StockLedgerView() {
             const items = filteredProducts.filter((product) => product.category === group);
             return items.length ? <div key={group}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{group} · {items.length}</div>{items.map((product) => {
               const row = metrics(product);
-              return <button key={product.id} type="button" onClick={() => setSelectedProduct(product)} className="block w-full min-w-0 p-4 text-left hover:bg-muted/35"><span className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0"><span className="block truncate text-sm font-semibold">{product.name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{product.pack} · {supplierName(product.supplierId)}</span></span><ChevronRight size={16} className="mt-1 shrink-0 text-muted-foreground" /></span><span className="mt-3 grid grid-cols-3 gap-2 text-xs"><span className="rounded-sm bg-background px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Opening</span><span className="font-semibold tabular-nums">{row.opening}</span></span><span className="rounded-sm bg-success/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Delivered</span><span className="font-semibold tabular-nums text-success">+{row.deliveries}</span></span><span className="rounded-sm bg-warning/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Credits out</span><span className="font-semibold tabular-nums text-warning">−{row.credits}</span></span></span><span className="mt-2 flex items-center justify-between text-xs"><span className="text-muted-foreground">Closing balance <strong className="ml-1 text-foreground">{row.closing} {product.unit}</strong></span><strong className="tabular-nums">{showPrices ? money(row.value) : "••••"}</strong></span></button>;
+              return <button key={product.id} type="button" onClick={() => setSelectedProduct(product)} className="block w-full min-w-0 p-4 text-left hover:bg-muted/35"><span className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0"><span className="block truncate text-sm font-semibold">{product.name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{product.pack} · {supplierName(product.supplierId)}</span></span><ChevronRight size={16} className="mt-1 shrink-0 text-muted-foreground" /></span><span className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"><span className="rounded-sm bg-background px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Opening</span><span className="font-semibold tabular-nums">{row.opening}</span></span><span className="rounded-sm bg-success/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Delivered</span><span className="font-semibold tabular-nums text-success">+{row.deliveries}</span></span><span className="rounded-sm bg-warning/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Credits out</span><span className="font-semibold tabular-nums text-warning">−{row.credits}</span></span><span className="rounded-sm bg-accent/45 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Transfers</span><span className={`font-semibold tabular-nums ${row.transfers > 0 ? "text-success" : row.transfers < 0 ? "text-warning" : "text-muted-foreground"}`}>{row.transfers > 0 ? "+" : ""}{row.transfers}</span></span></span><span className="mt-2 flex items-center justify-between text-xs"><span className="text-muted-foreground">Closing balance <strong className="ml-1 text-foreground">{row.closing} {product.unit}</strong></span><strong className="tabular-nums">{showPrices ? money(row.value) : "••••"}</strong></span></button>;
             })}</div> : null;
           })}
         </div>
         {filteredProducts.length === 0 && <div className="hidden p-8 text-center text-sm text-muted-foreground xl:block">No products match your search.</div>}
-        <div className="flex items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 text-[10px] text-muted-foreground sm:px-5"><span>Opening + deliveries − credits − usage = closing</span><span className="shrink-0">{showPrices ? "Values at current cost" : "Quantities view"}</span></div>
+        <div className="flex items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 text-[10px] text-muted-foreground sm:px-5"><span>Opening + deliveries − credits ± transfers − usage = closing</span><span className="shrink-0">{showPrices ? "Values at current cost" : "Quantities view"}</span></div>
+      </section>
+
+      <section className="overflow-hidden rounded-md border border-border bg-card">
+        <div className="border-b border-border px-4 py-4 sm:px-5"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Movement history</p><h3 className="mt-1 font-heading text-[22px]">Recent site transfers</h3></div>
+        {recentTransfers.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">No site transfers recorded yet.</p> : <div className="divide-y divide-border">{recentTransfers.map((transfer) => <article key={transfer.id} className="flex min-w-0 items-start gap-3 px-4 py-3 sm:px-5"><span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-sm bg-accent/45 text-primary"><ArrowRightLeft size={15} /></span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{transfer.fromSiteId === transfer.toSiteId ? "Invalid transfer" : `${siteName(transfer.fromSiteId)} → ${siteName(transfer.toSiteId)}`}</p><p className="mt-1 truncate text-xs">{data.products.find((product) => product.id === transfer.productId)?.name ?? "Removed product"} · {transfer.quantity} {transfer.unit}</p><p className="mt-1 truncate text-[10px] text-muted-foreground">{dateLabel(transfer.date)} · moved by {transfer.transferredBy}{transfer.notes ? ` · ${transfer.notes}` : ""}</p></div></article>)}</div>}
       </section>
 
       <Dialog open={Boolean(selectedProduct)} onOpenChange={(open) => { if (!open) setSelectedProduct(null); }}>
@@ -105,9 +119,11 @@ export default function StockLedgerView() {
           {selectedProduct && <><DialogHeader><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><Boxes size={14} /> Product trail</div><DialogTitle className="font-heading text-2xl">{selectedProduct.name}</DialogTitle><DialogDescription>{selectedProduct.pack} · {supplierName(selectedProduct.supplierId)} · {siteId === "group" ? `${activeSiteIds.length} selected sites` : siteName(siteId)}</DialogDescription></DialogHeader>
             <div className="grid grid-cols-3 gap-2 rounded-md bg-muted/45 p-3 text-xs"><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">On hand</span><p className="mt-1 font-heading text-xl tabular-nums">{activeSiteIds.reduce((sum, id) => sum + (selectedProduct.stock[id] ?? 0), 0)} <span className="font-sans text-xs">{selectedProduct.unit}</span></p></div><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">Par level</span><p className="mt-1 font-heading text-xl tabular-nums">{activeSiteIds.reduce((sum, id) => sum + parForSite(selectedProduct, id), 0)}</p></div><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">Current cost</span><p className="mt-1 font-heading text-xl tabular-nums">{showPrices ? money(selectedProduct.cost) : "•••"}</p></div></div>
             <div className="space-y-2"><p className="text-xs font-semibold">Source documents</p>{selectedMovements.length === 0 ? <p className="rounded-md border border-dashed border-border p-5 text-center text-xs text-muted-foreground">No matching documents in the selected period.</p> : selectedMovements.map(({ document, quantity, value }) => <Link key={document.id} href={`/documents/${document.id}`} onClick={() => setSelectedProduct(null)} className="flex min-w-0 items-center gap-3 rounded-md border border-border p-3 hover:bg-muted/45"><span className={`grid size-8 shrink-0 place-items-center rounded-sm ${document.type === "Credit note" ? "bg-warning/10 text-warning" : "bg-success/10 text-success"}`}>{document.type === "Credit note" ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{supplierName(document.supplierId)} · {document.number}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{dateLabel(document.date)} · {siteName(document.siteId)} · {quantity} units</span></span><span className="hidden shrink-0 sm:block"><CellarStatus status={document.status} /></span>{showPrices && <span className="shrink-0 text-xs font-semibold tabular-nums">{money(value)}</span>}</Link>)}</div>
+            <div className="space-y-2"><p className="text-xs font-semibold">Site transfers</p>{selectedTransfers.length === 0 ? <p className="rounded-md border border-dashed border-border p-5 text-center text-xs text-muted-foreground">No transfers recorded for this product.</p> : selectedTransfers.map((transfer) => <div key={transfer.id} className="flex min-w-0 items-center gap-3 rounded-md border border-border p-3"><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-accent/45 text-primary"><ArrowRightLeft size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{siteName(transfer.fromSiteId)} → {siteName(transfer.toSiteId)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{dateLabel(transfer.date)} · {transfer.quantity} {transfer.unit} · moved by {transfer.transferredBy}{transfer.notes ? ` · ${transfer.notes}` : ""}</span></span></div>)}</div>
           </>}
         </DialogContent>
       </Dialog>
+      {transferOpen && <SiteTransferDialog sites={transferSites} products={data.products} defaultFromSiteId={activeSiteIds.find((id) => transferSites.some((site) => site.id === id)) ?? transferSites[0]?.id ?? ""} onClose={() => setTransferOpen(false)} />}
     </div>
   );
 }
