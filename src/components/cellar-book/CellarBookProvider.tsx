@@ -22,6 +22,7 @@ import {
   type UploadReviewDraft,
   type WeeklyProductSale,
 } from "@/lib/cellar-data";
+import { clearDocumentPhotos, deleteDocumentPhoto } from "@/lib/cellar-attachments";
 
 const STORAGE_KEY = "cellarbook-demo-v1";
 const DEFAULT_SITE = "group";
@@ -216,7 +217,9 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
 
   const deleteDocument = (id: string) => {
+    const target = data.documents.find((document) => document.id === id);
     setData((current) => ({ ...current, documents: current.documents.filter((document) => document.id !== id) }));
+    if (target?.sourcePhotoId) void deleteDocumentPhoto(target.sourcePhotoId).catch(() => undefined);
   };
 
   const addCount = (count: StockCount) => setData((current) => ({ ...current, counts: [count, ...current.counts] }));
@@ -275,6 +278,9 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       }),
     }));
     setReviewDraftsState((current) => current.filter((draft) => draft.document.siteId !== id));
+    data.documents.filter((document) => document.siteId === id && document.sourcePhotoId).forEach((document) => {
+      void deleteDocumentPhoto(document.sourcePhotoId as string).catch(() => undefined);
+    });
     if (siteId === id) setSiteState(DEFAULT_SITE);
     return true;
   };
@@ -308,6 +314,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     setSiteState(DEFAULT_SITE);
     setReviewDraftsState([]);
     setLastSupplierState("greene-king");
+    void clearDocumentPhotos().catch(() => undefined);
   };
 
   const value = useMemo<CellarBookContextValue>(() => ({

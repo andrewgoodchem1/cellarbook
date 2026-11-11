@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowDownToLine, ArrowRight, FilePlus2, FilterX, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowDownToLine, ArrowRight, ChevronDown, FilePlus2, FilterX, Search, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -14,6 +15,7 @@ import CellarStatus from "@/components/cellar-book/CellarStatus";
 import UploadDocumentDialog from "@/components/cellar-book/UploadDocumentDialog";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import type { DocumentType } from "@/lib/cellar-data";
+import { downloadCellarReportPdf } from "@/lib/cellar-report-pdf";
 import { dateLabel, downloadCsv, money, siteName as getSeedSiteName, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -31,6 +33,10 @@ const typeTabs: Record<string, DocumentType | null> = {
   invoice: "Invoice",
 };
 
+function parseSupplierFilter(value: string | null): string[] {
+  return value && value !== "all" ? value.split(",").filter(Boolean) : [];
+}
+
 export default function DocumentInboxView() {
   const { data, siteId, role, canDo, approveDocument } = useCellarBook();
   const sites = data.sites;
@@ -40,10 +46,11 @@ export default function DocumentInboxView() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [query, setQuery] = useState(searchParams.get("q") ?? "");
   const [siteFilter, setSiteFilter] = useState(searchParams.get("site") ?? "all");
-  const [supplierFilter, setSupplierFilter] = useState(searchParams.get("supplier") ?? "all");
+  const [supplierFilter, setSupplierFilter] = useState(() => parseSupplierFilter(searchParams.get("supplier")));
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") ?? "all");
   const [fromDate, setFromDate] = useState(searchParams.get("from") ?? "");
   const [toDate, setToDate] = useState(searchParams.get("to") ?? "");
@@ -57,6 +64,7 @@ export default function DocumentInboxView() {
   }, [searchParams, canUpload]);
 
   useEffect(() => setQuery(searchParams.get("q") ?? ""), [searchParams]);
+  useEffect(() => setSupplierFilter(parseSupplierFilter(searchParams.get("supplier"))), [searchParams]);
 
   const updateUrl = (key: string, value: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -70,7 +78,7 @@ export default function DocumentInboxView() {
   const filtered = useMemo(() => data.documents.filter((document) => {
     if (!activeSiteIds.includes(document.siteId)) return false;
     if (siteFilter !== "all" && document.siteId !== siteFilter) return false;
-    if (supplierFilter !== "all" && document.supplierId !== supplierFilter) return false;
+    if (supplierFilter.length > 0 && !supplierFilter.includes(document.supplierId)) return false;
     if (statusFilter !== "all" && document.status !== statusFilter) return false;
     if (fromDate && document.date < fromDate) return false;
     if (toDate && document.date > toDate) return false;
@@ -92,10 +100,35 @@ export default function DocumentInboxView() {
     toast.success(`${eligible.length} document${eligible.length === 1 ? "" : "s"} approved`, { description: "Matched delivery and credit lines are reflected in the stock ledger." });
   };
   const exportList = () => downloadCsv("cellarbook-inbox.csv", [["Date", "Type", "Supplier", "Document number", "Site", "Lines", ...(showPrices ? ["Total"] : ["Quantity"]), "Status", "Uploaded by"], ...filtered.map((document) => [dateLabel(document.date), document.type, supplierName(document.supplierId), document.number, siteName(document.siteId), document.lines.length, ...(showPrices ? [document.total.toFixed(2)] : [document.lines.reduce((sum, line) => sum + line.quantity, 0)]), document.status, document.uploadedBy])]);
+  const exportPdf = async () => {
+    if (filtered.length === 0 || isExporting) return;
+    setIsExporting(true);
+    try {
+      const result = await downloadCellarReportPdf({ documents: filtered, suppliers, sites, fromDate, toDate, showPrices });
+      const photoSummary = result.photosMissing > 0
+        ? `${result.photosIncluded} photos attached; ${result.photosMissing} saved photo${result.photosMissing === 1 ? " is" : "s are"} unavailable.`
+        : `${result.photosIncluded} photo${result.photosIncluded === 1 ? "" : "s"} attached.`;
+      toast.success("Combined PDF downloaded", { description: `${filtered.length} documents included. ${photoSummary}` });
+    } catch {
+      toast.error("The PDF couldn’t be prepared", { description: "Try again after checking that the matching paperwork is still available." });
+    } finally {
+      setIsExporting(false);
+    }
+  };
   const clearFilters = () => {
-    setSiteFilter("all"); setSupplierFilter("all"); setStatusFilter("all"); setFromDate(""); setToDate(""); setQuery("");
+    setSiteFilter("all"); setSupplierFilter([]); setStatusFilter("all"); setFromDate(""); setToDate(""); setQuery("");
     router.replace(pathname, { scroll: false });
   };
+  const toggleSupplier = (supplierId: string, checked: boolean) => {
+    const next = checked ? [...new Set([...supplierFilter, supplierId])] : supplierFilter.filter((id) => id !== supplierId);
+    setSupplierFilter(next);
+    updateUrl("supplier", next.join(","));
+  };
+  const supplierFilterLabel = supplierFilter.length === 0
+    ? "All suppliers"
+    : supplierFilter.length === 1
+      ? suppliers.find((supplier) => supplier.id === supplierFilter[0])?.name ?? "1 supplier"
+      : `${supplierFilter.length} suppliers`;
   const closeUpload = (open: boolean) => {
     setUploadOpen(open);
     if (!open && searchParams.get("upload")) updateUrl("upload", "");
@@ -107,6 +140,7 @@ export default function DocumentInboxView() {
         <div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Supplier paperwork</p><p className="mt-1 max-w-[62ch] text-sm leading-6 text-muted-foreground">Every delivery, credit and invoice in one place. Match the lines, check the figures, then post the movement to the right pub.</p></div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="h-9 gap-2" onClick={exportList}><ArrowDownToLine size={15} /> Export CSV</Button>
+          <Button variant="outline" className="h-9 gap-2" onClick={exportPdf} disabled={filtered.length === 0 || isExporting}><ArrowDownToLine size={15} /> {isExporting ? "Preparing PDF…" : "Download PDF"}</Button>
           {canUpload && <Button className="h-9 gap-2" onClick={() => setUploadOpen(true)}><FilePlus2 size={15} /> Upload documents</Button>}
         </div>
       </section>
@@ -122,7 +156,23 @@ export default function DocumentInboxView() {
         <div className="grid gap-2 border-b border-border p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-[minmax(190px,1fr)_150px_175px_145px_140px_140px_auto]">
           <div className="relative sm:col-span-2 xl:col-span-1"><Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search documents" className="h-9 pl-9" placeholder="Search supplier or document…" value={query} onChange={(event) => { setQuery(event.target.value); updateUrl("q", event.target.value); }} /></div>
           <Select value={siteFilter} onValueChange={(value) => { const next = value ?? "all"; setSiteFilter(next); updateUrl("site", next); }}><SelectTrigger aria-label="Filter by site" className="h-9 w-full"><SelectValue placeholder="All sites" /></SelectTrigger><SelectContent><SelectItem value="all">All sites</SelectItem>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select>
-          <Select value={supplierFilter} onValueChange={(value) => { const next = value ?? "all"; setSupplierFilter(next); updateUrl("supplier", next); }}><SelectTrigger aria-label="Filter by supplier" className="h-9 w-full"><SelectValue placeholder="All suppliers" /></SelectTrigger><SelectContent><SelectItem value="all">All suppliers</SelectItem>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select>
+          <Popover>
+            <PopoverTrigger render={<Button variant="outline" aria-label={`Filter suppliers: ${supplierFilterLabel}`} className="h-9 w-full justify-between gap-2 px-3" />}>
+              <span className="min-w-0 flex-1 truncate text-left">{supplierFilterLabel}</span><ChevronDown size={14} />
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-64 p-2">
+              <div className="flex items-center justify-between gap-2 border-b border-border px-2 pb-2">
+                <span className="text-xs font-semibold">Choose suppliers</span>
+                <Button type="button" variant="ghost" size="xs" disabled={supplierFilter.length === 0} onClick={() => { setSupplierFilter([]); updateUrl("supplier", ""); }}>Clear</Button>
+              </div>
+              <div className="max-h-64 space-y-1 overflow-y-auto pt-2">
+                {suppliers.map((supplier) => <div key={supplier.id} className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 hover:bg-muted">
+                  <Checkbox aria-label={`Include ${supplier.name}`} checked={supplierFilter.includes(supplier.id)} onCheckedChange={(checked) => toggleSupplier(supplier.id, checked === true)} />
+                  <span className="min-w-0 flex-1 truncate text-xs">{supplier.name}</span>
+                </div>)}
+              </div>
+            </PopoverContent>
+          </Popover>
           <Select value={statusFilter} onValueChange={(value) => { const next = value ?? "all"; setStatusFilter(next); updateUrl("status", next); }}><SelectTrigger aria-label="Filter by status" className="h-9 w-full"><SelectValue placeholder="All statuses" /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem>{["Uploaded", "Scanning", "Needs review", "Approved", "Disputed"].map((status) => <SelectItem key={status} value={status}>{status}</SelectItem>)}</SelectContent></Select>
           <Input aria-label="From date" type="date" value={fromDate} className="h-9" onChange={(event) => { setFromDate(event.target.value); updateUrl("from", event.target.value); }} />
           <Input aria-label="To date" type="date" value={toDate} className="h-9" onChange={(event) => { setToDate(event.target.value); updateUrl("to", event.target.value); }} />

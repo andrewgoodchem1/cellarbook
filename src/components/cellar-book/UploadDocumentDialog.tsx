@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
+import { storeDocumentPhoto } from "@/lib/cellar-attachments";
 import type { DocumentType, UploadReviewDraft } from "@/lib/cellar-data";
 import { createReviewDraft } from "@/lib/cellar-upload";
 import { toast } from "sonner";
@@ -163,7 +164,17 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
     onOpenChange(nextOpen);
   };
 
-  const storeAndReview = (drafts: UploadReviewDraft[]) => {
+  const storeAndReview = async (drafts: UploadReviewDraft[]) => {
+    try {
+      await Promise.all(drafts.map(async (draft) => {
+        const photoId = draft.document.sourcePhotoId;
+        const selected = photoId ? files.find((item) => item.id === photoId) : undefined;
+        if (photoId && selected) await storeDocumentPhoto(photoId, selected.file);
+      }));
+    } catch {
+      toast.error("The document photo couldn’t be saved", { description: "Keep this upload open and try again so the original photo can be included in your combined PDF." });
+      return;
+    }
     setLastSupplierId(supplierId);
     setReviewDrafts([...reviewDrafts, ...drafts.map((draft) => ({ ...draft, reviewStatus: "Unsaved" as const }))]);
     clearFiles();
@@ -206,6 +217,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           sequence: files.indexOf(selected),
           extraction: result.extraction,
         });
+        if (selected.file.type.startsWith("image/")) draft.document.sourcePhotoId = selected.id;
         completedDrafts.push(draft);
         completedIds.add(selected.id);
         setExtractedDrafts((current) => ({ ...current, [selected.id]: draft }));

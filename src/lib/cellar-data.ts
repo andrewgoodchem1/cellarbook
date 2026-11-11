@@ -74,6 +74,7 @@ export interface DocumentAuditEntry {
 
 export interface CellarDocument {
   id: string;
+  sourcePhotoId?: string;
   date: string;
   deliveryDate: string;
   type: DocumentType;
