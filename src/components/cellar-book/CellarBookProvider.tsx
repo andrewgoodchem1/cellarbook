@@ -62,6 +62,7 @@ interface CellarBookContextValue {
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
   addSite: (site: Site, supplierIds: string[]) => boolean;
+  updateSiteManager: (siteId: string, managerUserId: string | null) => boolean;
   updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
   deleteSite: (siteId: string) => boolean;
   inviteUser: (user: TeamMember) => void;
@@ -298,6 +299,16 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     }));
     return true;
   };
+  const updateSiteManager = (siteId: string, managerUserId: string | null) => {
+    if (!can(role, "edit", rolePermissionOverrides) || !data.sites.some((site) => site.id === siteId)) return false;
+    const manager = managerUserId ? data.users.find((user) => user.id === managerUserId && user.status === "Active") : undefined;
+    if (managerUserId && !manager) return false;
+    setData((current) => ({
+      ...current,
+      sites: current.sites.map((site) => site.id === siteId ? { ...site, manager: manager?.name ?? "Not assigned" } : site),
+    }));
+    return true;
+  };
   const updateSiteDraughtLines = (siteId: string, lines: SiteDraughtLine[]) => {
     if (!can(role, "edit", rolePermissionOverrides) || !data.sites.some((site) => site.id === siteId)) return false;
     const validLines = lines.filter((line, index) =>
@@ -352,7 +363,11 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     if (!can(role, "manage-users", rolePermissionOverrides)) return false;
     const target = data.users.find((user) => user.id === id);
     if (!target || (target.role === "Group Admin" && data.users.filter((user) => user.role === "Group Admin").length <= 1)) return false;
-    setData((current) => ({ ...current, users: current.users.filter((user) => user.id !== id) }));
+    setData((current) => ({
+      ...current,
+      users: current.users.filter((user) => user.id !== id),
+      sites: current.sites.map((site) => site.manager === target.name ? { ...site, manager: "Not assigned" } : site),
+    }));
     return true;
   };
   const setThreshold = (threshold: number) => setData((current) => ({ ...current, threshold }));
@@ -410,6 +425,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     addProduct,
     updateProduct,
     addSite,
+    updateSiteManager,
     updateSiteDraughtLines,
     deleteSite,
     inviteUser,
