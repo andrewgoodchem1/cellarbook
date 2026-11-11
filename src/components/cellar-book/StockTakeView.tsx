@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { parForSite, productLabel, productUnitLabel, stockCategories, type StockCategory, type StockCount } from "@/lib/cellar-data";
+import { parForSite, productLabel, productUnitLabel, stockCategories, suggestedOrderQuantity, type StockCategory, type StockCount } from "@/lib/cellar-data";
 import { dateLabel, downloadCsv, money } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -30,7 +30,7 @@ export default function StockTakeView() {
   const orderLines = selectedCount ? countProducts.flatMap((product) => {
     const onHand = selectedCount.quantities[product.id] ?? 0;
     const par = parForSite(product, selectedCount.siteId);
-    const suggestedOrder = Math.max(0, par - onHand);
+    const suggestedOrder = suggestedOrderQuantity(product, onHand, par);
     return suggestedOrder > 0 ? [{ product, onHand, par, suggestedOrder }] : [];
   }) : [];
   const result = useMemo(() => {
@@ -129,7 +129,7 @@ export default function StockTakeView() {
               const variance = counted - expected;
               const impact = variance * product.cost;
               const par = parForSite(product, selectedCount.siteId);
-              const suggestedOrder = Math.max(0, par - counted);
+              const suggestedOrder = suggestedOrderQuantity(product, counted, par);
               return <div key={product.id} className="grid grid-cols-[minmax(0,1fr)_60px_60px] items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_72px_92px_110px_108px_100px] sm:px-5">
                 <span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · par {par}</span></span>
                 <span className="text-right text-xs tabular-nums sm:text-center"><span className="block text-[9px] text-muted-foreground sm:hidden">Expected</span>{expected}</span>
