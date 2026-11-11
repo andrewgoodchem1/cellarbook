@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarDays, CheckCircle2, Clock3, Droplets, PackagePlus, Plus, Wine } from "lucide-react";
+import { Activity, AlertTriangle, CalendarDays, CheckCircle2, Clock3, Droplets, PackagePlus, Plus, Wine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { siteName } from "@/lib/cellar-utils";
+import { money, siteName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 type Period = "day" | "week" | "month";
@@ -67,7 +67,7 @@ function dateKey(date: Date) {
 
 function displayDate(value: string) {
   if (!value) return "—";
-  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(`${value}T00:00:00`));
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(`${value}T00:00:00`));
 }
 
 function periodStart(period: Period, today: string) {
@@ -134,6 +134,22 @@ export default function WastageView() {
   const periodFrom = today ? periodStart(period, today) : "";
   const visibleWastage = useMemo(() => store.wastage.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= periodFrom && record.date <= today).sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`)), [store.wastage, visibleSiteIds, periodFrom, today]);
   const visibleCleaning = useMemo(() => store.cleaning.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= periodFrom && record.date <= today).sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`)), [store.cleaning, visibleSiteIds, periodFrom, today]);
+  const wastageTrend = useMemo(() => {
+    if (!today) return [];
+    const currentMonday = new Date(`${today}T00:00:00`);
+    currentMonday.setDate(currentMonday.getDate() - ((currentMonday.getDay() + 6) % 7));
+    return Array.from({ length: 8 }, (_, index) => {
+      const start = new Date(currentMonday);
+      start.setDate(start.getDate() - ((7 - index) * 7));
+      const weekStart = dateKey(start);
+      const end = new Date(start);
+      end.setDate(end.getDate() + 7);
+      const weekEnd = dateKey(end);
+      const entries = store.wastage.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= weekStart && record.date < weekEnd && record.date <= today);
+      const estimatedValue = entries.reduce((sum, record) => sum + (data.products.find((product) => product.id === record.productId)?.cost ?? 0) * record.quantity, 0);
+      return { weekStart, entries: entries.length, estimatedValue };
+    });
+  }, [data.products, store.wastage, today, visibleSiteIds]);
   const estimatedLoss = visibleWastage.reduce((total, record) => total + (data.products.find((product) => product.id === record.productId)?.cost ?? 0) * record.quantity, 0);
   const canRecord = role !== "Stock Taker";
   const canAddProducts = canDo("edit");
@@ -232,7 +248,30 @@ export default function WastageView() {
         <>
           <section className="grid gap-3 sm:grid-cols-2">
             <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Entries {periodLabel}</p><p className="mt-1 font-heading text-3xl tabular-nums">{visibleWastage.length}</p><p className="mt-1 text-xs text-muted-foreground">Each entry stays attached to its pub and stock item.</p></article>
-            {canDo("view-prices") && <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Estimated stock value</p><p className="mt-1 font-heading text-3xl tabular-nums">£{estimatedLoss.toFixed(2)}</p><p className="mt-1 text-xs text-muted-foreground">Based on the catalogue cost per count unit.</p></article>}
+            {canDo("view-prices") && <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Estimated stock value</p><p className="mt-1 font-heading text-3xl tabular-nums">{money(estimatedLoss)}</p><p className="mt-1 text-xs text-muted-foreground">Based on the catalogue cost per count unit.</p></article>}
+          </section>
+          <section className="overflow-hidden rounded-md border border-border bg-card">
+            <div className="flex items-start gap-3 border-b border-border px-4 py-3 sm:px-5"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><Activity size={17} /></span><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Eight-week picture</p><h3 className="mt-0.5 font-heading text-2xl">Wastage trend</h3><p className="mt-1 text-xs text-muted-foreground">Weekly entry counts show whether recorded losses are rising. Different stock units aren’t added together.</p></div></div>
+            {wastageTrend.some((week) => week.entries > 0) ? <div className="px-4 py-4 sm:px-5">
+              <div role="img" aria-label={`Wastage entries by week: ${wastageTrend.map((week) => `${new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit" }).format(new Date(`${week.weekStart}T00:00:00`))}, ${week.entries} ${week.entries === 1 ? "entry" : "entries"}`).join("; ")}`} className="w-full">
+                <svg viewBox="0 0 720 170" className="h-40 w-full overflow-visible text-primary" preserveAspectRatio="none" aria-hidden="true">
+                  {[0, 0.5, 1].map((ratio) => <line key={ratio} x1="32" x2="700" y1={20 + ratio * 112} y2={20 + ratio * 112} stroke="currentColor" strokeOpacity="0.13" strokeWidth="1" />)}
+                  <polyline points={wastageTrend.map((week, index) => {
+                    const x = 36 + (index * 660) / (wastageTrend.length - 1);
+                    const maxEntries = Math.max(1, ...wastageTrend.map((item) => item.entries));
+                    const y = 132 - (week.entries / maxEntries) * 100;
+                    return `${x},${y}`;
+                  }).join(" ")} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                  {wastageTrend.map((week, index) => {
+                    const x = 36 + (index * 660) / (wastageTrend.length - 1);
+                    const maxEntries = Math.max(1, ...wastageTrend.map((item) => item.entries));
+                    const y = 132 - (week.entries / maxEntries) * 100;
+                    return <circle key={week.weekStart} cx={x} cy={y} r="4.5" fill="currentColor"><title>{`${displayDate(week.weekStart)}: ${week.entries} ${week.entries === 1 ? "entry" : "entries"}`}</title></circle>;
+                  })}
+                </svg>
+              </div>
+              <div className="grid grid-cols-4 gap-2 border-t border-border pt-3 sm:grid-cols-8">{wastageTrend.map((week) => <div key={week.weekStart} className="min-w-0 text-center"><p className="text-[10px] tabular-nums text-muted-foreground">{new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit" }).format(new Date(`${week.weekStart}T00:00:00`))}</p><p className="mt-1 truncate text-xs font-semibold tabular-nums">{week.entries} {week.entries === 1 ? "entry" : "entries"}</p>{canDo("view-prices") && <p className="mt-0.5 truncate text-[10px] tabular-nums text-muted-foreground">{money(week.estimatedValue)}</p>}</div>)}</div>
+            </div> : <div className="px-4 py-8 text-center sm:px-5"><p className="text-sm font-semibold">No wastage logged in these eight weeks</p><p className="mt-1 text-xs text-muted-foreground">Record losses as they happen and the weekly trend will build here.</p></div>}
           </section>
           <section className="overflow-hidden rounded-md border border-border bg-card">
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Wastage register</p><h3 className="mt-1 font-heading text-2xl">{visibleWastage.length} {visibleWastage.length === 1 ? "entry" : "entries"}</h3></div>{canRecord && <Button variant="outline" size="sm" className="gap-2" onClick={() => setWastageOpen(true)}><Plus size={14} /> Add entry</Button>}</div>

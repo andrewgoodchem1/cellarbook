@@ -62,7 +62,7 @@ async function prepareDocumentFile(file: File): Promise<File> {
 
 export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocumentDialogProps) {
   const router = useRouter();
-  const { data, role, siteId, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo } = useCellarBook();
+  const { data, role, siteId, reviewDrafts, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers;
   const [files, setFiles] = useState<SelectedFile[]>([]);
@@ -165,7 +165,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
 
   const storeAndReview = (drafts: UploadReviewDraft[]) => {
     setLastSupplierId(supplierId);
-    setReviewDrafts(drafts);
+    setReviewDrafts([...reviewDrafts, ...drafts.map((draft) => ({ ...draft, reviewStatus: "Unsaved" as const }))]);
     clearFiles();
     onOpenChange(false);
     router.push("/inbox/review");

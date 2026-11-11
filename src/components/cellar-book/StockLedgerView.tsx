@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowDownRight, ArrowUpRight, Boxes, ChevronRight, Download, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,10 @@ export default function StockLedgerView() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  useEffect(() => {
+    const productId = new URLSearchParams(window.location.search).get("product");
+    if (productId) setSelectedProduct(data.products.find((product) => product.id === productId) ?? null);
+  }, [data.products]);
   const showPrices = canDo("view-prices");
   const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];

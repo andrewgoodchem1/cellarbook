@@ -1,3 +1,5 @@
+import { seedWeeklyProductSales } from "@/lib/cellar-sales";
+
 export type Role =
   | "Group Admin"
   | "Area Manager"
@@ -85,6 +87,7 @@ export interface UploadReviewDraft {
   source?: "scan" | "manual";
   extractedSupplierName?: string | null;
   extractionWarnings?: string[];
+  reviewStatus?: "Unsaved" | "Saved as draft" | "Posted";
 }
 
 export interface TeamMember {
@@ -108,12 +111,27 @@ export interface StockCount {
   expected: Record<string, number>;
 }
 
+export interface WeeklyProductSale {
+  weekStart: string;
+  siteId: string;
+  productId: string;
+  unitsSold: number;
+  netSales: number;
+  openingStock: number;
+  deliveriesIn: number;
+  creditsOut: number;
+  transfers: number;
+  closingStock: number;
+  salesSource?: "demo" | "square-csv";
+}
+
 export interface CellarState {
   sites: Site[];
   suppliers: Supplier[];
   documents: CellarDocument[];
   products: Product[];
   counts: StockCount[];
+  weeklySales: WeeklyProductSale[];
   users: TeamMember[];
   threshold: number;
 }
@@ -215,6 +233,15 @@ export const seedDocuments: CellarDocument[] = documentSeeds.map(([date, deliver
     vat,
     total: Number((subtotal + vat).toFixed(2)),
     comments: index === 7 ? ["Price differs from the last invoice — please confirm with supplier."] : [],
+    auditTrail: status === "Approved" ? [{
+      action: "Approved and posted to stock",
+      actor: people[(index + 6) % people.length],
+      timestamp: (() => {
+        const approvedAt = new Date(`${date}T12:00:00.000Z`);
+        approvedAt.setUTCDate(approvedAt.getUTCDate() + (index % 3) + 1);
+        return approvedAt.toISOString();
+      })(),
+    }] : [],
   };
 });
 
@@ -238,12 +265,24 @@ export const seedCounts: StockCount[] = [
 ];
 
 export function createInitialState(): CellarState {
+  const seededProducts = seedProducts.map((product) => ({
+    ...product,
+    stock: { ...product.stock },
+    opening: { ...product.opening },
+  }));
+  const seededDocuments = seedDocuments.map((document) => ({
+    ...document,
+    lines: document.lines.map((line) => ({ ...line })),
+    comments: [...document.comments],
+    auditTrail: document.auditTrail?.map((entry) => ({ ...entry })),
+  }));
   return {
     sites: sites.map((site) => ({ ...site })),
     suppliers: suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
-    documents: seedDocuments,
-    products: seedProducts,
+    documents: seededDocuments,
+    products: seededProducts,
     counts: seedCounts,
+    weeklySales: seedWeeklyProductSales(seededProducts, sites, seededDocuments),
     users: seedUsers,
     threshold: 5,
   };

@@ -18,6 +18,7 @@ import {
   type StockCount,
   type TeamMember,
   type UploadReviewDraft,
+  type WeeklyProductSale,
 } from "@/lib/cellar-data";
 
 const STORAGE_KEY = "cellarbook-demo-v1";
@@ -53,6 +54,7 @@ interface CellarBookContextValue {
   inviteUser: (user: TeamMember) => void;
   updateUserRole: (id: string, role: Role) => void;
   setThreshold: (threshold: number) => void;
+  replaceWeeklySales: (records: WeeklyProductSale[]) => void;
   resetDemo: () => void;
 }
 
@@ -76,6 +78,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
             ...parsed.data,
             sites: Array.isArray(parsed.data.sites) ? parsed.data.sites : sites.map((site) => ({ ...site })),
             suppliers: Array.isArray(parsed.data.suppliers) ? parsed.data.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
+            weeklySales: Array.isArray(parsed.data.weeklySales) ? parsed.data.weeklySales : createInitialState().weeklySales,
           });
         }
         if (parsed.role && roles.includes(parsed.role)) setRoleState(parsed.role);
@@ -85,7 +88,6 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       }
     } catch {
       window.localStorage.removeItem(STORAGE_KEY);
-    window.localStorage.removeItem("cellarbook-operations-v1");
     }
     setReady(true);
   }, []);
@@ -105,7 +107,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   const setSiteId = (nextSiteId: string) => setSiteState(nextSiteId);
   const setLastSupplierId = (supplierId: string) => setLastSupplierState(supplierId);
   const setReviewDrafts = (drafts: UploadReviewDraft[]) => setReviewDraftsState(drafts);
-  const updateReviewDraft = (draft: UploadReviewDraft) => setReviewDraftsState((current) => current.map((item) => item.id === draft.id ? draft : item));
+  const updateReviewDraft = (draft: UploadReviewDraft) => setReviewDraftsState((current) => current.map((item) => item.id === draft.id ? { ...draft, reviewStatus: item.reviewStatus === "Posted" ? "Posted" : "Unsaved" } : item));
 
   const approveDocument = (id: string) => {
     if (!can(role, "approve")) return;
@@ -135,24 +137,30 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
 
   const saveReviewDraft = (draft: UploadReviewDraft, approve: boolean) => {
     if (approve && !can(role, "approve")) return null;
+    if (approve && draft.document.lines.some((line) => !line.productId)) return null;
     if (role === "Bar Supervisor" && draft.document.type !== "Delivery note") return null;
     const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : ["leeds", "york", "harrogate"];
     if (!allowedSiteIds.includes(draft.document.siteId)) return null;
     const timestamp = new Date().toISOString();
     const actor = data.users.find((user) => user.role === role)?.name ?? "Demo user";
+    const existing = data.documents.find((item) => item.id === draft.document.id);
+    const alreadyPosted = existing?.status === "Approved";
     const document: CellarDocument = {
       ...draft.document,
       uploadedBy: actor,
       status: approve ? "Approved" : "Uploaded",
-      auditTrail: [...(draft.document.auditTrail ?? []), {
+      auditTrail: [...(existing?.auditTrail ?? draft.document.auditTrail ?? []), ...(approve && alreadyPosted ? [] : [{
         action: approve ? "Approved and posted to stock" : "Saved as draft",
         actor,
         timestamp,
-      }],
+      }])],
     };
     setData((current) => {
-      if (current.documents.some((item) => item.id === document.id)) return current;
-      const products = !approve || document.type === "Invoice" ? current.products : current.products.map((product) => {
+      const currentDocument = current.documents.find((item) => item.id === document.id);
+      const documents = currentDocument
+        ? current.documents.map((item) => item.id === document.id ? document : item)
+        : [document, ...current.documents];
+      const products = !approve || alreadyPosted || document.type === "Invoice" ? current.products : current.products.map((product) => {
         if (product.stock[document.siteId] === undefined) return product;
         const movement = document.lines.filter((line) => line.productId === product.id).reduce((sum, line) => {
           return sum + (line.credit || document.type === "Credit note" ? -Math.abs(line.quantity) : Math.abs(line.quantity));
@@ -160,9 +168,9 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
         if (!movement) return product;
         return { ...product, stock: { ...product.stock, [document.siteId]: Math.max(0, product.stock[document.siteId] + movement) } };
       });
-      return { ...current, documents: [document, ...current.documents], products };
+      return { ...current, documents, products };
     });
-    setReviewDraftsState((current) => current.filter((item) => item.id !== draft.id));
+    setReviewDraftsState((current) => current.map((item) => item.id === draft.id ? { ...draft, document, reviewStatus: approve ? "Posted" : "Saved as draft" } : item));
     return document.id;
   };
 
@@ -229,6 +237,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       suppliers: current.suppliers.map((supplier) => ({ ...supplier, sites: supplier.sites.filter((siteId) => siteId !== id) })),
       documents: current.documents.filter((document) => document.siteId !== id),
       counts: current.counts.filter((count) => count.siteId !== id),
+      weeklySales: current.weeklySales.filter((record) => record.siteId !== id),
       users: current.users.map((user) => ({ ...user, sites: user.sites.filter((siteId) => siteId !== id) })),
       products: current.products.map((product) => {
         const stock = { ...product.stock };
@@ -245,6 +254,18 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   const inviteUser = (user: TeamMember) => setData((current) => ({ ...current, users: [...current.users, user] }));
   const updateUserRole = (id: string, nextRole: Role) => setData((current) => ({ ...current, users: current.users.map((user) => user.id === id ? { ...user, role: nextRole } : user) }));
   const setThreshold = (threshold: number) => setData((current) => ({ ...current, threshold }));
+  const replaceWeeklySales = (records: WeeklyProductSale[]) => {
+    const importedKeys = new Set(records.map((record) => `${record.weekStart}:${record.siteId}`));
+    const keyedRecords = new Map(records.map((record) => [`${record.weekStart}:${record.siteId}:${record.productId}`, record]));
+    setData((current) => ({
+      ...current,
+      weeklySales: current.weeklySales.map((record) => {
+        if (!importedKeys.has(`${record.weekStart}:${record.siteId}`)) return record;
+        const imported = keyedRecords.get(`${record.weekStart}:${record.siteId}:${record.productId}`);
+        return imported ? { ...record, unitsSold: imported.unitsSold, netSales: imported.netSales, salesSource: "square-csv" } : { ...record, unitsSold: 0, netSales: 0, salesSource: "square-csv" };
+      }),
+    }));
+  };
   const resetDemo = () => {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem("cellarbook-operations-v1");
@@ -285,6 +306,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     inviteUser,
     updateUserRole,
     setThreshold,
+    replaceWeeklySales,
     resetDemo,
   }), [data, role, siteId, reviewDrafts, lastSupplierId, ready]);
 

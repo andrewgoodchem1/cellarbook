@@ -1,6 +1,6 @@
 ---
 name: "CellarBook"
-description: "Multi-site pub stock control that turns supplier paperwork into a stock ledger."
+description: "Multi-site pub stock control that reconciles supplier paperwork, sales and stock variance for each site."
 colors:
   background: "#faf7f2"
   foreground: "#252b26"

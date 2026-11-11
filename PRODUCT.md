@@ -6,7 +6,7 @@
 
 ## What this is
 
-Multi-site pub stock control that turns supplier paperwork into a stock ledger.
+Multi-site pub stock control that reconciles supplier paperwork, sales and stock variance for each site.
 
 ## What it enables
 
@@ -18,7 +18,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 
 ## What exists today
 
-Role-aware dashboard, document inbox with phone camera and PDF reading for delivery notes, credit notes and invoices, editable extraction review with missing-field warnings, draft saving and confirmed stock posting with an actor-and-time audit trail. Includes approval/dispute detail, a multi-site stock ledger, full and spot stock takes, quick order checks that compare counted stock against par and export suggested order lists, supplier and product catalogues with selectable draught keg and cask sizes, admin-managed site creation and deletion with related records kept in sync, site overview, team roster, role permissions, daily, weekly and monthly wastage records, line-cleaning records with next-due tracking, a dedicated cocktail-mixes catalogue category and downloadable CSV exports. Demo edits, pending reviews, wastage and line-cleaning records persist in browser local storage; document reading requires the owner-provided key, and shared team storage remains unconnected.
+Role-aware dashboard, document inbox with phone camera and PDF reading for delivery notes, credit notes and invoices, editable extraction review with live reconciliation, unsaved-draft protection, multi-file queue, product matching and confirmed stock posting with an actor-and-time audit trail. Includes approval/dispute detail, a multi-site stock ledger, full and spot stock takes, quick order checks that compare counted stock against par and export suggested order lists, supplier and product catalogues with selectable draught keg and cask sizes, admin-managed site creation and deletion with related records kept in sync, site overview, team roster, role permissions, daily, weekly and monthly wastage records with an eight-week entry trend, line-cleaning records with next-due tracking, a dedicated cocktail-mixes catalogue category, and gross-profit, stock-variance and delivery/pricing reports with weekly product sales history and itemised Square CSV import. Demo edits, sales, pending reviews, wastage and line-cleaning records persist in browser local storage; document reading requires the owner-provided key, live Square account sync and shared team storage remain unconnected.
 
 ## Brand commitments & durable constraints
 
@@ -37,7 +37,7 @@ Use the CellarBook hospitality palette and typography in DESIGN_SYSTEM.md. Invit
 
 ## Positioning
 
-Multi-site pub stock control that turns supplier paperwork into a stock ledger.
+Multi-site pub stock control that reconciles supplier paperwork, sales and stock variance for each site.
 
 ## Operating Context
 
@@ -45,7 +45,7 @@ Responsive web, built unattended in one pass. Task mode: Operate.
 
 ## Evidence on Hand
 
-Role-aware dashboard, document inbox with phone camera and PDF reading for delivery notes, credit notes and invoices, editable extraction review with missing-field warnings, draft saving and confirmed stock posting with an actor-and-time audit trail. Includes approval/dispute detail, a multi-site stock ledger, full and spot stock takes, quick order checks that compare counted stock against par and export suggested order lists, supplier and product catalogues with selectable draught keg and cask sizes, admin-managed site creation and deletion with related records kept in sync, site overview, team roster, role permissions, daily, weekly and monthly wastage records, line-cleaning records with next-due tracking, a dedicated cocktail-mixes catalogue category and downloadable CSV exports. Demo edits, pending reviews, wastage and line-cleaning records persist in browser local storage; document reading requires the owner-provided key, and shared team storage remains unconnected.
+Role-aware dashboard, document inbox with phone camera and PDF reading for delivery notes, credit notes and invoices, editable extraction review with live reconciliation, unsaved-draft protection, multi-file queue, product matching and confirmed stock posting with an actor-and-time audit trail. Includes approval/dispute detail, a multi-site stock ledger, full and spot stock takes, quick order checks that compare counted stock against par and export suggested order lists, supplier and product catalogues with selectable draught keg and cask sizes, admin-managed site creation and deletion with related records kept in sync, site overview, team roster, role permissions, daily, weekly and monthly wastage records with an eight-week entry trend, line-cleaning records with next-due tracking, a dedicated cocktail-mixes catalogue category, and gross-profit, stock-variance and delivery/pricing reports with weekly product sales history and itemised Square CSV import. Demo edits, sales, pending reviews, wastage and line-cleaning records persist in browser local storage; document reading requires the owner-provided key, live Square account sync and shared team storage remain unconnected.
 
 ## Product Principles
 
