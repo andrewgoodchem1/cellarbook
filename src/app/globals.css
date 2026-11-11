@@ -215,3 +215,24 @@ textarea {
     @apply font-sans;
   }
 }
+:where(p, h1, h2, h3, h4, td, th, label, a, button) {
+  overflow-wrap: anywhere;
+}
+
+.truncate {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.flex > .truncate,
+.inline-flex > .truncate {
+  flex: 1 1 0%;
+}
+
+button.h-9 {
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+}

@@ -227,7 +227,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           </div>
           <div className="sm:hidden">
             <Select value={role} onValueChange={(value) => value && setRole(value as typeof role)}>
-              <SelectTrigger aria-label="Demo as role" className="h-9 w-[42px] border-border px-2 [&_svg:first-child]:hidden"><Users size={16} /><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="Demo as role" className="h-9 w-[min(34vw,140px)] min-w-[96px] shrink-0 border-border px-2 [&_svg:first-child]:hidden"><Users size={16} /><SelectValue /></SelectTrigger>
               <SelectContent align="end">{roles.map((item) => <SelectItem value={item} key={item}>{item}</SelectItem>)}</SelectContent>
             </Select>
           </div>
