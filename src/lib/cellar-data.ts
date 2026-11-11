@@ -82,6 +82,9 @@ export interface UploadReviewDraft {
   id: string;
   filename: string;
   document: CellarDocument;
+  source?: "scan" | "manual";
+  extractedSupplierName?: string | null;
+  extractionWarnings?: string[];
 }
 
 export interface TeamMember {

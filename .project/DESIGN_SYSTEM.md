@@ -27,4 +27,4 @@ CellarBook: a working pub stock ledger on warm paper, with a bottle-green rail, 
 - Shared components: shadcn buttons, inputs, selects, dialogs, tables, tabs, checkboxes, status badges and responsive ledger cards.
 
 ## Voice & tone
-Plain, precise hospitality language. Keep stock actions explicit, explain demo-only extraction, and never imply an email or OCR service is connected when it is not.
+Plain, precise hospitality language. Keep stock actions explicit, label scanned figures as needing review, and never imply email or shared team storage is connected.

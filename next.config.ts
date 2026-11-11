@@ -3,6 +3,12 @@ import type { NextConfig } from "next";
 // X-Frame-Options ALLOWALL lets the platform embed the live preview in an iframe.
 // Keep this — removing it breaks the preview pane.
 const nextConfig: NextConfig = {
+  experimental: {
+    serverActions: {
+      bodySizeLimit: "10mb",
+    },
+  },
+
   // Google fetches /google<token>.html to verify this app's Search Console
   // property. The path is whatever Google issued, so it is read from the
   // environment rather than hardcoded, and no rewrite exists until one is.

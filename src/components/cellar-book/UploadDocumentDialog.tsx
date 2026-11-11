@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "r
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Camera, Check, FilePlus2, FileText, ImagePlus, Info, LoaderCircle, ScanLine, Trash2, UploadCloud } from "lucide-react";
+import { scanSupplierDocument } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -23,8 +24,9 @@ interface SelectedFile {
 interface ScanCard {
   id: string;
   name: string;
-  status: "Uploaded" | "Scanning" | "Extracted";
+  status: "Uploaded" | "Scanning" | "Extracted" | "Failed";
   progress: number;
+  error?: string;
 }
 
 interface UploadDocumentDialogProps {
@@ -33,6 +35,30 @@ interface UploadDocumentDialogProps {
 }
 
 const documentTypes: DocumentType[] = ["Delivery note", "Credit note", "Invoice"];
+const maxDocumentBytes = 8 * 1024 * 1024;
+const supportedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+
+async function prepareDocumentFile(file: File): Promise<File> {
+  if (supportedImageTypes.has(file.type) || file.type === "application/pdf") return file;
+  if (!file.type.startsWith("image/")) return file;
+
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) {
+    bitmap.close();
+    throw new Error("This photo format isn’t supported by your browser.");
+  }
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+  if (!jpeg) throw new Error("This photo couldn’t be prepared for reading.");
+  const name = file.name.replace(/\.[^.]+$/, "") || "supplier-document";
+  return new File([jpeg], `${name}.jpg`, { type: "image/jpeg" });
+}
 
 export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocumentDialogProps) {
   const router = useRouter();
@@ -41,6 +67,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const suppliers = data.suppliers;
   const [files, setFiles] = useState<SelectedFile[]>([]);
   const [scanCards, setScanCards] = useState<ScanCard[]>([]);
+  const [extractedDrafts, setExtractedDrafts] = useState<Record<string, UploadReviewDraft>>({});
   const [supplierId, setSupplierId] = useState(lastSupplierId);
   const [targetSite, setTargetSite] = useState(siteId === "group" ? "leeds" : siteId);
   const [type, setType] = useState<DocumentType>("Delivery note");
@@ -53,6 +80,10 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const isSupervisor = role === "Bar Supervisor";
   const allowedSiteIds = role === "Site Manager" ? ["york"] : isSupervisor ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const selectableSites = sites.filter((site) => allowedSiteIds.includes(site.id));
+  const scanStarted = scanCards.length > 0;
+  const visibleScanCards: ScanCard[] = scanCards.length
+    ? scanCards
+    : files.map((selected) => ({ id: selected.id, name: selected.file.name, status: "Uploaded", progress: 0 }));
 
   useEffect(() => {
     if (!open) return;
@@ -66,18 +97,28 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const addFiles = (incoming: FileList | File[]) => {
     const nextFiles = Array.from(incoming);
     if (!nextFiles.length) return;
+    if (scanStarted) {
+      toast.error("Finish this batch first", { description: "Retry, review, or clear the selected paperwork before adding more." });
+      return;
+    }
     const unsupported = nextFiles.find((file) => !file.type.startsWith("image/") && file.type !== "application/pdf");
     if (unsupported) {
       toast.error("Choose an image or PDF", { description: `${unsupported.name} isn’t a supported document type.` });
       return;
     }
+    const oversized = nextFiles.find((file) => file.size > maxDocumentBytes);
+    if (oversized) {
+      toast.error("This file is too large", { description: `${oversized.name} is over 8 MB. Choose a smaller photo or PDF.` });
+      return;
+    }
     const selected = nextFiles.map((file, index): SelectedFile => {
-      const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : null;
+      const preview = supportedImageTypes.has(file.type) ? URL.createObjectURL(file) : null;
       if (preview) previewUrls.current.push(preview);
       return { id: `${Date.now()}-${index}-${file.name}`, file, preview };
     });
     setFiles((current) => [...current, ...selected]);
     setScanCards([]);
+    setExtractedDrafts({});
   };
 
   const handleInput = (event: ChangeEvent<HTMLInputElement>) => {
@@ -97,6 +138,12 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
       previewUrls.current = previewUrls.current.filter((url) => url !== selected.preview);
     }
     setFiles((current) => current.filter((file) => file.id !== selected.id));
+    setScanCards((current) => current.filter((card) => card.id !== selected.id));
+    setExtractedDrafts((current) => {
+      const next = { ...current };
+      delete next[selected.id];
+      return next;
+    });
   };
 
   const clearFiles = () => {
@@ -104,6 +151,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
     previewUrls.current = [];
     setFiles([]);
     setScanCards([]);
+    setExtractedDrafts({});
   };
 
   const close = (nextOpen: boolean) => {
@@ -123,32 +171,58 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
     router.push("/inbox/review");
   };
 
-  const wait = (milliseconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
-
   const scanDocuments = async () => {
     if (!files.length || scanning) return;
-    const drafts = files.map((selected, index) => createReviewDraft({
-      filename: selected.file.name,
-      supplierId,
-      siteId: targetSite,
-      type,
-      products: data.products,
-      suppliers,
-      sequence: index,
-    }));
-    setScanCards(files.map((selected) => ({ id: selected.id, name: selected.file.name, status: "Uploaded", progress: 0 })));
+    const pendingFiles = files.filter((selected) => !extractedDrafts[selected.id]);
+    if (!pendingFiles.length) {
+      storeAndReview(files.flatMap((selected) => extractedDrafts[selected.id] ? [extractedDrafts[selected.id]] : []));
+      return;
+    }
+    if (!scanStarted) {
+      setScanCards(files.map((selected) => ({ id: selected.id, name: selected.file.name, status: "Uploaded", progress: 0 })));
+    }
     setScanning(true);
-    for (const selected of files) {
-      setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Scanning", progress: 4 } : card));
-      for (let progress = 20; progress <= 100; progress += 20) {
-        await wait(300);
-        setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, progress } : card));
+    const completedDrafts = files.flatMap((selected) => extractedDrafts[selected.id] ? [extractedDrafts[selected.id]] : []);
+    const completedIds = new Set(files.filter((selected) => extractedDrafts[selected.id]).map((selected) => selected.id));
+    for (const selected of pendingFiles) {
+      setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Scanning", progress: 10, error: undefined } : card));
+      try {
+        const readableFile = await prepareDocumentFile(selected.file);
+        const formData = new FormData();
+        formData.append("file", readableFile);
+        formData.append("documentType", type);
+        const result = await scanSupplierDocument(formData);
+        if ("error" in result) {
+          setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Failed", progress: 0, error: result.error } : card));
+          continue;
+        }
+        const draft = createReviewDraft({
+          filename: selected.file.name,
+          supplierId,
+          siteId: targetSite,
+          type,
+          products: data.products,
+          suppliers,
+          sequence: files.indexOf(selected),
+          extraction: result.extraction,
+        });
+        completedDrafts.push(draft);
+        completedIds.add(selected.id);
+        setExtractedDrafts((current) => ({ ...current, [selected.id]: draft }));
+        setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Extracted", progress: 100 } : card));
+      } catch {
+        setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Failed", progress: 0, error: "This document couldn’t be read. Try again or enter it manually." } : card));
       }
-      setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Extracted" } : card));
-      await wait(100);
     }
     setScanning(false);
-    storeAndReview(drafts);
+    const hasFailures = files.some((selected) => !completedIds.has(selected.id));
+    if (!hasFailures) storeAndReview(completedDrafts);
+    else toast.error("Some paperwork still needs attention", { description: "Retry the failed scan or review the documents that were read." });
+  };
+
+  const reviewExtracted = () => {
+    const drafts = files.flatMap((selected) => extractedDrafts[selected.id] ? [extractedDrafts[selected.id]] : []);
+    if (drafts.length) storeAndReview(drafts);
   };
 
   const enterManually = () => {
@@ -176,9 +250,9 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
 
         <div className="space-y-5 px-5 py-5 sm:px-7">
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="space-y-1.5"><Label htmlFor="upload-supplier">Supplier</Label><Select value={supplierId} onValueChange={(value) => setSupplierId(value ?? lastSupplierId)}><SelectTrigger id="upload-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
-            <div className="space-y-1.5"><Label htmlFor="upload-site">Pub site</Label><Select value={targetSite} onValueChange={(value) => setTargetSite(value ?? targetSite)}><SelectTrigger id="upload-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{selectableSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
-            <div className="space-y-1.5"><div className="flex items-center gap-1.5"><Label htmlFor="upload-type">Document type</Label>{isSupervisor && <Tooltip><TooltipTrigger render={<button type="button" aria-label="Why other document types are unavailable" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted"><Info size={12} /></button>} /><TooltipContent>Bar Supervisors can upload delivery notes only.</TooltipContent></Tooltip>}</div><Select value={type} onValueChange={(value) => { if (value && documentTypes.includes(value as DocumentType)) setType(value as DocumentType); }}><SelectTrigger id="upload-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{documentTypes.map((item) => <SelectItem key={item} value={item} disabled={isSupervisor && item !== "Delivery note"} title={isSupervisor && item !== "Delivery note" ? "Bar Supervisors can upload delivery notes only." : undefined}>{item}{isSupervisor && item !== "Delivery note" ? " · role restricted" : ""}</SelectItem>)}</SelectContent></Select>{isSupervisor && <p className="text-[10px] text-muted-foreground">Bar Supervisors can upload delivery notes only.</p>}</div>
+            <div className="space-y-1.5"><Label htmlFor="upload-supplier">Supplier</Label><Select value={supplierId} onValueChange={(value) => setSupplierId(value ?? lastSupplierId)} disabled={scanStarted}><SelectTrigger id="upload-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1.5"><Label htmlFor="upload-site">Pub site</Label><Select value={targetSite} onValueChange={(value) => setTargetSite(value ?? targetSite)} disabled={scanStarted}><SelectTrigger id="upload-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{selectableSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1.5"><div className="flex items-center gap-1.5"><Label htmlFor="upload-type">Document type</Label>{isSupervisor && <Tooltip><TooltipTrigger render={<button type="button" aria-label="Why other document types are unavailable" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted"><Info size={12} /></button>} /><TooltipContent>Bar Supervisors can upload delivery notes only.</TooltipContent></Tooltip>}</div><Select value={type} onValueChange={(value) => { if (value && documentTypes.includes(value as DocumentType)) setType(value as DocumentType); }} disabled={scanStarted}><SelectTrigger id="upload-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{documentTypes.map((item) => <SelectItem key={item} value={item} disabled={isSupervisor && item !== "Delivery note"} title={isSupervisor && item !== "Delivery note" ? "Bar Supervisors can upload delivery notes only." : undefined}>{item}{isSupervisor && item !== "Delivery note" ? " · role restricted" : ""}</SelectItem>)}</SelectContent></Select>{isSupervisor && <p className="text-[10px] text-muted-foreground">Bar Supervisors can upload delivery notes only.</p>}</div>
           </div>
 
           <div onDragOver={(event) => { event.preventDefault(); setDragOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false); }} onDrop={handleDrop} className={`rounded-md border-2 border-dashed px-4 py-7 text-center transition-colors sm:px-7 ${dragOver ? "border-primary bg-accent/50" : "border-border bg-background"}`}>
@@ -186,34 +260,34 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
             <h2 className="mt-3 text-sm font-semibold">Drop paperwork here</h2>
             <p className="mt-1 text-xs text-muted-foreground">PDFs and images are accepted. Add multiple files together.</p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <Button type="button" variant="outline" size="sm" className="gap-2" onClick={() => fileInput.current?.click()} disabled={scanning}><ImagePlus size={14} /> Choose files</Button>
-              <Button type="button" variant="outline" size="sm" className="gap-2" onClick={() => cameraInput.current?.click()} disabled={scanning}><Camera size={14} /> Take photo</Button>
+              <Button type="button" variant="outline" size="sm" className="gap-2" onClick={() => fileInput.current?.click()} disabled={scanStarted}><ImagePlus size={14} /> Choose files</Button>
+              <Button type="button" variant="outline" size="sm" className="gap-2" onClick={() => cameraInput.current?.click()} disabled={scanStarted}><Camera size={14} /> Take photo</Button>
             </div>
-            <input ref={fileInput} type="file" accept="image/*,application/pdf" multiple className="sr-only" onChange={handleInput} aria-label="Choose documents" />
-            <input ref={cameraInput} type="file" accept="image/*,application/pdf" capture="environment" multiple className="sr-only" onChange={handleInput} aria-label="Take a photo of a document" />
+            <input ref={fileInput} type="file" accept="image/*,application/pdf" multiple className="sr-only" onChange={handleInput} aria-label="Choose documents" disabled={scanStarted} />
+            <input ref={cameraInput} type="file" accept="image/*,application/pdf" capture="environment" multiple className="sr-only" onChange={handleInput} aria-label="Take a photo of a document" disabled={scanStarted} />
           </div>
 
           {files.length > 0 && <section aria-label="Selected files" className="space-y-2">
             <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Selected files <span className="text-muted-foreground">({files.length})</span></h3>{!scanning && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={clearFiles}>Clear all</Button>}</div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {(scanCards.length ? scanCards : files.map((selected) => ({ id: selected.id, name: selected.file.name, status: "Uploaded" as const, progress: 0 }))).map((card) => {
+              {visibleScanCards.map((card) => {
                 const selected = files.find((file) => file.id === card.id);
                 return <article key={card.id} className="flex min-w-0 items-center gap-3 rounded-sm border border-border bg-card px-3 py-2.5">
                   <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-sm bg-muted text-primary">{selected?.preview ? <Image src={selected.preview} alt="" width={40} height={40} unoptimized className="size-full object-cover" /> : <FileText size={18} />}</span>
-                  <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold" title={card.name}>{card.name}</span><span className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground"><span className="inline-flex items-center gap-1 rounded-full bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground"><Info size={10} /> Demo extraction</span><span>{card.status}</span></span>{card.status === "Scanning" && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${card.progress}%` }} /></span>}</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold" title={card.name}>{card.name}</span><span className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground"><span className="inline-flex items-center gap-1 rounded-full bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground"><ScanLine size={10} /> Paperwork scan</span><span>{card.status === "Failed" ? "Needs retry" : card.status}</span></span>{card.status === "Scanning" && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${card.progress}%` }} /></span>}{card.error && <span className="mt-1 block text-[10px] leading-4 text-destructive">{card.error}</span>}</span>
                   {card.status === "Extracted" ? <Check size={15} className="shrink-0 text-success" /> : !scanning && selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${card.name}`} onClick={() => removeFile(selected)}><Trash2 size={14} /></Button> : card.status === "Scanning" ? <LoaderCircle size={15} className="shrink-0 animate-spin text-primary" /> : null}
                 </article>;
               })}
             </div>
           </section>}
 
-          <div className="flex items-start gap-2 rounded-sm border border-warning/25 bg-warning/5 px-3 py-2.5 text-[11px] leading-5 text-warning"><Info size={14} className="mt-0.5 shrink-0" /><p>Demo extraction uses sample fields and products. Your selected paperwork is not actually read, and no document AI is connected.</p></div>
+          <div className="flex items-start gap-2 rounded-sm border border-info/25 bg-info/5 px-3 py-2.5 text-[11px] leading-5 text-info"><Info size={14} className="mt-0.5 shrink-0" /><p>We’ll read the paperwork into an editable draft. Check every field before approval; only matched product lines change stock.</p></div>
           {!canUpload && <div className="rounded-sm border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">Your current role can review paperwork but can’t upload documents.</div>}
         </div>
 
         <DialogFooter className="flex-col-reverse gap-2 border-t border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
-          <Button type="button" variant="link" className="h-auto justify-start px-0 text-xs" onClick={enterManually} disabled={scanning || !canUpload}><FilePlus2 size={14} className="mr-1.5" /> Enter manually</Button>
-          <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" onClick={() => close(false)} disabled={scanning}>Cancel</Button><Button type="button" onClick={scanDocuments} disabled={!files.length || scanning || !canUpload} className="gap-2">{scanning ? <><LoaderCircle size={15} className="animate-spin" /> Scanning documents</> : <><ScanLine size={15} /> Scan documents</>}</Button></div>
+          <Button type="button" variant="link" className="h-auto justify-start px-0 text-xs" onClick={enterManually} disabled={scanStarted || !canUpload}><FilePlus2 size={14} className="mr-1.5" /> Enter manually</Button>
+          <div className="flex flex-wrap justify-end gap-2">{scanStarted && Object.keys(extractedDrafts).length > 0 && !scanning && <Button type="button" variant="outline" onClick={reviewExtracted}>Review extracted</Button>}<Button type="button" variant="outline" onClick={() => close(false)} disabled={scanning}>Cancel</Button><Button type="button" onClick={scanDocuments} disabled={!files.some((selected) => !extractedDrafts[selected.id]) || scanning || !canUpload} className="gap-2">{scanning ? <><LoaderCircle size={15} className="animate-spin" /> Reading paperwork</> : <><ScanLine size={15} /> {scanCards.some((card) => card.status === "Failed") ? "Retry failed scans" : "Scan documents"}</>}</Button></div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

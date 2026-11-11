@@ -25,9 +25,9 @@ function signedSubtotal(lines: DocumentLine[], type: DocumentType) {
   return Number(lines.reduce((sum, line) => sum + signedLineTotal(line, type), 0).toFixed(2));
 }
 
-function recalculate(document: CellarDocument, lines: DocumentLine[]): CellarDocument {
+function recalculate(document: CellarDocument, lines: DocumentLine[], preserveVat: boolean): CellarDocument {
   const subtotal = signedSubtotal(lines, document.type);
-  const vat = Number((subtotal * 0.2).toFixed(2));
+  const vat = preserveVat ? document.vat : Number((subtotal * 0.2).toFixed(2));
   return { ...document, lines, subtotal, vat, total: Number((subtotal + vat).toFixed(2)) };
 }
 
@@ -63,7 +63,7 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, o
       next.lineTotal = Number((next.quantity * next.unitCost).toFixed(2));
       return next;
     });
-    onChange({ ...draft, document: recalculate(document, lines) });
+    onChange({ ...draft, document: recalculate(document, lines, draft.source === "scan") });
   };
 
   const setDocumentType = (nextType: DocumentType) => {
@@ -72,7 +72,7 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, o
       const quantity = credit ? -Math.abs(line.quantity) : Math.abs(line.quantity);
       return { ...line, credit, quantity, lineTotal: Number((quantity * line.unitCost).toFixed(2)) };
     });
-    onChange({ ...draft, document: recalculate({ ...document, type: nextType }, lines) });
+    onChange({ ...draft, document: recalculate({ ...document, type: nextType }, lines, draft.source === "scan") });
   };
 
   const patchTotals = (field: "subtotal" | "vat" | "total", value: number) => {
@@ -81,7 +81,7 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, o
       return;
     }
     const subtotal = field === "subtotal" ? value : document.subtotal;
-    const vat = field === "vat" ? value : field === "subtotal" ? Number((subtotal * 0.2).toFixed(2)) : document.vat;
+    const vat = field === "vat" ? value : field === "subtotal" && draft.source !== "scan" ? Number((subtotal * 0.2).toFixed(2)) : document.vat;
     patchDocument({ [field]: value, subtotal, vat, total: Number((subtotal + vat).toFixed(2)) });
   };
 
@@ -96,19 +96,20 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, o
       lineTotal: 0,
       credit: document.type === "Credit note",
     };
-    onChange({ ...draft, document: recalculate(document, [...document.lines, line]) });
+    onChange({ ...draft, document: recalculate(document, [...document.lines, line], draft.source === "scan") });
   };
 
-  const removeLine = (lineId: string) => onChange({ ...draft, document: recalculate(document, document.lines.filter((line) => line.id !== lineId)) });
+  const removeLine = (lineId: string) => onChange({ ...draft, document: recalculate(document, document.lines.filter((line) => line.id !== lineId), draft.source === "scan") });
 
   return (
     <div className="space-y-5">
-      <div className="rounded-md border border-info/25 bg-info/5 px-4 py-3.5">
-        <p className="flex items-start gap-2 text-xs font-semibold leading-5 text-info"><Info size={15} className="mt-0.5 shrink-0" />Demo extraction — no document AI is connected yet, so this paperwork was not actually read. The fields below are a realistic sample you can edit, and approving posts real stock movements.</p>
-      </div>
+      {draft.source === "scan" ? <div className={`rounded-md border px-4 py-3.5 ${draft.extractionWarnings?.length ? "border-warning/25 bg-warning/5" : "border-info/25 bg-info/5"}`}>
+        <p className={`flex items-start gap-2 text-xs font-semibold leading-5 ${draft.extractionWarnings?.length ? "text-warning" : "text-info"}`}><Info size={15} className="mt-0.5 shrink-0" />Read from your paperwork. Check every field before approval; scanned details can need correction.</p>
+        {!!draft.extractionWarnings?.length && <ul className="mt-2 max-h-36 list-disc space-y-1 overflow-y-auto pl-8 text-[11px] leading-4 text-warning">{draft.extractionWarnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>}
+      </div> : draft.source === "manual" ? <div className="rounded-md border border-info/25 bg-info/5 px-4 py-3.5"><p className="flex items-start gap-2 text-xs font-semibold leading-5 text-info"><Info size={15} className="mt-0.5 shrink-0" />Manual entry. Confirm all details before approval; approving posts real stock movements.</p></div> : <div className="rounded-md border border-warning/25 bg-warning/5 px-4 py-3.5"><p className="flex items-start gap-2 text-xs font-semibold leading-5 text-warning"><Info size={15} className="mt-0.5 shrink-0" />This saved draft uses sample details from the earlier demo scan. Check and replace them with the actual paperwork before approval.</p></div>}
 
       <section className="rounded-md border border-border bg-card">
-        <div className="flex items-center gap-3 border-b border-border px-4 py-3.5"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><FileText size={17} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{draft.filename}</span><span className="mt-0.5 block text-[10px] text-muted-foreground">Extracted sample · not read from the file</span></span><span className="shrink-0 rounded-full bg-accent px-2 py-1 text-[9px] font-semibold text-accent-foreground">Demo extraction</span></div>
+        <div className="flex items-center gap-3 border-b border-border px-4 py-3.5"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><FileText size={17} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{draft.filename}</span><span className="mt-0.5 block text-[10px] text-muted-foreground">{draft.source === "scan" ? "Details read from paperwork · check before posting" : draft.source === "manual" ? "Entered by hand" : "Older demo details · replace before posting"}</span></span><span className="shrink-0 rounded-full bg-accent px-2 py-1 text-[9px] font-semibold text-accent-foreground">{draft.source === "scan" ? "Scanned draft" : draft.source === "manual" ? "Manual entry" : "Demo draft"}</span></div>
         <div className="grid gap-x-4 gap-y-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="space-y-1.5"><Label>Supplier</Label><Select value={document.supplierId} onValueChange={(value) => { if (!value) return; const supplier = suppliers.find((item) => item.id === value); patchDocument({ supplierId: value, accountNumber: supplier?.accountNumber ?? document.accountNumber }); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
           <div className="space-y-1.5"><Label>Pub site</Label><Select value={document.siteId} onValueChange={(value) => { if (value) patchDocument({ siteId: value }); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{permittedSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
@@ -123,8 +124,8 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, o
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-md border border-border bg-card">
-        <div className="flex flex-col gap-2 border-b border-border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Extracted lines</p><h2 className="mt-0.5 font-heading text-xl">Match the products</h2></div><p className="text-[10px] text-muted-foreground">Pack sizes follow the catalogue selection.</p></div>
+        <section className="overflow-hidden rounded-md border border-border bg-card">
+        <div className="flex flex-col gap-2 border-b border-border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">{draft.source === "scan" ? "Scanned lines" : "Document lines"}</p><h2 className="mt-0.5 font-heading text-xl">Match the products</h2></div><p className="text-[10px] text-muted-foreground">Pack sizes follow the catalogue selection.</p></div>
         {document.lines.length === 0 ? <div className="grid min-h-32 place-items-center px-4 text-center"><div><p className="text-sm font-medium">No line items yet</p><p className="mt-1 text-xs text-muted-foreground">Add each product from the paperwork manually.</p></div></div> : <div className="divide-y divide-border">
           {document.lines.map((line) => <article key={line.id} className="grid min-w-0 gap-3 px-3 py-3 sm:px-4 xl:grid-cols-[minmax(180px,1.4fr)_minmax(130px,1fr)_90px_130px_115px_34px] xl:items-center">
             <div className="min-w-0 space-y-2"><div className="flex items-center gap-2"><Input aria-label="Product description" value={line.description} onChange={(event) => patchLine(line.id, { description: event.target.value, productId: null })} placeholder="Type the line description" className={`h-9 min-w-0 text-xs ${line.productId ? "" : "border-warning/40"}`} />{!line.productId && <span className="shrink-0 rounded-full bg-warning/10 px-2 py-1 text-[9px] font-semibold text-warning">Unmatched</span>}</div><div className="text-[10px] text-muted-foreground">{line.pack || "Pack size not set"}{!line.productId && <span className="ml-1 text-warning">· match required for stock posting</span>}</div></div>
@@ -192,7 +193,7 @@ export default function DocumentReviewView() {
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><Button nativeButton={false} render={<Link href="/inbox" />} variant="ghost" size="sm" className="mb-2 -ml-2 h-8 gap-1.5 px-2 text-xs"><ArrowLeft size={14} /> Inbox</Button><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">Document intake · review {reviewDrafts.length > 1 ? `${reviewDrafts.length} of many` : "sample"}</p><h1 className="mt-1 font-heading text-3xl">Check before it reaches the ledger</h1><p className="mt-1 max-w-[68ch] text-sm text-muted-foreground">Confirm the details and match each line to the catalogue. Nothing changes in stock until approval.</p></div><span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-accent px-2.5 py-1.5 text-[10px] font-semibold text-accent-foreground"><ShieldCheck size={13} /> Review only · no stock posted</span></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><Button nativeButton={false} render={<Link href="/inbox" />} variant="ghost" size="sm" className="mb-2 -ml-2 h-8 gap-1.5 px-2 text-xs"><ArrowLeft size={14} /> Inbox</Button><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">Document intake · review {reviewDrafts.length > 1 ? `${reviewDrafts.length} of many` : activeDraft.source === "scan" ? "from scan" : activeDraft.source === "manual" ? "manual entry" : "sample"}</p><h1 className="mt-1 font-heading text-3xl">Check before it reaches the ledger</h1><p className="mt-1 max-w-[68ch] text-sm text-muted-foreground">Confirm the details and match each line to the catalogue. Nothing changes in stock until approval.</p></div><span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-accent px-2.5 py-1.5 text-[10px] font-semibold text-accent-foreground"><ShieldCheck size={13} /> Review only · no stock posted</span></section>
 
       {reviewDrafts.length > 1 && <nav aria-label="Documents to review" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{reviewDrafts.map((draft, index) => <button key={draft.id} type="button" onClick={() => setActiveId(draft.id)} className={`flex min-w-0 items-center gap-3 rounded-sm border px-3 py-2.5 text-left transition-colors ${draft.id === activeDraft.id ? "border-primary bg-accent/40" : "border-border bg-card hover:bg-muted/40"}`}><span className="grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-[10px] font-semibold text-primary">{index + 1}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{draft.filename}</span><span className="block truncate text-[10px] text-muted-foreground">{suppliers.find((supplier) => supplier.id === draft.document.supplierId)?.name ?? "Supplier"} · Extracted</span></span>{draft.id === activeDraft.id && <Check size={14} className="shrink-0 text-primary" />}</button>)}</nav>}
 
