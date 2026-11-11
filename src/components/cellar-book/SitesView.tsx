@@ -8,6 +8,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import DraughtSetupDialog from "@/components/cellar-book/DraughtSetupDialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
@@ -27,6 +28,7 @@ export default function SitesView() {
   const { data, role, siteId, canDo, addSite, deleteSite } = useCellarBook();
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Site | null>(null);
+  const [draughtSetupSite, setDraughtSetupSite] = useState<Site | null>(null);
   const [form, setForm] = useState<SiteForm>(emptyForm);
   const [supplierIds, setSupplierIds] = useState<string[]>([]);
   const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Stock Taker" || role === "Area Manager" ? ["leeds", "york"] : data.sites.map((site) => site.id);
@@ -76,6 +78,18 @@ export default function SitesView() {
         <div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Copper Kettle Group</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">The pubs, people and suppliers behind this stock ledger. Each site keeps its own on-hand balance and document trail.</p></div>
         {isAdmin && <Button className="h-9 shrink-0 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> Add a site</Button>}
       </section>
+      <section className="overflow-hidden rounded-md border border-border bg-card">
+        <div className="border-b border-border px-4 py-3 sm:px-5"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Draught stock setup</p><h2 className="mt-1 font-heading text-2xl">What each pub sells on draught</h2><p className="mt-1 text-xs text-muted-foreground">Choose each pub’s draught products and the pints lost per line clean.</p></div>
+        <div className="divide-y divide-border">
+          {siteCards.map((site) => {
+            const lineNames = (site.draughtLines ?? []).map((line) => data.products.find((product) => product.id === line.productId)?.name).filter((name): name is string => Boolean(name));
+            return <div key={site.id} className="flex min-w-0 flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="min-w-0"><p className="truncate text-sm font-semibold">{site.name} <span className="font-normal text-muted-foreground">· {site.town}</span></p><p className="mt-1 truncate text-xs text-muted-foreground">{lineNames.length ? lineNames.join(" · ") : "No draught products set up yet"}</p></div>
+              {canDo("edit") && <Button variant="outline" size="sm" className="shrink-0" onClick={() => setDraughtSetupSite(site)}>Set up draught lines</Button>}
+            </div>;
+          })}
+        </div>
+      </section>
       <section className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         {siteCards.map((site) => {
           const siteDocs = data.documents.filter((document) => document.siteId === site.id);
@@ -93,6 +107,7 @@ export default function SitesView() {
       {siteCards.length === 0 && <div className="grid min-h-60 place-items-center rounded-md border border-dashed border-border bg-card p-8 text-center"><p className="text-sm text-muted-foreground">No assigned sites are available in this view.</p></div>}
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle className="font-heading text-2xl">Add a pub site</DialogTitle><DialogDescription>Give the pub its own stock balances and assign the suppliers it uses.</DialogDescription></DialogHeader><div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1.5 sm:col-span-2"><Label htmlFor="site-name">Pub name</Label><Input id="site-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. The Railway Arms" /></div><div className="space-y-1.5"><Label htmlFor="site-town">Town or city</Label><Input id="site-town" value={form.town} onChange={(event) => setForm({ ...form, town: event.target.value })} placeholder="e.g. Leeds" /></div><div className="space-y-1.5"><Label htmlFor="site-manager">Site manager</Label><Input id="site-manager" value={form.manager} onChange={(event) => setForm({ ...form, manager: event.target.value })} placeholder="Not assigned yet" /></div><div className="space-y-1.5 sm:col-span-2"><Label htmlFor="site-address">Address</Label><Input id="site-address" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Street and postcode" /></div></div><div><p className="mb-2 text-sm font-medium">Suppliers for this pub</p><div className="grid gap-2 sm:grid-cols-2">{data.suppliers.map((supplier) => <label key={supplier.id} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2.5 text-xs"><Checkbox checked={supplierIds.includes(supplier.id)} onCheckedChange={(checked) => setSupplierIds((current) => checked === true ? [...current, supplier.id] : current.filter((id) => id !== supplier.id))} /><span className="min-w-0 truncate">{supplier.name}</span></label>)}</div></div><DialogFooter><Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button><Button onClick={createSite} className="gap-2"><Plus size={15} /> Add site</Button></DialogFooter></DialogContent></Dialog>
+      {draughtSetupSite && <DraughtSetupDialog site={draughtSetupSite} onClose={() => setDraughtSetupSite(null)} />}
     </div>
   );
 }

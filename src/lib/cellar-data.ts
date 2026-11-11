@@ -11,6 +11,11 @@ export type DocumentType = "Delivery note" | "Credit note" | "Invoice";
 export type DocumentStatus = "Uploaded" | "Scanning" | "Needs review" | "Approved" | "Disputed";
 export type StockCategory = "Draught" | "Spirits" | "Wine" | "Soft Drinks" | "Food" | "Consumables" | "Cocktail mixes";
 
+export interface SiteDraughtLine {
+  productId: string;
+  cleaningPints: number;
+}
+
 export interface Site {
   id: string;
   name: string;
@@ -18,6 +23,7 @@ export interface Site {
   address: string;
   manager: string;
   suppliers: number;
+  draughtLines?: SiteDraughtLine[];
 }
 
 export interface Supplier {
@@ -270,6 +276,10 @@ export function createInitialState(): CellarState {
     stock: { ...product.stock },
     opening: { ...product.opening },
   }));
+  const seededSites = sites.map((site) => ({
+    ...site,
+    draughtLines: getDefaultDraughtLines(site.id, seededProducts),
+  }));
   const seededDocuments = seedDocuments.map((document) => ({
     ...document,
     lines: document.lines.map((line) => ({ ...line })),
@@ -277,7 +287,7 @@ export function createInitialState(): CellarState {
     auditTrail: document.auditTrail?.map((entry) => ({ ...entry })),
   }));
   return {
-    sites: sites.map((site) => ({ ...site })),
+    sites: seededSites,
     suppliers: suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
     documents: seededDocuments,
     products: seededProducts,
@@ -286,6 +296,12 @@ export function createInitialState(): CellarState {
     users: seedUsers,
     threshold: 5,
   };
+}
+
+export function getDefaultDraughtLines(siteId: string, products: Product[]): SiteDraughtLine[] {
+  return products
+    .filter((product) => product.category === "Draught" && (product.stock[siteId] ?? 0) > 0)
+    .map((product) => ({ productId: product.id, cleaningPints: 3 }));
 }
 
 export function can(role: Role, action: "approve" | "upload-any" | "upload-delivery" | "edit" | "manage-users" | "stock-take" | "view-prices" | "view-sites"): boolean {

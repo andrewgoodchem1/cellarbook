@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import {
   can,
   createInitialState,
+  getDefaultDraughtLines,
   roles,
   sites,
   suppliers,
@@ -15,6 +16,7 @@ import {
   type Product,
   type Role,
   type Site,
+  type SiteDraughtLine,
   type StockCount,
   type TeamMember,
   type UploadReviewDraft,
@@ -50,6 +52,7 @@ interface CellarBookContextValue {
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
   addSite: (site: Site, supplierIds: string[]) => boolean;
+  updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
   deleteSite: (siteId: string) => boolean;
   inviteUser: (user: TeamMember) => void;
   updateUserRole: (id: string, role: Role) => void;
@@ -74,9 +77,16 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<{ data: CellarState; role: Role; siteId: string; reviewDrafts: UploadReviewDraft[]; lastSupplierId: string }>;
         if (parsed.data?.documents && parsed.data.products) {
+          const loadedProducts = parsed.data.products;
+          const loadedSites = Array.isArray(parsed.data.sites) ? parsed.data.sites : sites;
           setData({
             ...parsed.data,
-            sites: Array.isArray(parsed.data.sites) ? parsed.data.sites : sites.map((site) => ({ ...site })),
+            sites: loadedSites.map((site) => ({
+              ...site,
+              draughtLines: Array.isArray(site.draughtLines)
+                ? site.draughtLines.filter((line) => loadedProducts.some((product) => product.id === line.productId && product.category === "Draught"))
+                : getDefaultDraughtLines(site.id, loadedProducts),
+            })),
             suppliers: Array.isArray(parsed.data.suppliers) ? parsed.data.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
             weeklySales: Array.isArray(parsed.data.weeklySales) ? parsed.data.weeklySales : createInitialState().weeklySales,
           });
@@ -223,9 +233,23 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     if (role !== "Group Admin" || data.sites.some((item) => item.id === site.id || item.name.trim().toLowerCase() === site.name.trim().toLowerCase())) return false;
     setData((current) => ({
       ...current,
-      sites: [...current.sites, { ...site, suppliers: supplierIds.length }],
+      sites: [...current.sites, { ...site, suppliers: supplierIds.length, draughtLines: [] }],
       suppliers: current.suppliers.map((supplier) => supplierIds.includes(supplier.id) ? { ...supplier, sites: [...new Set([...supplier.sites, site.id])] } : supplier),
       products: current.products.map((product) => ({ ...product, stock: { ...product.stock, [site.id]: 0 }, opening: { ...product.opening, [site.id]: 0 } })),
+    }));
+    return true;
+  };
+  const updateSiteDraughtLines = (siteId: string, lines: SiteDraughtLine[]) => {
+    if (!can(role, "edit") || !data.sites.some((site) => site.id === siteId)) return false;
+    const validLines = lines.filter((line, index) =>
+      lines.findIndex((candidate) => candidate.productId === line.productId) === index
+      && data.products.some((product) => product.id === line.productId && product.category === "Draught")
+      && Number.isFinite(line.cleaningPints)
+      && line.cleaningPints > 0,
+    );
+    setData((current) => ({
+      ...current,
+      sites: current.sites.map((site) => site.id === siteId ? { ...site, draughtLines: validLines } : site),
     }));
     return true;
   };
@@ -302,6 +326,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     addProduct,
     updateProduct,
     addSite,
+    updateSiteDraughtLines,
     deleteSite,
     inviteUser,
     updateUserRole,
