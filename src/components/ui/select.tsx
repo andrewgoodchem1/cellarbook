@@ -6,7 +6,34 @@ import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "@/lib/utils"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
-const Select = SelectPrimitive.Root
+type SelectLabelRegistrar = (value: string | number, label: string) => void
+
+const SelectLabelContext = React.createContext<SelectLabelRegistrar | null>(null)
+
+function getSelectItemLabel(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node)
+  if (Array.isArray(node)) return node.map(getSelectItemLabel).join("")
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return getSelectItemLabel(node.props.children)
+  }
+  return ""
+}
+
+function Select<Value, Multiple extends boolean | undefined = false>(
+  props: SelectPrimitive.Root.Props<Value, Multiple>
+) {
+  const [labels, setLabels] = React.useState<Record<string, React.ReactNode>>({})
+  const registerLabel = React.useCallback<SelectLabelRegistrar>((value, label) => {
+    const key = String(value)
+    setLabels((current) => current[key] === label ? current : { ...current, [key]: label })
+  }, [])
+
+  return (
+    <SelectLabelContext.Provider value={registerLabel}>
+      <SelectPrimitive.Root {...props} items={props.items ?? labels} />
+    </SelectLabelContext.Provider>
+  )
+}
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (
@@ -111,11 +138,24 @@ function SelectLabel({
 function SelectItem({
   className,
   children,
+  value,
+  label,
   ...props
 }: SelectPrimitive.Item.Props) {
+  const registerLabel = React.useContext(SelectLabelContext)
+  const itemLabel = label ?? getSelectItemLabel(children)
+
+  React.useEffect(() => {
+    if (registerLabel && (typeof value === "string" || typeof value === "number") && itemLabel) {
+      registerLabel(value, itemLabel)
+    }
+  }, [registerLabel, value, itemLabel])
+
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
+      value={value}
+      label={label}
       className={cn(
         "relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className
