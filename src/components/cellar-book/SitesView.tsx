@@ -31,7 +31,7 @@ export default function SitesView() {
   const [draughtSetupSite, setDraughtSetupSite] = useState<Site | null>(null);
   const [form, setForm] = useState<SiteForm>(emptyForm);
   const [supplierIds, setSupplierIds] = useState<string[]>([]);
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Stock Taker" || role === "Area Manager" ? ["leeds", "york"] : data.sites.map((site) => site.id);
+  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Stock Taker" || role === "Area Manager" ? ["leeds", "york"] : data.sites.map((site) => site.id);
   const siteCards = data.sites.filter((site) => allowedSiteIds.includes(site.id) && (siteId === "group" || site.id === siteId));
   const isAdmin = role === "Group Admin";
 

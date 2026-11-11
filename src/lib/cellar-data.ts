@@ -163,6 +163,40 @@ export interface CellarState {
 
 export const roles: Role[] = ["Group Admin", "Area Manager", "Site Manager", "Stock Taker", "Bar Supervisor"];
 
+export const permissionActions = [
+  "approve",
+  "upload-any",
+  "upload-delivery",
+  "edit",
+  "manage-users",
+  "stock-take",
+  "transfer-stock",
+  "record-wastage",
+  "view-prices",
+  "view-sites",
+  "view-team",
+] as const;
+
+export type PermissionAction = typeof permissionActions[number];
+export type RolePermissionOverrides = Partial<Record<Role, Partial<Record<PermissionAction, boolean>>>>;
+
+export function normaliseRolePermissionOverrides(value: unknown): RolePermissionOverrides {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const source = value as Record<string, unknown>;
+  const result: RolePermissionOverrides = {};
+  for (const role of roles) {
+    const roleValue = source[role];
+    if (typeof roleValue !== "object" || roleValue === null || Array.isArray(roleValue)) continue;
+    const roleSource = roleValue as Record<string, unknown>;
+    const permissions: Partial<Record<PermissionAction, boolean>> = {};
+    for (const action of permissionActions) {
+      if (typeof roleSource[action] === "boolean") permissions[action] = roleSource[action];
+    }
+    if (Object.keys(permissions).length) result[role] = permissions;
+  }
+  return result;
+}
+
 export const sites: Site[] = [
   { id: "leeds", name: "The Copper Kettle", town: "Leeds", address: "18 Call Lane, Leeds LS1 7ES", manager: "Helen Ward", suppliers: 6 },
   { id: "york", name: "The Old Ship", town: "York", address: "12 King’s Street, York YO1 8BH", manager: "Tom Fletcher", suppliers: 5 },
@@ -324,8 +358,11 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
     .map((product) => ({ productId: product.id, cleaningPints: 3 }));
 }
 
-export function can(role: Role, action: "approve" | "upload-any" | "upload-delivery" | "edit" | "manage-users" | "stock-take" | "transfer-stock" | "view-prices" | "view-sites"): boolean {
+export function can(role: Role, action: PermissionAction, overrides?: RolePermissionOverrides): boolean {
   if (role === "Group Admin") return true;
+  const override = overrides?.[role]?.[action];
+  if (typeof override === "boolean") return override;
+  if (action === "record-wastage") return role !== "Stock Taker";
   if (role === "Area Manager") return ["approve", "transfer-stock", "view-prices", "view-sites"].includes(action);
   if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "transfer-stock", "view-prices", "view-sites"].includes(action);
   if (role === "Stock Taker") return ["stock-take", "view-prices", "view-sites"].includes(action);

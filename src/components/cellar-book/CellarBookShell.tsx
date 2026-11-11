@@ -31,7 +31,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
 import { CellarBookProvider, useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { can, roles } from "@/lib/cellar-data";
+import { roles } from "@/lib/cellar-data";
 import { toast } from "sonner";
 
 const navigation = [
@@ -44,7 +44,7 @@ const navigation = [
   { href: "/suppliers", label: "Suppliers", icon: Truck },
   { href: "/products", label: "Products", icon: Package },
   { href: "/sites", label: "Sites", icon: Store, action: "view-sites" as const },
-  { href: "/team", label: "People & access", icon: Users, action: "manage-users" as const },
+  { href: "/team", label: "People & access", icon: Users, action: "view-team" as const },
   { href: "/settings", label: "Settings", icon: Settings2, action: "manage-users" as const },
 ];
 
@@ -106,7 +106,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const renderNav = (mobile = false) => (
     <nav aria-label="Main navigation" className="space-y-1">
       {navigation.map(({ href, label, icon: Icon, action }) => {
-        const locked = action ? !can(role, action) : false;
+        const locked = action ? !canDo(action) : false;
         const active = href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
         return (
           <Link

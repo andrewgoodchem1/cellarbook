@@ -308,7 +308,7 @@ function parseSquareSales(text: string, data: ReturnType<typeof useCellarBook>["
 }
 
 export default function ReportsView() {
-  const { data, role, siteId, replaceWeeklySales } = useCellarBook();
+  const { data, role, siteId, replaceWeeklySales, canDo } = useCellarBook();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [period, setPeriod] = useState<Period>("four-weeks");
   const [categoryFilter, setCategoryFilter] = useState("All");
@@ -480,7 +480,7 @@ export default function ReportsView() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  if (role === "Bar Supervisor") return <Card className="border-dashed shadow-none"><CardContent className="grid min-h-64 place-items-center px-5 py-10 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><Info size={20} /></span><h2 className="mt-4 font-heading text-2xl">Reports are for stock control roles</h2><p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">Bar Supervisors can record deliveries, but sales, costs and variance reports are available to the stock control team.</p></div></CardContent></Card>;
+  if (!canDo("view-prices")) return <Card className="border-dashed shadow-none"><CardContent className="grid min-h-64 place-items-center px-5 py-10 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><Info size={20} /></span><h2 className="mt-4 font-heading text-2xl">Reports are locked for this role</h2><p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">Ask a Group Admin to enable report access in the role permissions.</p></div></CardContent></Card>;
 
   return (
     <div className="space-y-5">

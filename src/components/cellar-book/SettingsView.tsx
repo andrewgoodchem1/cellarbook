@@ -2,36 +2,37 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Check, DatabaseBackup, Download, FileScan, RefreshCw, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { DatabaseBackup, Download, FileScan, RefreshCw, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { can, roles, sites, type Role } from "@/lib/cellar-data";
+import { roles, sites, type PermissionAction } from "@/lib/cellar-data";
 import { downloadCsv, siteName, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
-const permissions: Array<{ label: string; allowed: (role: Role) => boolean }> = [
-  { label: "Upload documents", allowed: (role) => can(role, "upload-any") || can(role, "upload-delivery") },
-  { label: "Approve & post", allowed: (role) => can(role, "approve") },
-  { label: "Edit document", allowed: (role) => can(role, "edit") },
-  { label: "View supplier prices", allowed: (role) => can(role, "view-prices") },
-  { label: "Run stock take", allowed: (role) => can(role, "stock-take") },
-  { label: "Transfer stock between pubs", allowed: (role) => can(role, "transfer-stock") },
-  { label: "Manage products", allowed: (role) => can(role, "edit") },
-  { label: "Manage suppliers", allowed: (role) => can(role, "edit") },
-  { label: "Manage users", allowed: (role) => can(role, "manage-users") },
-  { label: "View all sites", allowed: (role) => can(role, "view-sites") },
-  { label: "Export", allowed: () => true },
+const permissions: Array<{ action: PermissionAction; label: string }> = [
+  { action: "upload-any", label: "Upload any paperwork" },
+  { action: "upload-delivery", label: "Upload delivery notes" },
+  { action: "approve", label: "Approve & post stock" },
+  { action: "edit", label: "Edit documents, products & suppliers" },
+  { action: "view-prices", label: "View supplier prices" },
+  { action: "stock-take", label: "Run stock takes" },
+  { action: "transfer-stock", label: "Transfer stock between pubs" },
+  { action: "record-wastage", label: "Record wastage & line cleaning" },
+  { action: "manage-users", label: "Manage team members" },
+  { action: "view-sites", label: "View assigned pub details" },
+  { action: "view-team", label: "View team directory" },
 ];
 
 export default function SettingsView() {
-  const { data, role, setThreshold, resetDemo } = useCellarBook();
+  const { data, role, setThreshold, resetDemo, canDo, canForRole, setRolePermission } = useCellarBook();
   const [activeTab, setActiveTab] = useState("overview");
   const isAdmin = role === "Group Admin";
-  const canUploadDocuments = can(role, "upload-any") || can(role, "upload-delivery");
+  const canUploadDocuments = canDo("upload-any") || canDo("upload-delivery");
   const exportAll = () => downloadCsv("cellarbook-documents.csv", [["Date", "Type", "Supplier", "Document number", "Site", "Status", "Total"], ...data.documents.map((document) => [document.date, document.type, supplierName(document.supplierId), document.number, siteName(document.siteId), document.status, document.total.toFixed(2)])]);
   const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Site", "Product", "Category", "Pack", "Opening", "On hand", "Current cost", "Stock value"], ...data.products.flatMap((product) => sites.map((site) => [site.name, product.name, product.category, product.pack, product.opening[site.id] ?? 0, product.stock[site.id] ?? 0, product.cost.toFixed(2), ((product.stock[site.id] ?? 0) * product.cost).toFixed(2)]))]);
 
@@ -64,7 +65,25 @@ export default function SettingsView() {
           {!isAdmin && <p className="rounded-sm border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">Group Admin access is required to change approval settings, export records or reset the demo data.</p>}
         </TabsContent>
 
-        <TabsContent value="roles" className="mt-5"><section className="overflow-hidden rounded-md border border-border bg-card"><div className="border-b border-border px-4 py-4 sm:px-5"><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><ShieldCheck size={14} /> Access overview</div><h2 className="mt-1 font-heading text-[24px]">Roles &amp; permissions</h2><p className="mt-1 text-xs text-muted-foreground">A read-only view of what each team role can do. Access changes immediately with the demo role in the top bar.</p></div><div className="overflow-x-auto"><Table className="min-w-[940px]"><TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader><TableBody>{permissions.map((permission) => <TableRow key={permission.label}><TableCell className="sticky left-0 bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>{roles.map((item) => { const allowed = permission.allowed(item); return <TableCell key={item} className="text-center">{allowed ? <span aria-label="Allowed" className="inline-grid size-6 place-items-center rounded-full bg-success/10 text-success"><Check size={14} strokeWidth={2} /></span> : <span aria-label="Not allowed" className="text-sm text-muted-foreground">—</span>}</TableCell>; })}</TableRow>)}</TableBody></Table></div><p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Bar Supervisors can upload delivery notes only; prices and totals stay hidden. Site access remains limited to each role’s assigned pubs.</p></section></TabsContent>
+        <TabsContent value="roles" className="mt-5">
+          <section className="overflow-hidden rounded-md border border-border bg-card">
+            <div className="border-b border-border px-4 py-4 sm:px-5">
+              <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><ShieldCheck size={14} /> Role access</div>
+              <h2 className="mt-1 font-heading text-[24px]">Roles &amp; permissions</h2>
+              <p className="mt-1 text-xs text-muted-foreground">Choose which actions each role can use. Changes apply immediately in this preview.</p>
+            </div>
+            <div className="overflow-x-auto">
+              <Table className="min-w-[940px]">
+                <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader>
+                <TableBody>{permissions.map((permission) => <TableRow key={permission.action}>
+                  <TableCell className="sticky left-0 bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
+                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
+                </TableRow>)}</TableBody>
+              </Table>
+            </div>
+            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on so access can always be managed. Bar Supervisors cannot view the team directory unless you enable it here. Changes are saved in this browser preview.</p>
+          </section>
+        </TabsContent>
 
         <TabsContent value="scan" className="mt-5"><section className="grid min-h-72 place-items-center rounded-md border border-border bg-card p-6 text-center sm:p-10"><div className="max-w-xl"><span className="mx-auto grid size-12 place-items-center rounded-full bg-accent text-primary"><FileScan size={20} /></span><p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary">Supplier paperwork</p><h2 className="mt-1 font-heading text-2xl">Camera photos and PDFs become editable drafts</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">Scan delivery notes, credit notes and invoices, then review supplier details, dates, product lines and totals. Unmatched products stay flagged, and stock changes only after approval.</p>{canUploadDocuments ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} variant="outline" className="mt-5 gap-2"><FileScan size={14} /> Start a document scan</Button> : <p className="mt-5 text-xs text-muted-foreground">Your current role can review paperwork but can’t upload documents.</p>}</div></section></TabsContent>
       </Tabs>

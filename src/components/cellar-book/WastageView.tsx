@@ -170,7 +170,7 @@ export default function WastageView() {
     });
   }, [data.products, store.wastage, today, visibleSiteIds]);
   const estimatedLoss = visibleWastage.reduce((total, record) => total + wastageValue(record, data.products.find((product) => product.id === record.productId)), 0);
-  const canRecord = role !== "Stock Taker";
+  const canRecord = canDo("record-wastage");
   const canAddProducts = canDo("edit");
   const selectedWastageProduct = data.products.find((product) => product.id === wastageForm.productId);
   const measuredByVolume = selectedWastageProduct?.category === "Draught" || selectedWastageProduct?.category === "Spirits";
