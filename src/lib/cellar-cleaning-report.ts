@@ -1,12 +1,12 @@
 import { jsPDF } from "jspdf";
 
 export interface CellarCleaningReportRow {
-  date: string;
-  time: string;
+  dateRange: string;
   site: string;
   line: string;
+  cleanCount: number;
   amountMl: number;
-  method: string;
+  methods: string;
   cleanedBy: string;
   checkedBy: string;
   nextDueDate: string;
@@ -32,15 +32,15 @@ export function downloadCellarCleaningReportPdf({ rows, fromDate, toDate, scopeN
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 12;
   const columns = [
-    { label: "DATE / TIME", width: 20, get: (row: CellarCleaningReportRow) => `${displayDate(row.date)}\n${row.time || "—"}` },
+    { label: "DATE RANGE / CLEANS", width: 32, get: (row: CellarCleaningReportRow) => `${row.dateRange}\n${row.cleanCount} cleans` },
     { label: "PUB", width: 24, get: (row: CellarCleaningReportRow) => row.site },
-    { label: "LINE", width: 28, get: (row: CellarCleaningReportRow) => row.line },
-    { label: "DRAW-OFF", width: 16, get: (row: CellarCleaningReportRow) => `${row.amountMl.toLocaleString("en-GB")} ml` },
-    { label: "METHOD / SOLUTION", width: 33, get: (row: CellarCleaningReportRow) => row.method },
-    { label: "CLEANED BY", width: 24, get: (row: CellarCleaningReportRow) => row.cleanedBy },
+    { label: "LINE / PRODUCT", width: 30, get: (row: CellarCleaningReportRow) => row.line },
+    { label: "TOTAL DRAW-OFF", width: 20, get: (row: CellarCleaningReportRow) => `${row.amountMl.toLocaleString("en-GB")} ml` },
+    { label: "METHODS / SOLUTIONS", width: 30, get: (row: CellarCleaningReportRow) => row.methods || "—" },
+    { label: "CLEANED BY", width: 24, get: (row: CellarCleaningReportRow) => row.cleanedBy || "—" },
     { label: "CHECKED BY", width: 24, get: (row: CellarCleaningReportRow) => row.checkedBy || "—" },
     { label: "NEXT DUE", width: 21, get: (row: CellarCleaningReportRow) => displayDate(row.nextDueDate) },
-    { label: "NOTES", width: 82, get: (row: CellarCleaningReportRow) => row.notes || "—" },
+    { label: "NOTES", width: 68, get: (row: CellarCleaningReportRow) => row.notes || "—" },
   ];
   const tableWidth = columns.reduce((total, column) => total + column.width, 0);
   let y = 47;
