@@ -1,0 +1,125 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Download, LockKeyhole, Plus, Save, ClipboardCheck, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
+import { sites, type StockCategory, type StockCount } from "@/lib/cellar-data";
+import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
+import { toast } from "sonner";
+
+const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
+
+export default function StockTakeView() {
+  const { data, siteId, role, canDo, addCount, updateCount, completeCount } = useCellarBook();
+  const [activeId, setActiveId] = useState(data.counts[0]?.id ?? "");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [countType, setCountType] = useState<"Full" | "Spot">("Full");
+  const [countSite, setCountSite] = useState(siteId === "group" ? "leeds" : siteId);
+  const [countCategory, setCountCategory] = useState<StockCategory>("Draught");
+  const canTake = canDo("stock-take");
+  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Stock Taker" || role === "Area Manager" ? ["leeds", "york"] : sites.map((site) => site.id);
+  const visibleCounts = data.counts.filter((count) => allowedSiteIds.includes(count.siteId));
+  const selectedCount = visibleCounts.find((count) => count.id === activeId) ?? visibleCounts[0];
+  const countProducts = selectedCount ? data.products.filter((product) => selectedCount.quantities[product.id] !== undefined) : [];
+  const result = useMemo(() => {
+    if (!selectedCount) return { varianceUnits: 0, value: 0, missing: 0, accurate: 0 };
+    return countProducts.reduce((summary, product) => {
+      const variance = (selectedCount.quantities[product.id] ?? 0) - (selectedCount.expected[product.id] ?? 0);
+      return { varianceUnits: summary.varianceUnits + variance, value: summary.value + variance * product.cost, missing: summary.missing + (variance < 0 ? 1 : 0), accurate: summary.accurate + (variance === 0 ? 1 : 0) };
+    }, { varianceUnits: 0, value: 0, missing: 0, accurate: 0 });
+  }, [selectedCount, countProducts]);
+
+  const startCount = () => {
+    const chosen = data.products.filter((product) => countType === "Full" || product.category === countCategory);
+    const quantities = Object.fromEntries(chosen.map((product) => [product.id, product.stock[countSite] ?? 0]));
+    const next: StockCount = {
+      id: `count-${Date.now()}`,
+      date: new Date().toISOString().slice(0, 10),
+      siteId: countSite,
+      takenBy: data.users.find((user) => user.role === role)?.name ?? "Demo stock taker",
+      type: countType,
+      status: "In progress",
+      quantities,
+      expected: { ...quantities },
+    };
+    addCount(next);
+    setActiveId(next.id);
+    setCreateOpen(false);
+    toast.success(`${countType} stock take started`, { description: `${chosen.length} products ready to count at ${siteName(countSite)}.` });
+  };
+
+  const changeQuantity = (productId: string, quantity: number) => {
+    if (!selectedCount || selectedCount.status !== "In progress") return;
+    updateCount({ ...selectedCount, quantities: { ...selectedCount.quantities, [productId]: quantity } });
+  };
+
+  const saveProgress = () => {
+    if (selectedCount) {
+      updateCount(selectedCount);
+      toast.success("Count saved", { description: "Your progress is saved in this browser." });
+    }
+  };
+
+  const finishCount = () => {
+    if (!selectedCount) return;
+    completeCount(selectedCount);
+    toast.success("Stock take complete", { description: "The counted closing quantities now match the stock ledger." });
+  };
+
+  const exportCount = () => {
+    if (!selectedCount) return;
+    downloadCsv(`stock-take-${selectedCount.date}.csv`, [["Product", "Category", "Expected", "Counted", "Variance", "Value impact"], ...countProducts.map((product) => {
+      const expected = selectedCount.expected[product.id] ?? 0;
+      const counted = selectedCount.quantities[product.id] ?? 0;
+      return [product.name, product.category, expected, counted, counted - expected, ((counted - expected) * product.cost).toFixed(2)];
+    })]);
+  };
+
+  if (!canTake) return <section className="mx-auto grid min-h-[54vh] max-w-lg place-items-center rounded-md border border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-muted text-muted-foreground"><LockKeyhole size={20} /></span><h2 className="mt-4 font-heading text-2xl">Stock takes are locked for this role</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">Stock Takers, Site Managers and Group Admins can open or complete a count. Your current role can still view the ledger.</p></div></section>;
+
+  return (
+    <div className="space-y-5">
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Count and reconcile</p><p className="mt-1 max-w-[63ch] text-sm leading-6 text-muted-foreground">Count what’s on the shelf against the expected ledger balance. Completing a count reconciles the on-hand quantity for this pub.</p></div><div className="flex gap-2"><Button variant="outline" className="h-9 gap-2" onClick={exportCount} disabled={!selectedCount}><Download size={15} /> Export report</Button><Button className="h-9 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> New stock take</Button></div></section>
+
+      {visibleCounts.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saved stock takes">{visibleCounts.map((count) => <button key={count.id} type="button" onClick={() => setActiveId(count.id)} className={`flex min-w-[180px] items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${selectedCount?.id === count.id ? "border-primary/35 bg-accent/35" : "border-border bg-card hover:bg-muted/50"}`}><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><ClipboardCheck size={16} /></span><span className="min-w-0"><span className="block truncate text-xs font-semibold">{siteName(count.siteId)}</span><span className="block truncate text-[10px] text-muted-foreground">{dateLabel(count.date)} · {count.type}</span></span><span className={`ml-auto shrink-0 rounded-sm px-1.5 py-1 text-[9px] font-semibold ${count.status === "Complete" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{count.status}</span></button>)}</div>}
+
+      {!selectedCount ? <div className="grid min-h-72 place-items-center rounded-md border border-dashed border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><ClipboardCheck size={20} /></span><h2 className="mt-3 font-heading text-2xl">No counts yet</h2><p className="mt-1 text-sm text-muted-foreground">Start a full count or check a single product category.</p><Button className="mt-4 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> Start the first count</Button></div></div> : <>
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Counted lines</p><p className="mt-2 font-heading text-3xl tabular-nums">{countProducts.length}<span className="ml-1 text-sm text-muted-foreground">/ {data.products.length}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>
+          <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Variance</p><p className={`mt-2 font-heading text-3xl tabular-nums ${result.varianceUnits < 0 ? "text-warning" : result.varianceUnits > 0 ? "text-success" : ""}`}>{result.varianceUnits > 0 ? "+" : ""}{result.varianceUnits} <span className="text-sm">units</span></p><p className="mt-1 text-[10px] text-muted-foreground">Net difference from expected</p></article>
+          <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Value impact</p><p className="mt-2 font-heading text-3xl tabular-nums">{money(result.value)}</p><p className="mt-1 text-[10px] text-muted-foreground">At latest catalogue cost</p></article>
+          <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Lines to investigate</p><p className="mt-2 font-heading text-3xl tabular-nums">{countProducts.length - result.accurate}</p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.status === "Complete" ? "Reported variances" : "Current count variances"}</p></article>
+        </section>
+
+        <section className="overflow-hidden rounded-md border border-border bg-card">
+          <div className="flex flex-col gap-2 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">{selectedCount.status === "Complete" ? "Variance report" : "Live count sheet"}</p><h3 className="mt-1 font-heading text-[22px]">{siteName(selectedCount.siteId)} · {selectedCount.type} count</h3></div><p className="text-xs text-muted-foreground">{dateLabel(selectedCount.date)} <span className="mx-1">·</span> by {selectedCount.takenBy}</p></div>
+          <div className="divide-y divide-border">
+            {categories.filter((category) => countProducts.some((product) => product.category === category)).map((category) => <div key={category}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{category}</div>{countProducts.filter((product) => product.category === category).map((product) => {
+              const expected = selectedCount.expected[product.id] ?? 0;
+              const counted = selectedCount.quantities[product.id] ?? 0;
+              const variance = counted - expected;
+              const impact = variance * product.cost;
+              return <div key={product.id} className="grid grid-cols-[minmax(0,1fr)_60px_60px] items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_72px_92px_110px_108px] sm:px-5">
+                <span className="min-w-0"><span className="block truncate text-xs font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · par {product.par}</span></span>
+                <span className="text-right text-xs tabular-nums sm:text-center"><span className="block text-[9px] text-muted-foreground sm:hidden">Expected</span>{expected}</span>
+                <div className="min-w-0"><span className="mb-1 block text-right text-[9px] text-muted-foreground sm:hidden">Counted</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="0.1" value={counted} aria-label={`Counted quantity for ${product.name}`} onChange={(event) => changeQuantity(product.id, Number(event.target.value))} className="h-8 px-2 text-right text-xs tabular-nums sm:text-center" /> : <span className="block text-right text-xs font-semibold tabular-nums sm:text-center">{counted}</span>}</div>
+                <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}`}>{variance > 0 ? "+" : ""}{variance} <span className="font-normal">{product.unit}</span></span>
+                <span className={`hidden text-right text-xs tabular-nums sm:block ${impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}`}>{money(impact)}</span>
+                <div className="col-span-full -mt-1 flex justify-end gap-4 text-[10px] sm:hidden"><span className={variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}>Variance {variance > 0 ? "+" : ""}{variance} {product.unit}</span><span className={impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}>Value {money(impact)}</span></div>
+              </div>;
+            })}</div>)}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:px-5"><span className="flex items-center gap-2 text-[10px] text-muted-foreground"><span className="size-2 rounded-full bg-warning" /> Variances use expected stock at count start</span>{selectedCount.status === "In progress" ? <div className="flex gap-2"><Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={saveProgress}><Save size={14} /> Save progress</Button><Button size="sm" className="h-8 gap-1.5" onClick={finishCount}><CheckCircle2 size={14} /> Complete count</Button></div> : <span className="flex items-center gap-1.5 text-xs font-semibold text-success"><CheckCircle2 size={14} /> Count complete · ledger reconciled</span>}</div>
+        </section>
+        {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}.</p>}
+      </>}
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent className="max-w-md"><DialogHeader><DialogTitle className="font-heading text-2xl">Start a stock take</DialogTitle><DialogDescription>Choose the pub and the scope of this count. Expected quantities are captured when it starts.</DialogDescription></DialogHeader><div className="space-y-4"><div className="space-y-1.5"><Label htmlFor="count-site">Pub site</Label><Select value={countSite} onValueChange={(value) => value && setCountSite(value)}><SelectTrigger id="count-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name} · {site.town}</SelectItem>)}</SelectContent></Select></div><div className="space-y-1.5"><Label htmlFor="count-type">Count type</Label><Select value={countType} onValueChange={(value) => value && setCountType(value as "Full" | "Spot")}><SelectTrigger id="count-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Full">Full stock count</SelectItem><SelectItem value="Spot">Spot count</SelectItem></SelectContent></Select></div>{countType === "Spot" && <div className="space-y-1.5"><Label htmlFor="count-category">Category</Label><Select value={countCategory} onValueChange={(value) => value && setCountCategory(value as StockCategory)}><SelectTrigger id="count-category" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent></Select></div>}</div><DialogFooter><Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button><Button onClick={startCount} className="gap-2"><Plus size={15} /> Start count</Button></DialogFooter></DialogContent></Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,102 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowDownRight, ArrowUpRight, Boxes, ChevronRight, Download, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
+import { sites, type Product, type StockCategory } from "@/lib/cellar-data";
+import { dateLabel, downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
+import CellarStatus from "@/components/cellar-book/CellarStatus";
+
+const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
+
+export default function StockLedgerView() {
+  const { data, siteId, role, canDo } = useCellarBook();
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("all");
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const showPrices = canDo("view-prices");
+  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
+  const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
+  const filteredProducts = useMemo(() => data.products.filter((product) => {
+    return (category === "all" || product.category === category) && `${product.name} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
+  }), [data.products, category, query]);
+  const selectedMovements = selectedProduct ? data.documents.flatMap((document) => {
+    if (!activeSiteIds.includes(document.siteId)) return [];
+    const lines = document.lines.filter((line) => line.productId === selectedProduct.id);
+    if (!lines.length) return [];
+    return [{ document, quantity: lines.reduce((sum, line) => sum + line.quantity, 0), value: lines.reduce((sum, line) => sum + line.lineTotal, 0) }];
+  }).sort((a, b) => b.document.date.localeCompare(a.document.date)) : [];
+
+  const metrics = (product: Product) => {
+    const opening = activeSiteIds.reduce((sum, id) => sum + (product.opening[id] ?? 0), 0);
+    const closing = activeSiteIds.reduce((sum, id) => sum + (product.stock[id] ?? 0), 0);
+    const deliveries = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && document.status === "Approved" && document.type === "Delivery note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id).reduce((lineSum, line) => lineSum + line.quantity, 0), 0);
+    const credits = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && document.status === "Approved" && document.type === "Credit note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id).reduce((lineSum, line) => lineSum + line.quantity, 0), 0);
+    return { opening, deliveries, credits, closing, usage: Math.max(0, opening + deliveries - credits - closing), value: closing * product.cost };
+  };
+  const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Product", "Category", "Pack", "Opening", "Deliveries in", "Credits out", "Transfers", "Theoretical usage", "Closing", ...(showPrices ? ["Value"] : [])], ...filteredProducts.map((product) => {
+    const row = metrics(product);
+    return [product.name, product.category, product.pack, row.opening, row.deliveries, row.credits, 0, row.usage, row.closing, ...(showPrices ? [row.value.toFixed(2)] : [])];
+  })]);
+
+  return (
+    <div className="space-y-5">
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex gap-2"><Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
+
+      <section className="grid gap-3 sm:grid-cols-3">
+        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Products on ledger</p><p className="mt-2 font-heading text-3xl tabular-nums">{data.products.length}</p><p className="mt-1 text-[10px] text-muted-foreground">Across {activeSiteIds.length} {activeSiteIds.length === 1 ? "site" : "sites"}</p></article>
+        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Units in stock</p><p className="mt-2 font-heading text-3xl tabular-nums">{data.products.reduce((sum, product) => sum + activeSiteIds.reduce((siteSum, id) => siteSum + (product.stock[id] ?? 0), 0), 0)}</p><p className="mt-1 text-[10px] text-muted-foreground">Current on-hand quantities</p></article>
+        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Stock value on hand</p><p className="mt-2 font-heading text-3xl tabular-nums">{showPrices ? money(data.products.reduce((sum, product) => sum + metrics(product).value, 0)) : "••••••"}</p><p className="mt-1 text-[10px] text-muted-foreground">{showPrices ? "At latest catalogue cost" : "Hidden for this role"}</p></article>
+      </section>
+
+      <section className="overflow-hidden rounded-md border border-border bg-card">
+        <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Stock movement ledger</p><h3 className="mt-1 font-heading text-[22px]">{siteId === "group" ? "All selected pubs" : siteName(siteId)}</h3></div>
+          <div className="flex gap-2"><div className="relative min-w-0 flex-1 sm:w-[220px]"><Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search products" placeholder="Find a product…" value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 pl-9" /></div><Select value={category} onValueChange={(value) => setCategory(value ?? "all")}><SelectTrigger aria-label="Filter by category" className="h-9 w-[135px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></div>
+        </div>
+
+        <div className="hidden overflow-x-auto xl:block">
+          <Table className="min-w-[1000px] text-xs"><TableHeader><TableRow className="bg-muted/50 hover:bg-muted/50"><TableHead className="px-5 py-3 text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Product</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Opening</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Deliveries in</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Credits out</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Transfers</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Usage</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Closing</TableHead><TableHead className="px-5 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Value</TableHead></TableRow></TableHeader>
+            {categories.filter((item) => category === "all" || item === category).map((group) => {
+              const groupProducts = filteredProducts.filter((product) => product.category === group);
+              if (!groupProducts.length) return null;
+              return <TableBody key={group}><TableRow className="bg-background/60 hover:bg-background/60"><TableHead colSpan={8} className="px-5 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">{group} <span className="ml-1 font-normal text-muted-foreground">{groupProducts.length} products</span></TableHead></TableRow>{groupProducts.map((product) => {
+                const row = metrics(product);
+                return <TableRow key={product.id} className="cursor-pointer" onClick={() => setSelectedProduct(product)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedProduct(product); } }} tabIndex={0} aria-label={`View movements for ${product.name}`}>
+                  <TableCell className="max-w-[260px] px-5 py-3"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · {supplierName(product.supplierId)}</span></TableCell><TableCell className="px-3 py-3 text-right tabular-nums">{row.opening}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-success">+{row.deliveries}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-warning">−{row.credits}</TableCell><TableCell className="px-3 py-3 text-right tabular-nums text-muted-foreground">0</TableCell><TableCell className="px-3 py-3 text-right tabular-nums">{row.usage}</TableCell><TableCell className="px-3 py-3 text-right font-bold tabular-nums">{row.closing} <span className="font-normal text-muted-foreground">{product.unit}</span></TableCell><TableCell className="px-5 py-3 text-right font-semibold tabular-nums">{showPrices ? money(row.value) : "••••"}</TableCell>
+                </TableRow>;
+              })}</TableBody>;
+            })}
+          </Table>
+        </div>
+
+        <div className="divide-y divide-border xl:hidden">
+          {filteredProducts.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No products match your search.</p> : categories.filter((item) => category === "all" || item === category).map((group) => {
+            const items = filteredProducts.filter((product) => product.category === group);
+            return items.length ? <div key={group}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{group} · {items.length}</div>{items.map((product) => {
+              const row = metrics(product);
+              return <button key={product.id} type="button" onClick={() => setSelectedProduct(product)} className="block w-full min-w-0 p-4 text-left hover:bg-muted/35"><span className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0"><span className="block truncate text-sm font-semibold">{product.name}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{product.pack} · {supplierName(product.supplierId)}</span></span><ChevronRight size={16} className="mt-1 shrink-0 text-muted-foreground" /></span><span className="mt-3 grid grid-cols-3 gap-2 text-xs"><span className="rounded-sm bg-background px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Opening</span><span className="font-semibold tabular-nums">{row.opening}</span></span><span className="rounded-sm bg-success/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Delivered</span><span className="font-semibold tabular-nums text-success">+{row.deliveries}</span></span><span className="rounded-sm bg-warning/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Credits out</span><span className="font-semibold tabular-nums text-warning">−{row.credits}</span></span></span><span className="mt-2 flex items-center justify-between text-xs"><span className="text-muted-foreground">Closing balance <strong className="ml-1 text-foreground">{row.closing} {product.unit}</strong></span><strong className="tabular-nums">{showPrices ? money(row.value) : "••••"}</strong></span></button>;
+            })}</div> : null;
+          })}
+        </div>
+        {filteredProducts.length === 0 && <div className="hidden p-8 text-center text-sm text-muted-foreground xl:block">No products match your search.</div>}
+        <div className="flex items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 text-[10px] text-muted-foreground sm:px-5"><span>Opening + deliveries − credits − usage = closing</span><span className="shrink-0">{showPrices ? "Values at current cost" : "Quantities view"}</span></div>
+      </section>
+
+      <Dialog open={Boolean(selectedProduct)} onOpenChange={(open) => { if (!open) setSelectedProduct(null); }}>
+        <DialogContent className="max-h-[88dvh] max-w-xl overflow-y-auto">
+          {selectedProduct && <><DialogHeader><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><Boxes size={14} /> Product trail</div><DialogTitle className="font-heading text-2xl">{selectedProduct.name}</DialogTitle><DialogDescription>{selectedProduct.pack} · {supplierName(selectedProduct.supplierId)} · {siteId === "group" ? `${activeSiteIds.length} selected sites` : siteName(siteId)}</DialogDescription></DialogHeader>
+            <div className="grid grid-cols-3 gap-2 rounded-md bg-muted/45 p-3 text-xs"><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">On hand</span><p className="mt-1 font-heading text-xl tabular-nums">{activeSiteIds.reduce((sum, id) => sum + (selectedProduct.stock[id] ?? 0), 0)} <span className="font-sans text-xs">{selectedProduct.unit}</span></p></div><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">Par level</span><p className="mt-1 font-heading text-xl tabular-nums">{selectedProduct.par}</p></div><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">Current cost</span><p className="mt-1 font-heading text-xl tabular-nums">{showPrices ? money(selectedProduct.cost) : "•••"}</p></div></div>
+            <div className="space-y-2"><p className="text-xs font-semibold">Source documents</p>{selectedMovements.length === 0 ? <p className="rounded-md border border-dashed border-border p-5 text-center text-xs text-muted-foreground">No matching documents in the selected period.</p> : selectedMovements.map(({ document, quantity, value }) => <Link key={document.id} href={`/documents/${document.id}`} onClick={() => setSelectedProduct(null)} className="flex min-w-0 items-center gap-3 rounded-md border border-border p-3 hover:bg-muted/45"><span className={`grid size-8 shrink-0 place-items-center rounded-sm ${document.type === "Credit note" ? "bg-warning/10 text-warning" : "bg-success/10 text-success"}`}>{document.type === "Credit note" ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{supplierName(document.supplierId)} · {document.number}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{dateLabel(document.date)} · {siteName(document.siteId)} · {quantity} units</span></span><span className="hidden shrink-0 sm:block"><CellarStatus status={document.status} /></span>{showPrices && <span className="shrink-0 text-xs font-semibold tabular-nums">{money(value)}</span>}</Link>)}</div>
+          </>}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,237 @@
+export type Role =
+  | "Group Admin"
+  | "Area Manager"
+  | "Site Manager"
+  | "Stock Taker"
+  | "Bar Supervisor";
+
+export type DocumentType = "Delivery note" | "Credit note" | "Invoice";
+export type DocumentStatus = "Uploaded" | "Scanning" | "Needs review" | "Approved" | "Disputed";
+export type StockCategory = "Draught" | "Spirits" | "Wine" | "Soft Drinks" | "Food" | "Consumables";
+
+export interface Site {
+  id: string;
+  name: string;
+  town: string;
+  address: string;
+  manager: string;
+  suppliers: number;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  accountNumber: string;
+  categories: StockCategory[];
+  sites: string[];
+  spend: number;
+  lastDelivery: string;
+  alert?: string;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  category: StockCategory;
+  pack: string;
+  unit: string;
+  par: number;
+  cost: number;
+  supplierId: string;
+  stock: Record<string, number>;
+  opening: Record<string, number>;
+}
+
+export interface DocumentLine {
+  id: string;
+  description: string;
+  productId: string | null;
+  pack: string;
+  quantity: number;
+  unitCost: number;
+  lineTotal: number;
+  credit: boolean;
+}
+
+export interface CellarDocument {
+  id: string;
+  date: string;
+  deliveryDate: string;
+  type: DocumentType;
+  supplierId: string;
+  number: string;
+  siteId: string;
+  uploadedBy: string;
+  status: DocumentStatus;
+  lines: DocumentLine[];
+  subtotal: number;
+  vat: number;
+  total: number;
+  comments: string[];
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  sites: string[];
+  lastActive: string;
+  status: "Active" | "Invited";
+}
+
+export interface StockCount {
+  id: string;
+  date: string;
+  siteId: string;
+  takenBy: string;
+  type: "Full" | "Spot";
+  status: "In progress" | "Complete";
+  quantities: Record<string, number>;
+  expected: Record<string, number>;
+}
+
+export interface CellarState {
+  documents: CellarDocument[];
+  products: Product[];
+  counts: StockCount[];
+  users: TeamMember[];
+  threshold: number;
+}
+
+export const roles: Role[] = ["Group Admin", "Area Manager", "Site Manager", "Stock Taker", "Bar Supervisor"];
+
+export const sites: Site[] = [
+  { id: "leeds", name: "The Copper Kettle", town: "Leeds", address: "18 Call Lane, Leeds LS1 7ES", manager: "Helen Ward", suppliers: 6 },
+  { id: "york", name: "The Old Ship", town: "York", address: "12 King’s Street, York YO1 8BH", manager: "Tom Fletcher", suppliers: 5 },
+  { id: "harrogate", name: "The Crown & Anchor", town: "Harrogate", address: "4 Parliament Street, Harrogate HG1 2QU", manager: "Aisha Patel", suppliers: 6 },
+];
+
+export const suppliers: Supplier[] = [
+  { id: "greene-king", name: "Greene King", accountNumber: "GK-48219", categories: ["Draught"], sites: ["leeds", "york", "harrogate"], spend: 12840.5, lastDelivery: "2026-11-09" },
+  { id: "carlsberg", name: "Carlsberg Britvic", accountNumber: "CB-77305", categories: ["Draught", "Soft Drinks"], sites: ["leeds", "york", "harrogate"], spend: 9462.2, lastDelivery: "2026-11-08", alert: "Birra Moretti up 4.8%" },
+  { id: "matthew-clark", name: "Matthew Clark", accountNumber: "MC-31864", categories: ["Spirits", "Wine"], sites: ["leeds", "york", "harrogate"], spend: 7835.74, lastDelivery: "2026-11-06" },
+  { id: "booker", name: "Booker", accountNumber: "BK-10982", categories: ["Food", "Soft Drinks", "Consumables"], sites: ["leeds", "york"], spend: 4312.88, lastDelivery: "2026-11-05", alert: "2 unmatched lines" },
+  { id: "brakes", name: "Brakes", accountNumber: "BR-55641", categories: ["Food"], sites: ["leeds", "york", "harrogate"], spend: 6210.16, lastDelivery: "2026-11-07" },
+  { id: "paynes", name: "Payne’s Dairies", accountNumber: "PD-90427", categories: ["Food"], sites: ["leeds", "harrogate"], spend: 1848.92, lastDelivery: "2026-11-10" },
+];
+
+export const seedProducts: Product[] = [
+  { id: "moretti", name: "Birra Moretti", category: "Draught", pack: "30L keg", unit: "keg", par: 8, cost: 112.8, supplierId: "carlsberg", stock: { leeds: 11, york: 7, harrogate: 9 }, opening: { leeds: 8, york: 6, harrogate: 7 } },
+  { id: "guinness", name: "Guinness Draught", category: "Draught", pack: "11 gallon keg", unit: "keg", par: 6, cost: 148.5, supplierId: "greene-king", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 6, york: 4, harrogate: 5 } },
+  { id: "landlord", name: "Timothy Taylor Landlord", category: "Draught", pack: "9 gallon cask", unit: "cask", par: 5, cost: 112.4, supplierId: "greene-king", stock: { leeds: 6, york: 8, harrogate: 4 }, opening: { leeds: 5, york: 6, harrogate: 5 } },
+  { id: "aspall", name: "Aspall Cyder", category: "Draught", pack: "30L keg", unit: "keg", par: 4, cost: 98.75, supplierId: "greene-king", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
+  { id: "coke", name: "Coca-Cola", category: "Soft Drinks", pack: "24 × 330ml", unit: "case", par: 10, cost: 18.2, supplierId: "carlsberg", stock: { leeds: 14, york: 11, harrogate: 12 }, opening: { leeds: 12, york: 10, harrogate: 10 } },
+  { id: "tonic", name: "Fever-Tree Tonic", category: "Soft Drinks", pack: "24 × 200ml", unit: "case", par: 6, cost: 21.6, supplierId: "carlsberg", stock: { leeds: 7, york: 5, harrogate: 8 }, opening: { leeds: 5, york: 4, harrogate: 6 } },
+  { id: "smirnoff", name: "Smirnoff Vodka", category: "Spirits", pack: "70cl × 6", unit: "case", par: 4, cost: 86.4, supplierId: "matthew-clark", stock: { leeds: 5, york: 3, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
+  { id: "hendricks", name: "Hendrick’s Gin", category: "Spirits", pack: "70cl bottle", unit: "bottle", par: 6, cost: 28.95, supplierId: "matthew-clark", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 7, york: 4, harrogate: 6 } },
+  { id: "rioja", name: "Campo Viejo Rioja", category: "Wine", pack: "75cl × 6", unit: "case", par: 4, cost: 47.4, supplierId: "matthew-clark", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
+  { id: "white-wine", name: "House White", category: "Wine", pack: "75cl bottle", unit: "bottle", par: 12, cost: 6.9, supplierId: "matthew-clark", stock: { leeds: 17, york: 13, harrogate: 15 }, opening: { leeds: 14, york: 12, harrogate: 12 } },
+  { id: "crisps", name: "Pub crisps variety", category: "Food", pack: "48 × 25g", unit: "case", par: 3, cost: 25.2, supplierId: "booker", stock: { leeds: 4, york: 3, harrogate: 2 }, opening: { leeds: 3, york: 2, harrogate: 3 } },
+  { id: "milk", name: "Whole milk", category: "Food", pack: "12 × 1L", unit: "case", par: 3, cost: 15.6, supplierId: "paynes", stock: { leeds: 4, york: 2, harrogate: 3 }, opening: { leeds: 3, york: 2, harrogate: 2 } },
+  { id: "chips", name: "Skin-on chips", category: "Food", pack: "4 × 2.5kg", unit: "case", par: 5, cost: 28.8, supplierId: "brakes", stock: { leeds: 7, york: 5, harrogate: 6 }, opening: { leeds: 6, york: 4, harrogate: 4 } },
+  { id: "napkins", name: "Recycled bar napkins", category: "Consumables", pack: "2000 pack", unit: "pack", par: 2, cost: 12.5, supplierId: "booker", stock: { leeds: 3, york: 2, harrogate: 3 }, opening: { leeds: 2, york: 2, harrogate: 2 } },
+];
+
+const people = ["Helen Ward", "Tom Fletcher", "Aisha Patel", "Sam Carter", "Jess Morgan", "Oliver Reed", "Mia Thompson", "Jack Ellis", "Ruby Shaw", "Noah Bennett", "Amira Khan", "Luca Brown"];
+const documentSeeds: Array<[string, string, DocumentType, string, string, DocumentStatus, string[]]> = [
+  ["2026-11-10", "2026-11-10", "Delivery note", "paynes", "PD-38192", "Needs review", ["milk"]],
+  ["2026-11-09", "2026-11-09", "Invoice", "greene-king", "GK-88214", "Approved", ["guinness", "landlord"]],
+  ["2026-11-09", "2026-11-08", "Credit note", "carlsberg", "CB-CR-1942", "Needs review", ["moretti"]],
+  ["2026-11-08", "2026-11-08", "Delivery note", "carlsberg", "CB-44182", "Approved", ["moretti", "coke"]],
+  ["2026-11-08", "2026-11-07", "Invoice", "matthew-clark", "MC-17042", "Approved", ["hendricks", "rioja"]],
+  ["2026-11-07", "2026-11-07", "Delivery note", "brakes", "BR-97213", "Approved", ["chips"]],
+  ["2026-11-07", "2026-11-06", "Credit note", "booker", "BK-CR-0831", "Needs review", ["crisps"]],
+  ["2026-11-06", "2026-11-06", "Invoice", "matthew-clark", "MC-16984", "Disputed", ["smirnoff", "white-wine"]],
+  ["2026-11-06", "2026-11-06", "Delivery note", "greene-king", "GK-88145", "Approved", ["aspall", "guinness"]],
+  ["2026-11-05", "2026-11-05", "Delivery note", "booker", "BK-73428", "Needs review", ["coke", "unmatched"]],
+  ["2026-11-04", "2026-11-04", "Invoice", "paynes", "PD-38041", "Approved", ["milk"]],
+  ["2026-11-03", "2026-11-03", "Delivery note", "matthew-clark", "MC-16802", "Approved", ["rioja", "hendricks"]],
+  ["2026-11-02", "2026-11-02", "Delivery note", "carlsberg", "CB-43820", "Uploaded", ["tonic", "coke"]],
+  ["2026-10-31", "2026-10-31", "Invoice", "brakes", "BR-96512", "Approved", ["chips"]],
+  ["2026-10-29", "2026-10-29", "Credit note", "greene-king", "GK-CR-1711", "Approved", ["landlord"]],
+  ["2026-10-27", "2026-10-27", "Delivery note", "booker", "BK-72911", "Needs review", ["crisps", "napkins"]],
+  ["2026-10-24", "2026-10-24", "Invoice", "carlsberg", "CB-43192", "Approved", ["moretti", "tonic"]],
+  ["2026-10-21", "2026-10-21", "Delivery note", "greene-king", "GK-87402", "Approved", ["guinness", "aspall"]],
+  ["2026-10-18", "2026-10-18", "Invoice", "booker", "BK-72104", "Disputed", ["unmatched", "crisps"]],
+  ["2026-10-15", "2026-10-15", "Delivery note", "matthew-clark", "MC-16382", "Approved", ["white-wine", "smirnoff"]],
+  ["2026-10-11", "2026-10-11", "Credit note", "carlsberg", "CB-CR-1880", "Approved", ["coke"]],
+  ["2026-10-07", "2026-10-07", "Delivery note", "brakes", "BR-94883", "Approved", ["chips"]],
+];
+
+const productLookup = new Map(seedProducts.map((product) => [product.id, product]));
+const quantities = [2, 3, 1, 4, 2, 1, 3];
+
+export const seedDocuments: CellarDocument[] = documentSeeds.map(([date, deliveryDate, type, supplierId, number, status, productIds], index) => {
+  const siteId = ["leeds", "york", "harrogate"][index % 3];
+  const lines = productIds.map((productId, lineIndex): DocumentLine => {
+    const product = productLookup.get(productId);
+    const quantity = quantities[(index + lineIndex) % quantities.length];
+    const unitCost = product ? product.cost * ((index === 3 && productId === "moretti") ? 1.068 : 1) : 19.8;
+    return {
+      id: `${number}-${lineIndex + 1}`,
+      description: product?.name ?? "Seasonal tonic syrup",
+      productId: product?.id ?? null,
+      pack: product?.pack ?? "6 × 70cl",
+      quantity,
+      unitCost,
+      lineTotal: quantity * unitCost,
+      credit: type === "Credit note",
+    };
+  });
+  const subtotal = Number(lines.reduce((sum, line) => sum + line.lineTotal, 0).toFixed(2));
+  const vat = Number((subtotal * 0.2).toFixed(2));
+  return {
+    id: `doc-${index + 1}`,
+    date,
+    deliveryDate,
+    type,
+    supplierId,
+    number,
+    siteId,
+    uploadedBy: people[(index + 3) % people.length],
+    status,
+    lines,
+    subtotal,
+    vat,
+    total: Number((subtotal + vat).toFixed(2)),
+    comments: index === 7 ? ["Price differs from the last invoice — please confirm with supplier."] : [],
+  };
+});
+
+export const seedUsers: TeamMember[] = [
+  { id: "u1", name: "Helen Ward", email: "helen@copperkettle.co.uk", role: "Group Admin", sites: ["leeds", "york", "harrogate"], lastActive: "Just now", status: "Active" },
+  { id: "u2", name: "Sam Carter", email: "sam@copperkettle.co.uk", role: "Area Manager", sites: ["leeds", "york"], lastActive: "Today, 09:42", status: "Active" },
+  { id: "u3", name: "Tom Fletcher", email: "tom@copperkettle.co.uk", role: "Site Manager", sites: ["york"], lastActive: "Today, 08:16", status: "Active" },
+  { id: "u4", name: "Aisha Patel", email: "aisha@copperkettle.co.uk", role: "Site Manager", sites: ["harrogate"], lastActive: "Yesterday", status: "Active" },
+  { id: "u5", name: "Jess Morgan", email: "jess@copperkettle.co.uk", role: "Stock Taker", sites: ["leeds", "york"], lastActive: "Today, 10:03", status: "Active" },
+  { id: "u6", name: "Oliver Reed", email: "oliver@copperkettle.co.uk", role: "Stock Taker", sites: ["harrogate"], lastActive: "Monday", status: "Active" },
+  { id: "u7", name: "Mia Thompson", email: "mia@copperkettle.co.uk", role: "Bar Supervisor", sites: ["leeds"], lastActive: "Today, 11:28", status: "Active" },
+  { id: "u8", name: "Jack Ellis", email: "jack@copperkettle.co.uk", role: "Bar Supervisor", sites: ["york"], lastActive: "Today, 09:05", status: "Active" },
+  { id: "u9", name: "Ruby Shaw", email: "ruby@copperkettle.co.uk", role: "Bar Supervisor", sites: ["harrogate"], lastActive: "Yesterday", status: "Active" },
+  { id: "u10", name: "Noah Bennett", email: "noah@copperkettle.co.uk", role: "Bar Supervisor", sites: ["leeds"], lastActive: "Tuesday", status: "Active" },
+  { id: "u11", name: "Amira Khan", email: "amira@copperkettle.co.uk", role: "Bar Supervisor", sites: ["york"], lastActive: "Monday", status: "Invited" },
+  { id: "u12", name: "Luca Brown", email: "luca@copperkettle.co.uk", role: "Bar Supervisor", sites: ["harrogate"], lastActive: "Friday", status: "Active" },
+];
+
+export const seedCounts: StockCount[] = [
+  { id: "count-1", date: "2026-11-02", siteId: "leeds", takenBy: "Jess Morgan", type: "Full", status: "Complete", quantities: { moretti: 10, guinness: 7, landlord: 5, aspall: 4, coke: 13, tonic: 6, smirnoff: 4, hendricks: 7, rioja: 5, "white-wine": 15, crisps: 4, milk: 3, chips: 6, napkins: 3 }, expected: { moretti: 11, guinness: 8, landlord: 6, aspall: 4, coke: 12, tonic: 5, smirnoff: 5, hendricks: 7, rioja: 4, "white-wine": 14, crisps: 3, milk: 4, chips: 6, napkins: 2 } },
+];
+
+export function createInitialState(): CellarState {
+  return {
+    documents: seedDocuments,
+    products: seedProducts,
+    counts: seedCounts,
+    users: seedUsers,
+    threshold: 5,
+  };
+}
+
+export function can(role: Role, action: "approve" | "upload-any" | "upload-delivery" | "edit" | "manage-users" | "stock-take" | "view-prices" | "view-sites"): boolean {
+  if (role === "Group Admin") return true;
+  if (role === "Area Manager") return ["approve", "view-prices", "view-sites"].includes(action);
+  if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "view-prices", "view-sites"].includes(action);
+  if (role === "Stock Taker") return ["stock-take", "view-prices", "view-sites"].includes(action);
+  return ["upload-delivery"].includes(action);
+}

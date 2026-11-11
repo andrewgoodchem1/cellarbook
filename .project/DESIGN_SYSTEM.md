@@ -5,26 +5,26 @@ The **committed** visual direction. Build / Landing / Design MUST follow this so
 product stays consistent. Change it deliberately, and commit the change.
 
 ## Direction
-{{one-line aesthetic — e.g. "clean editorial, trust-blue, generous whitespace"}}
+CellarBook: a working pub stock ledger on warm paper, with a bottle-green rail, brass markers and neatly ruled records.
 
 ## Palette
 | Token | Value |
 |-------|-------|
-| background | {{#fff}} |
-| surface | {{}} |
-| text / muted | {{}} |
-| border | {{}} |
-| primary | {{}} |
-| accent | {{}} |
-| success / warning / danger | {{}} |
+| background | #FAF7F2 |
+| surface | #FFFDF9 |
+| text / muted | #252B26 / #68716A |
+| border | #E2DED4 |
+| primary | #14352A |
+| accent | #C08A2E |
+| success / warning / danger | #32694A / #805B18 / #A34235 |
 
 ## Typography
-- Headings: {{font}}
-- Body: {{font}}
+- Headings: Instrument Serif
+- Body: Inter
 
 ## Tokens & primitives
-- Radius / shadow / spacing rhythm: {{}}
-- Shared components: {{Button, Card, Input, …}}
+- Radius / shadow / spacing rhythm: 6–10px corners, hairline paper rules, restrained shadows and a 4px spacing rhythm.
+- Shared components: shadcn buttons, inputs, selects, dialogs, tables, tabs, checkboxes, status badges and responsive ledger cards.
 
 ## Voice & tone
-{{how the product speaks — e.g. "plain, confident, no hype"}}
+Plain, precise hospitality language. Keep stock actions explicit, explain demo-only extraction, and never imply an email or OCR service is connected when it is not.

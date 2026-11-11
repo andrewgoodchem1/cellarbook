@@ -46,7 +46,7 @@ textarea {
 }
 
 @theme inline {
-  --font-heading: var(--font-sans);
+  --font-heading: var(--font-display);
   --font-sans: var(--font-sans);
   /* Real beziers behind the easing utilities — see the :root block below. */
   --ease-out: var(--ease-out);
@@ -70,6 +70,9 @@ textarea {
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-info: var(--info);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -108,31 +111,39 @@ textarea {
    size and tracking, or self-host a .woff2 via `next/font/local`.
    ──────────────────────────────────────────────────────────────────────────── */
 :root {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Instrument Serif", Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  --background: #faf7f2;
+  --foreground: #252b26;
+  --card: #fffdf9;
+  --card-foreground: #252b26;
+  --popover: #fffdf9;
+  --popover-foreground: #252b26;
+  --primary: #14352a;
+  --primary-foreground: #fffdf9;
+  --secondary: #eae7df;
+  --secondary-foreground: #24372e;
+  --muted: #f0ede6;
+  --muted-foreground: #68716a;
+  --accent: #f2ead7;
+  --accent-foreground: #513c1d;
+  --destructive: #a34235;
+  --info: #365d7a;
+  --success: #32694a;
+  --warning: #805b18;
+  --border: #e2ded4;
+  --input: #d9d5ca;
+  --ring: #547663;
+  --chart-1: #14352a;
+  --chart-2: #c08a2e;
+  --chart-3: #77927d;
+  --chart-4: #9c5c45;
+  --chart-5: #a6b19e;
+  --brass: #c08a2e;
+  --green-950: #102a21;
+  --green-800: #24483a;
+  --paper-line: #e6e1d7;
   --radius: 0.625rem;
   /* Motion curves. CSS's own `ease-out`/`ease-in-out` keywords are weak, mushy
      curves and are the usual reason motion feels cheap — these replace them, so
@@ -146,48 +157,51 @@ textarea {
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: #14352a;
+  --sidebar-foreground: #f6f3ec;
+  --sidebar-primary: #c08a2e;
+  --sidebar-primary-foreground: #102a21;
+  --sidebar-accent: #234638;
+  --sidebar-accent-foreground: #fffdf9;
+  --sidebar-border: #345346;
+  --sidebar-ring: #9bb4a2;
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #18231d;
+  --foreground: #f3f0e8;
+  --card: #202e26;
+  --card-foreground: #f3f0e8;
+  --popover: #202e26;
+  --popover-foreground: #f3f0e8;
+  --primary: #a9c0ae;
+  --primary-foreground: #102a21;
+  --secondary: #2b3a31;
+  --secondary-foreground: #f3f0e8;
+  --muted: #2b3a31;
+  --muted-foreground: #b2b9b2;
+  --accent: #3b382a;
+  --accent-foreground: #f0d49b;
+  --destructive: #d68073;
+  --info: #9cc3de;
+  --success: #8bc59d;
+  --warning: #e3bb69;
+  --border: #3a483f;
+  --input: #46564b;
+  --ring: #a9c0ae;
+  --chart-1: #a9c0ae;
+  --chart-2: #d3a14b;
+  --chart-3: #77927d;
+  --chart-4: #c68167;
+  --chart-5: #ccd2be;
+  --sidebar: #102a21;
+  --sidebar-foreground: #f3f0e8;
+  --sidebar-primary: #d3a14b;
+  --sidebar-primary-foreground: #102a21;
+  --sidebar-accent: #244335;
+  --sidebar-accent-foreground: #f3f0e8;
+  --sidebar-border: #345346;
+  --sidebar-ring: #a9c0ae;
 }
 
 @layer base {

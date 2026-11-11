@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Script from "next/script";
+import "@fontsource/instrument-serif/400.css";
+import "@fontsource-variable/inter";
 import "./globals.css";
 
 // You MAY adjust the metadata and add fonts to match your design.
@@ -7,7 +9,8 @@ import "./globals.css";
 // hangs at compile and the preview renders blank. Use the zero-network stack in
 // globals.css, or self-host a .woff2 via next/font/local.
 export const metadata: Metadata = {
-  title: "App",
+  title: "CellarBook | Pub stock, all in one place",
+  description: "Keep deliveries, supplier credits and pub stock counts together across every site.",
 };
 
 export default function RootLayout({
