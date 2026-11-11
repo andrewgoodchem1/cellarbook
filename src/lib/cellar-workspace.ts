@@ -7,6 +7,7 @@ import { cellarGroup, cellarInvite, cellarMembership, cellarWorkspace, user } fr
 import {
   can,
   createEmptyState,
+  getDefaultDraughtLines,
   normaliseRolePermissionOverrides,
   roles,
   type CellarState,
@@ -63,7 +64,14 @@ export function normaliseCellarPayload(value: unknown): CellarPayload {
   const data = {
     ...base,
     ...savedData,
-    sites: Array.isArray(savedData.sites) ? savedData.sites : [],
+    sites: Array.isArray(savedData.sites)
+      ? savedData.sites.map((site) => ({
+          ...site,
+          draughtLines: Array.isArray(site.draughtLines)
+            ? site.draughtLines
+            : getDefaultDraughtLines(site.id, Array.isArray(savedData.products) ? savedData.products : []),
+        }))
+      : [],
     suppliers: Array.isArray(savedData.suppliers) ? savedData.suppliers : [],
     documents: Array.isArray(savedData.documents) ? savedData.documents : [],
     products: Array.isArray(savedData.products) ? savedData.products : [],
