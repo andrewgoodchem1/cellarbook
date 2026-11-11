@@ -1,0 +1,10 @@
+import AccountDashboardView from "@/components/cellar-book/AccountDashboardView";
+import { getUser } from "@/lib/auth";
+
+export default async function AccountPage() {
+  const user = await getUser();
+  const ownerEmail = process.env.CELLARBOOK_OWNER_EMAIL?.trim().toLowerCase();
+  const isOwner = !!ownerEmail && user?.email.trim().toLowerCase() === ownerEmail;
+
+  return <AccountDashboardView today={new Date().toISOString().slice(0, 10)} isOwner={isOwner} />;
+}

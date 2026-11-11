@@ -50,6 +50,7 @@ const navigation = [
   { href: "/sites", label: "Sites", icon: Store, action: "view-sites" as const },
   { href: "/team", label: "People & access", icon: Users, action: "view-team" as const },
   { href: "/settings", label: "Settings", icon: Settings2, action: "manage-users" as const },
+  { href: "/account", label: "Account & help", icon: BookOpen },
 ];
 
 const pageTitles: Record<string, string> = {
@@ -65,6 +66,7 @@ const pageTitles: Record<string, string> = {
   "/sites": "Sites",
   "/team": "People & access",
   "/settings": "Settings",
+  "/account": "Account & help",
 };
 
 export default function CellarBookShell({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
@@ -128,7 +130,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             className={`group flex min-h-10 items-center gap-3 rounded-md px-3 text-sm transition-colors ${active && !locked ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold" : "text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"} ${locked ? "cursor-not-allowed opacity-45" : ""}`}
           >
             <Icon size={17} strokeWidth={1.7} />
-              <span className="min-w-0 flex-1 truncate">{label}</span>
+            <span className="min-w-0 flex-1 truncate">{label}</span>
             {locked && <ShieldCheck size={14} aria-hidden="true" />}
             {label === "Document inbox" && pendingCount > 0 && <span className="rounded-sm bg-[var(--brass)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--green-950)]">{pendingCount}</span>}
           </Link>
