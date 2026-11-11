@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import type { Product, StockCategory } from "@/lib/cellar-data";
+import { parForSite, type Product, type StockCategory } from "@/lib/cellar-data";
 import { downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -25,7 +25,7 @@ export default function ProductsView() {
   const [supplierFilter, setSupplierFilter] = useState("all");
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [form, setForm] = useState({ name: "", category: "Draught" as StockCategory, pack: "", unit: "case", par: "1", cost: "0", supplierId: "greene-king" });
+  const [form, setForm] = useState({ name: "", category: "Draught" as StockCategory, pack: "", unit: "case", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "greene-king" });
   const showPrices = canDo("view-prices");
   const canEdit = canDo("edit");
   const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
@@ -34,35 +34,42 @@ export default function ProductsView() {
 
   const openNew = () => {
     setEditingProduct(null);
-    setForm({ name: "", category: "Draught", pack: "", unit: "case", par: "1", cost: "0", supplierId: suppliers[0].id });
+    setForm({ name: "", category: "Draught", pack: "", unit: "case", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
   };
 
   const openEdit = (product: Product) => {
     setEditingProduct(product);
-    setForm({ name: product.name, category: product.category, pack: product.pack, unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit, par: String(product.par), cost: String(product.cost), supplierId: product.supplierId });
+    setForm({ name: product.name, category: product.category, pack: product.pack, unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit, par: String(product.par), sitePars: Object.fromEntries(sites.map((site) => [site.id, product.parBySite?.[site.id] === undefined ? "" : String(product.parBySite[site.id])])), cost: String(product.cost), supplierId: product.supplierId });
     setProductDialogOpen(true);
   };
 
   const saveProduct = () => {
-    if (!form.name.trim() || !form.pack.trim() || Number(form.par) < 0 || Number(form.cost) < 0) {
+    const hasInvalidSitePar = Object.values(form.sitePars).some((value) => value.trim() !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0));
+    if (!form.name.trim() || !form.pack.trim() || !Number.isFinite(Number(form.par)) || Number(form.par) < 0 || !Number.isFinite(Number(form.cost)) || Number(form.cost) < 0 || hasInvalidSitePar) {
       toast.error("Complete the product details", { description: "Add a name, pack size and valid par level before saving." });
       return;
     }
+    const { sitePars, ...productFields } = form;
+    const parBySite = Object.fromEntries(Object.entries(sitePars).flatMap(([id, value]) => value.trim() === "" ? [] : [[id, Number(value)]]));
     if (editingProduct) {
-      updateProduct({ ...editingProduct, ...form, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), cost: Number(form.cost) });
+      updateProduct({ ...editingProduct, ...productFields, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost) });
       toast.success("Product details updated");
     } else {
       const idBase = form.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
       const id = `${idBase}-${Date.now().toString().slice(-4)}`;
       const stock = Object.fromEntries(sites.map((site) => [site.id, 0]));
-      addProduct({ id, ...form, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), cost: Number(form.cost), stock, opening: { ...stock } });
+      addProduct({ id, ...productFields, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } });
       toast.success("Product added to the catalogue", { description: "It’s ready to match against incoming supplier lines." });
     }
     setProductDialogOpen(false);
   };
 
-  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.map((id) => siteName(id, sites)), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, product.unit, product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.map((id) => product.stock[id] ?? 0), supplierName(product.supplierId)])]);
+  const parLabel = (product: Product) => {
+    const values = activeSiteIds.map((id) => parForSite(product, id));
+    return values.length > 0 && values.every((value) => value === values[0]) ? String(values[0]) : values.length > 0 ? "Varies" : String(product.par);
+  };
+  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Default par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id, sites)} stock`, `${siteName(id, sites)} par`]), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, product.unit, product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.flatMap((id) => [product.stock[id] ?? 0, parForSite(product, id)]), supplierName(product.supplierId)])]);
 
   return (
     <div className="space-y-5">
@@ -115,9 +122,9 @@ export default function ProductsView() {
                   <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.category}</span></TableCell>
                   <TableCell>{product.category}</TableCell>
                   <TableCell><span className="block text-xs">{product.pack}</span><span className="text-[10px] text-muted-foreground">per {product.unit}</span></TableCell>
-                  <TableCell className="text-right tabular-nums">{product.par}</TableCell>
+                  <TableCell className="text-right tabular-nums">{parLabel(product)}</TableCell>
                   {showPrices && <TableCell className="text-right font-semibold tabular-nums">{money(product.cost)}</TableCell>}
-                  {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</TableCell>)}
+                  {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</TableCell>)}
                   <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
                   {canEdit && <TableCell><Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button></TableCell>}
                 </TableRow>
@@ -136,8 +143,7 @@ export default function ProductsView() {
                   {canEdit && <Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong></span>)}
-                  <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">Par {product.par}</span>
+                  {activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong><span> / {parForSite(product, id)} par</span></span>)}
                   {showPrices && <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">{money(product.cost)} / {product.unit}</span>}
                 </div>
                 <p className="mt-2 truncate text-[10px] text-muted-foreground">Supplier · {supplierName(product.supplierId)}</p>
@@ -200,7 +206,8 @@ export default function ProductsView() {
                 <Input id="product-unit" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} placeholder="case, keg, bottle…" />
               )}
             </div>
-            <div className="space-y-1.5"><Label htmlFor="product-par">Par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>
+            <div className="space-y-1.5"><Label htmlFor="product-par">Default par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>
+            <div className="space-y-2 sm:col-span-2"><div><p className="text-sm font-medium">Par by pub</p><p className="text-xs leading-5 text-muted-foreground">Set each target in {form.unit}. Leave a field blank to use the default par.</p></div><div className="grid gap-2 sm:grid-cols-2">{sites.map((site) => <div key={site.id} className="flex items-center justify-between gap-3 rounded-sm border border-border bg-muted/20 px-3 py-2"><Label htmlFor={`product-par-${site.id}`} className="min-w-0 truncate text-xs">{site.name}</Label><Input id={`product-par-${site.id}`} type="number" min="0" step="1" inputMode="numeric" aria-label={`${site.name} par level`} placeholder={`Default · ${form.par}`} value={form.sitePars[site.id] ?? ""} onChange={(event) => setForm((current) => ({ ...current, sitePars: { ...current.sitePars, [site.id]: event.target.value } }))} className="h-8 w-24 shrink-0 text-right tabular-nums" /></div>)}</div></div>
             {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">Current cost (£)</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
             <div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
           </div>

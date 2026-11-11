@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import type { StockCategory, StockCount } from "@/lib/cellar-data";
+import { parForSite, type StockCategory, type StockCount } from "@/lib/cellar-data";
 import { dateLabel, downloadCsv, money, siteName as getSeedSiteName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -30,8 +30,9 @@ export default function StockTakeView() {
   const countProducts = selectedCount ? data.products.filter((product) => selectedCount.quantities[product.id] !== undefined) : [];
   const orderLines = selectedCount ? countProducts.flatMap((product) => {
     const onHand = selectedCount.quantities[product.id] ?? 0;
-    const suggestedOrder = Math.max(0, product.par - onHand);
-    return suggestedOrder > 0 ? [{ product, onHand, suggestedOrder }] : [];
+    const par = parForSite(product, selectedCount.siteId);
+    const suggestedOrder = Math.max(0, par - onHand);
+    return suggestedOrder > 0 ? [{ product, onHand, par, suggestedOrder }] : [];
   }) : [];
   const result = useMemo(() => {
     if (!selectedCount) return { varianceUnits: 0, value: 0, missing: 0, accurate: 0 };
@@ -91,12 +92,12 @@ export default function StockTakeView() {
     if (!selectedCount || orderLines.length === 0) return;
     downloadCsv(`cellarbook-order-${selectedCount.siteId}-${selectedCount.date}.csv`, [
       ["Product", "Pack / size", "Supplier", "On hand", "Par level", "Suggested order", "Unit"],
-      ...orderLines.map(({ product, onHand, suggestedOrder }) => [
+      ...orderLines.map(({ product, onHand, par, suggestedOrder }) => [
         product.name,
         product.pack,
         data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name ?? "Unknown supplier",
         onHand,
-        product.par,
+        par,
         suggestedOrder,
         product.unit,
       ]),
@@ -128,9 +129,10 @@ export default function StockTakeView() {
               const counted = selectedCount.quantities[product.id] ?? 0;
               const variance = counted - expected;
               const impact = variance * product.cost;
-              const suggestedOrder = Math.max(0, product.par - counted);
+              const par = parForSite(product, selectedCount.siteId);
+              const suggestedOrder = Math.max(0, par - counted);
               return <div key={product.id} className="grid grid-cols-[minmax(0,1fr)_60px_60px] items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_72px_92px_110px_108px_100px] sm:px-5">
-                <span className="min-w-0"><span className="block truncate text-xs font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · par {product.par}</span></span>
+                <span className="min-w-0"><span className="block truncate text-xs font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · par {par}</span></span>
                 <span className="text-right text-xs tabular-nums sm:text-center"><span className="block text-[9px] text-muted-foreground sm:hidden">Expected</span>{expected}</span>
                 <div className="min-w-0"><span className="mb-1 block text-right text-[9px] text-muted-foreground sm:hidden">Counted</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="0.1" value={counted} aria-label={`Counted quantity for ${product.name}`} onChange={(event) => changeQuantity(product.id, Number(event.target.value))} className="h-8 px-2 text-right text-xs tabular-nums sm:text-center" /> : <span className="block text-right text-xs font-semibold tabular-nums sm:text-center">{counted}</span>}</div>
                 <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}`}>{variance > 0 ? "+" : ""}{variance} <span className="font-normal">{product.unit}</span></span>

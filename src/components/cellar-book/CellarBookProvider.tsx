@@ -266,9 +266,11 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       products: current.products.map((product) => {
         const stock = { ...product.stock };
         const opening = { ...product.opening };
+        const parBySite = { ...product.parBySite };
         delete stock[id];
         delete opening[id];
-        return { ...product, stock, opening };
+        delete parBySite[id];
+        return { ...product, stock, opening, parBySite };
       }),
     }));
     setReviewDraftsState((current) => current.filter((draft) => draft.document.siteId !== id));

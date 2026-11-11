@@ -44,10 +44,15 @@ export interface Product {
   pack: string;
   unit: string;
   par: number;
+  parBySite?: Record<string, number>;
   cost: number;
   supplierId: string;
   stock: Record<string, number>;
   opening: Record<string, number>;
+}
+
+export function parForSite(product: Product, siteId: string): number {
+  return product.parBySite?.[siteId] ?? product.par;
 }
 
 export interface DocumentLine {
