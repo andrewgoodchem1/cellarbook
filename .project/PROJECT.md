@@ -22,3 +22,5 @@ Per-site stock setup now records each pub’s draught range and the pints drawn 
 
 ## Constraints / must-nots
 Use the CellarBook hospitality palette and typography in DESIGN_SYSTEM.md. Invitation email delivery, authentication and shared server-side persistence are not connected; seeded business data remains a local demo. Keep the role switcher as the access-level demonstration and do not add a login screen unless asked.
+Per-site stock setup now records each pub’s draught range and the pints drawn off per line clean (3 pints by default). Cleaning entries save ml and pint equivalents; draught and spirits wastage is entered in ml and shown as pints or 700 ml bottle fractions, with catalogue-cost estimates derived from pack volume where available. These settings and records persist with the browser demo and clear on reset.
+Soft-drink products can be counted by case, while post-mix stock can be counted by litre; these units carry through stock takes and catalogue exports.

@@ -31,16 +31,19 @@ export default function ProductsView() {
   const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
   const products = useMemo(() => data.products.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${product.name} ${product.pack} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [data.products, category, supplierFilter, query]);
+
   const openNew = () => {
     setEditingProduct(null);
     setForm({ name: "", category: "Draught", pack: "", unit: "case", par: "1", cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
   };
+
   const openEdit = (product: Product) => {
     setEditingProduct(product);
-    setForm({ name: product.name, category: product.category, pack: product.pack, unit: product.unit, par: String(product.par), cost: String(product.cost), supplierId: product.supplierId });
+    setForm({ name: product.name, category: product.category, pack: product.pack, unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit, par: String(product.par), cost: String(product.cost), supplierId: product.supplierId });
     setProductDialogOpen(true);
   };
+
   const saveProduct = () => {
     if (!form.name.trim() || !form.pack.trim() || Number(form.par) < 0 || Number(form.cost) < 0) {
       toast.error("Complete the product details", { description: "Add a name, pack size and valid par level before saving." });
@@ -58,21 +61,151 @@ export default function ProductsView() {
     }
     setProductDialogOpen(false);
   };
+
   const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.map((id) => siteName(id, sites)), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, product.unit, product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.map((id) => product.stock[id] ?? 0), supplierName(product.supplierId)])]);
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Product catalogue</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">A shared list of pack sizes, suppliers and par levels keeps supplier paperwork matched to the right stock unit.</p></div><div className="flex gap-2"><Button variant="outline" className="h-9 gap-2" onClick={exportProducts}><Download size={15} /> Export CSV</Button>{canEdit && <Button className="h-9 gap-2" onClick={openNew}><PackagePlus size={15} /> Add product</Button>}</div></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Product catalogue</p>
+          <p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">A shared list of pack sizes, suppliers and par levels keeps supplier paperwork matched to the right stock unit.</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" className="h-9 gap-2" onClick={exportProducts}><Download size={15} /> Export CSV</Button>
+          {canEdit && <Button className="h-9 gap-2" onClick={openNew}><PackagePlus size={15} /> Add product</Button>}
+        </div>
+      </section>
+
       <section className="overflow-hidden rounded-md border border-border bg-card">
-        <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Stock catalogue</p><h3 className="mt-1 font-heading text-[22px]">{products.length} products</h3></div><div className="grid gap-2 sm:grid-cols-[minmax(190px,1fr)_150px_170px]"><div className="relative"><Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search products" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products…" className="h-9 pl-9" /></div><Select value={category} onValueChange={(value) => setCategory(value ?? "all")}><SelectTrigger aria-label="Filter product category" className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select><Select value={supplierFilter} onValueChange={(value) => setSupplierFilter(value ?? "all")}><SelectTrigger aria-label="Filter product supplier" className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All suppliers</SelectItem>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div></div>
-        <div className="hidden overflow-x-auto md:block"><Table className="min-w-[760px]"><TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="pl-5">Product</TableHead><TableHead>Category</TableHead><TableHead>Pack / unit</TableHead><TableHead className="text-right">Par</TableHead>{showPrices && <TableHead className="text-right">Current cost</TableHead>}{activeSiteIds.map((id) => <TableHead key={id} className="text-right">{sites.find((site) => site.id === id)?.town}</TableHead>)}<TableHead>Supplier</TableHead>{canEdit && <TableHead className="w-10" />}</TableRow></TableHeader><TableBody>{products.map((product) => <TableRow key={product.id}><TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.category}</span></TableCell><TableCell>{product.category}</TableCell><TableCell><span className="block text-xs">{product.pack}</span><span className="text-[10px] text-muted-foreground">per {product.unit}</span></TableCell><TableCell className="text-right tabular-nums">{product.par}</TableCell>{showPrices && <TableCell className="text-right font-semibold tabular-nums">{money(product.cost)}</TableCell>}{activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</TableCell>)}<TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>{canEdit && <TableCell><Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button></TableCell>}</TableRow>)}</TableBody></Table></div>
-        <div className="divide-y divide-border md:hidden">{products.map((product) => <article key={product.id} className="flex min-w-0 items-start gap-3 p-4"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><PackagePlus size={16} /></span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{product.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {product.pack}</p></div>{canEdit && <Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button>}</div><div className="mt-3 flex flex-wrap gap-2">{activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong></span>)}<span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">Par {product.par}</span>{showPrices && <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">{money(product.cost)} / {product.unit}</span>}</div><p className="mt-2 truncate text-[10px] text-muted-foreground">Supplier · {supplierName(product.supplierId)}</p></div></article>)}</div>
+        <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Stock catalogue</p>
+            <h3 className="mt-1 font-heading text-[22px]">{products.length} products</h3>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-[minmax(190px,1fr)_150px_170px]">
+            <div className="relative">
+              <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
+              <Input aria-label="Search products" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products…" className="h-9 pl-9" />
+            </div>
+            <Select value={category} onValueChange={(value) => setCategory(value ?? "all")}>
+              <SelectTrigger aria-label="Filter product category" className="h-9"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
+            </Select>
+            <Select value={supplierFilter} onValueChange={(value) => setSupplierFilter(value ?? "all")}>
+              <SelectTrigger aria-label="Filter product supplier" className="h-9"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All suppliers</SelectItem>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="hidden overflow-x-auto md:block">
+          <Table className="min-w-[760px]">
+            <TableHeader>
+              <TableRow className="bg-muted/45 hover:bg-muted/45">
+                <TableHead className="pl-5">Product</TableHead><TableHead>Category</TableHead><TableHead>Pack / unit</TableHead><TableHead className="text-right">Par</TableHead>
+                {showPrices && <TableHead className="text-right">Current cost</TableHead>}
+                {activeSiteIds.map((id) => <TableHead key={id} className="text-right">{sites.find((site) => site.id === id)?.town}</TableHead>)}
+                <TableHead>Supplier</TableHead>{canEdit && <TableHead className="w-10" />}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {products.map((product) => (
+                <TableRow key={product.id}>
+                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.category}</span></TableCell>
+                  <TableCell>{product.category}</TableCell>
+                  <TableCell><span className="block text-xs">{product.pack}</span><span className="text-[10px] text-muted-foreground">per {product.unit}</span></TableCell>
+                  <TableCell className="text-right tabular-nums">{product.par}</TableCell>
+                  {showPrices && <TableCell className="text-right font-semibold tabular-nums">{money(product.cost)}</TableCell>}
+                  {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</TableCell>)}
+                  <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
+                  {canEdit && <TableCell><Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button></TableCell>}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+
+        <div className="divide-y divide-border md:hidden">
+          {products.map((product) => (
+            <article key={product.id} className="flex min-w-0 items-start gap-3 p-4">
+              <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><PackagePlus size={16} /></span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{product.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {product.pack}</p></div>
+                  {canEdit && <Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button>}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong></span>)}
+                  <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">Par {product.par}</span>
+                  {showPrices && <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">{money(product.cost)} / {product.unit}</span>}
+                </div>
+                <p className="mt-2 truncate text-[10px] text-muted-foreground">Supplier · {supplierName(product.supplierId)}</p>
+              </div>
+            </article>
+          ))}
+        </div>
         {products.length === 0 && <div className="grid min-h-56 place-items-center px-5 text-center"><div><p className="font-heading text-2xl">No products found</p><p className="mt-1 text-sm text-muted-foreground">Change your search or clear a filter.</p></div></div>}
         <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId, sites)} · low stock highlights when on hand falls below par</div>
       </section>
 
       <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
-        <DialogContent className="max-w-lg"><DialogHeader><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><PackagePlus size={14} /> Catalogue</div><DialogTitle className="font-heading text-2xl">{editingProduct ? "Edit product" : "Add a product"}</DialogTitle><DialogDescription>Set a pack size and par level so the stock taker counts the right unit.</DialogDescription></DialogHeader><div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-name">Product name</Label><Input id="product-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. House pale ale" /></div><div className="space-y-1.5"><Label htmlFor="product-category">Category</Label><Select value={form.category} onValueChange={(value) => value && setForm({ ...form, category: value as StockCategory })}><SelectTrigger id="product-category" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></div><div className="space-y-1.5"><Label htmlFor="product-pack">Pack / size</Label>{form.category === "Draught" ? <><Select value={draughtPackSizes.includes(form.pack) ? form.pack : "custom"} onValueChange={(value) => { if (value === "custom") setForm({ ...form, pack: "" }); else if (value) setForm({ ...form, pack: value, unit: value.includes("cask") ? "cask" : "keg" }); }}><SelectTrigger id="product-pack" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{draughtPackSizes.map((size) => <SelectItem key={size} value={size}>{size}</SelectItem>)}<SelectItem value="custom">Other size…</SelectItem></SelectContent></Select>{!draughtPackSizes.includes(form.pack) && <Input aria-label="Custom draught pack size" value={form.pack} onChange={(event) => setForm({ ...form, pack: event.target.value })} placeholder="Enter another pack size" />}</> : <Input id="product-pack" value={form.pack} onChange={(event) => setForm({ ...form, pack: event.target.value })} placeholder="e.g. 24 × 330ml" />}</div><div className="space-y-1.5"><Label htmlFor="product-unit">Count unit</Label><Input id="product-unit" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} placeholder="case, keg, bottle…" /></div><div className="space-y-1.5"><Label htmlFor="product-par">Par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>{showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">Current cost (£)</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}<div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div></div><DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct}><Plus size={15} /> Save product</Button></DialogFooter></DialogContent>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><PackagePlus size={14} /> Catalogue</div>
+            <DialogTitle className="font-heading text-2xl">{editingProduct ? "Edit product" : "Add a product"}</DialogTitle>
+            <DialogDescription>Set a pack size and par level so the stock taker counts the right unit.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-name">Product name</Label><Input id="product-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. House pale ale" /></div>
+            <div className="space-y-1.5">
+              <Label htmlFor="product-category">Category</Label>
+              <Select value={form.category} onValueChange={(value) => {
+                if (!value) return;
+                const nextCategory = value as StockCategory;
+                setForm((current) => ({ ...current, category: nextCategory, unit: nextCategory === "Soft Drinks" && current.category !== "Soft Drinks" ? "case" : current.unit }));
+              }}>
+                <SelectTrigger id="product-category" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="product-pack">Pack / size</Label>
+              {form.category === "Draught" ? (
+                <>
+                  <Select value={draughtPackSizes.includes(form.pack) ? form.pack : "custom"} onValueChange={(value) => {
+                    if (value === "custom") setForm({ ...form, pack: "" });
+                    else if (value) setForm({ ...form, pack: value, unit: value.includes("cask") ? "cask" : "keg" });
+                  }}>
+                    <SelectTrigger id="product-pack" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>{draughtPackSizes.map((size) => <SelectItem key={size} value={size}>{size}</SelectItem>)}<SelectItem value="custom">Other size…</SelectItem></SelectContent>
+                  </Select>
+                  {!draughtPackSizes.includes(form.pack) && <Input aria-label="Custom draught pack size" value={form.pack} onChange={(event) => setForm({ ...form, pack: event.target.value })} placeholder="Enter another pack size" />}
+                </>
+              ) : (
+                <Input id="product-pack" value={form.pack} onChange={(event) => setForm({ ...form, pack: event.target.value })} placeholder={form.category === "Soft Drinks" && form.unit === "litre" ? "e.g. 10L bag-in-box" : "e.g. 24 × 330ml"} />
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="product-unit">Count unit</Label>
+              {form.category === "Soft Drinks" ? (
+                <>
+                  <Select value={form.unit === "litre" ? "litre" : "case"} onValueChange={(value) => value && setForm((current) => ({ ...current, unit: value }))}>
+                    <SelectTrigger id="product-unit" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="case">Cases · packaged drinks</SelectItem><SelectItem value="litre">Litres · post-mix</SelectItem></SelectContent>
+                  </Select>
+                  <p className="text-xs leading-5 text-muted-foreground">Use cases for packaged drinks and litres for post-mix.</p>
+                </>
+              ) : (
+                <Input id="product-unit" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} placeholder="case, keg, bottle…" />
+              )}
+            </div>
+            <div className="space-y-1.5"><Label htmlFor="product-par">Par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>
+            {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">Current cost (£)</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
+            <div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct}><Plus size={15} /> Save product</Button></DialogFooter>
+        </DialogContent>
       </Dialog>
     </div>
   );
