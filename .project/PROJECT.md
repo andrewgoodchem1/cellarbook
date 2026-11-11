@@ -25,4 +25,6 @@ Use the CellarBook hospitality palette and typography in DESIGN_SYSTEM.md. Invit
 Per-site stock setup now records each pub’s draught range and the pints drawn off per line clean (3 pints by default). Cleaning entries save ml and pint equivalents; draught and spirits wastage is entered in ml and shown as pints or 700 ml bottle fractions, with catalogue-cost estimates derived from pack volume where available. These settings and records persist with the browser demo and clear on reset.
 Soft-drink products can be counted by case, while post-mix stock can be counted by litre; these units carry through stock takes and catalogue exports.
 
+Group Admins can remove staff from the roster with confirmation. Historical stock counts and document activity retain the names recorded when those actions occurred, and at least one Group Admin must remain.
+
 Product par levels can now be overridden per pub. Catalogue stock indicators, stock-take reorder suggestions, order-list exports and group ledger totals use the selected sites’ effective par targets; blank site overrides continue to use the product’s default par.

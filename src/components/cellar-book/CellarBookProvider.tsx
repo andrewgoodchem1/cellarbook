@@ -56,6 +56,7 @@ interface CellarBookContextValue {
   deleteSite: (siteId: string) => boolean;
   inviteUser: (user: TeamMember) => void;
   updateUserRole: (id: string, role: Role) => void;
+  removeUser: (id: string) => boolean;
   setThreshold: (threshold: number) => void;
   replaceWeeklySales: (records: WeeklyProductSale[]) => void;
   resetDemo: () => void;
@@ -279,6 +280,13 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
   const inviteUser = (user: TeamMember) => setData((current) => ({ ...current, users: [...current.users, user] }));
   const updateUserRole = (id: string, nextRole: Role) => setData((current) => ({ ...current, users: current.users.map((user) => user.id === id ? { ...user, role: nextRole } : user) }));
+  const removeUser = (id: string) => {
+    if (role !== "Group Admin") return false;
+    const target = data.users.find((user) => user.id === id);
+    if (!target || (target.role === "Group Admin" && data.users.filter((user) => user.role === "Group Admin").length <= 1)) return false;
+    setData((current) => ({ ...current, users: current.users.filter((user) => user.id !== id) }));
+    return true;
+  };
   const setThreshold = (threshold: number) => setData((current) => ({ ...current, threshold }));
   const replaceWeeklySales = (records: WeeklyProductSale[]) => {
     const importedKeys = new Set(records.map((record) => `${record.weekStart}:${record.siteId}`));
@@ -332,6 +340,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     deleteSite,
     inviteUser,
     updateUserRole,
+    removeUser,
     setThreshold,
     replaceWeeklySales,
     resetDemo,
