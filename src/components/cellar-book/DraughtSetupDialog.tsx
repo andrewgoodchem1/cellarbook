@@ -21,7 +21,7 @@ export default function DraughtSetupDialog({ site, onClose }: DraughtSetupDialog
   const [cleaningPints, setCleaningPints] = useState<Record<string, string>>(() => Object.fromEntries(
     (site.draughtLines ?? []).map((line) => [line.productId, String(line.cleaningPints)]),
   ));
-  const draughtProducts = data.products.filter((product) => product.category === "Draught");
+  const draughtProducts = data.products.filter((product) => !product.archived && product.category === "Draught");
 
   const toggleProduct = (productId: string, checked: boolean) => {
     setCleaningPints((current) => {

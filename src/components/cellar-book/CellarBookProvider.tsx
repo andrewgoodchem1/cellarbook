@@ -61,6 +61,7 @@ interface CellarBookContextValue {
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => boolean;
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
+  setProductArchived: (productId: string, archived: boolean) => boolean;
   setSupplierArchived: (supplierId: string, archived: boolean) => boolean;
   addSite: (site: Site, supplierIds: string[]) => boolean;
   updateSiteManager: (siteId: string, managerUserId: string | null) => boolean;
@@ -98,7 +99,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
             sites: loadedSites.map((site) => ({
               ...site,
               draughtLines: Array.isArray(site.draughtLines)
-                ? site.draughtLines.filter((line) => loadedProducts.some((product) => product.id === line.productId && product.category === "Draught"))
+                ? site.draughtLines.filter((line) => loadedProducts.some((product) => product.id === line.productId && product.category === "Draught" && !product.archived))
                 : getDefaultDraughtLines(site.id, loadedProducts),
             })),
             suppliers: Array.isArray(parsed.data.suppliers) ? parsed.data.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
@@ -260,7 +261,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     if (role === "Site Manager" && input.fromSiteId !== siteId && input.toSiteId !== siteId) return false;
     if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return false;
     const product = data.products.find((item) => item.id === input.productId);
-    if (!product || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return false;
+    if (!product || product.archived || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return false;
     const transfer: StockTransfer = {
       ...input,
       id: crypto.randomUUID(),
@@ -270,7 +271,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     };
     setData((current) => {
       const currentProduct = current.products.find((item) => item.id === transfer.productId);
-      if (!currentProduct || (currentProduct.stock[transfer.fromSiteId] ?? 0) < transfer.quantity) return current;
+      if (!currentProduct || currentProduct.archived || (currentProduct.stock[transfer.fromSiteId] ?? 0) < transfer.quantity) return current;
       const sourceBalance = currentProduct.stock[transfer.fromSiteId] ?? 0;
       const destinationBalance = currentProduct.stock[transfer.toSiteId] ?? 0;
       return {
@@ -290,6 +291,22 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
   const addProduct = (product: Product) => setData((current) => ({ ...current, products: [...current.products, product] }));
   const updateProduct = (product: Product) => setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
+  const setProductArchived = (productId: string, archived: boolean) => {
+    if (!can(role, "edit", rolePermissionOverrides)) return false;
+    const target = data.products.find((product) => product.id === productId);
+    if (!target || Boolean(target.archived) === archived) return false;
+    setData((current) => ({
+      ...current,
+      products: current.products.map((product) => product.id === productId ? { ...product, archived } : product),
+      sites: archived
+        ? current.sites.map((site) => ({
+            ...site,
+            draughtLines: site.draughtLines?.filter((line) => line.productId !== productId),
+          }))
+        : current.sites,
+    }));
+    return true;
+  };
   const setSupplierArchived = (supplierId: string, archived: boolean) => {
     if (!can(role, "edit", rolePermissionOverrides)) return false;
     const target = data.suppliers.find((supplier) => supplier.id === supplierId);
@@ -337,7 +354,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     if (!can(role, "edit", rolePermissionOverrides) || !data.sites.some((site) => site.id === siteId)) return false;
     const validLines = lines.filter((line, index) =>
       lines.findIndex((candidate) => candidate.productId === line.productId) === index
-      && data.products.some((product) => product.id === line.productId && product.category === "Draught")
+      && data.products.some((product) => product.id === line.productId && product.category === "Draught" && !product.archived)
       && Number.isFinite(line.cleaningPints)
       && line.cleaningPints > 0,
     );
@@ -448,6 +465,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     addStockTransfer,
     addProduct,
     updateProduct,
+    setProductArchived,
     setSupplierArchived,
     addSite,
     updateSiteManager,

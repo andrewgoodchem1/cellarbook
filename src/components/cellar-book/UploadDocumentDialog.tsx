@@ -215,7 +215,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           supplierId,
           siteId: targetSite,
           type,
-          products: data.products,
+          products: data.products.filter((product) => !product.archived),
           suppliers,
           sequence: files.indexOf(selected),
           extraction: result.extraction,
@@ -246,7 +246,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
       supplierId,
       siteId: targetSite,
       type,
-      products: data.products,
+      products: data.products.filter((product) => !product.archived),
       suppliers,
       manual: true,
     });

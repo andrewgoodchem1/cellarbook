@@ -394,9 +394,9 @@ export default function WastageView() {
               <Label htmlFor="wastage-product">Stock item</Label>
               <Select value={wastageForm.productId || "choose-item"} onValueChange={(value) => value && setWastageForm({ ...wastageForm, productId: value === "choose-item" ? "" : value, quantity: "" })}>
                 <SelectTrigger id="wastage-product" className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
-                <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem>{data.products.map((product) => <SelectItem key={product.id} value={product.id}>{product.name} · {product.category === "Draught" || product.category === "Spirits" ? product.category : `per ${product.unit}`}</SelectItem>)}</SelectContent>
+                <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem>{data.products.filter((product) => !product.archived).map((product) => <SelectItem key={product.id} value={product.id}>{product.name} · {product.category === "Draught" || product.category === "Spirits" ? product.category : `per ${product.unit}`}</SelectItem>)}</SelectContent>
               </Select>
-              {data.products.length === 0 && <p className="text-xs text-muted-foreground">Add stock items in the catalogue first.</p>}
+              {data.products.every((product) => product.archived) && <p className="text-xs text-muted-foreground">Add or restore stock items in the catalogue first.</p>}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="wastage-quantity">{measuredByVolume ? "Quantity (ml)" : `Quantity (${selectedWastageProduct?.unit ?? "stock units"})`}</Label>

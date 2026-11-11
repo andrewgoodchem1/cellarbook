@@ -41,6 +41,7 @@ export interface Supplier {
 export interface Product {
   id: string;
   name: string;
+  archived?: boolean;
   category: StockCategory;
   pack: string;
   unit: string;

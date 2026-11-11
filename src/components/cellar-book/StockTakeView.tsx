@@ -43,7 +43,7 @@ export default function StockTakeView() {
   }, [selectedCount, countProducts]);
 
   const startCount = () => {
-    const chosen = data.products.filter((product) => countType !== "Spot" || product.category === countCategory);
+    const chosen = data.products.filter((product) => !product.archived && (countType !== "Spot" || product.category === countCategory));
     const quantities = Object.fromEntries(chosen.map((product) => [product.id, product.stock[countSite] ?? 0]));
     const next: StockCount = {
       id: `count-${Date.now()}`,

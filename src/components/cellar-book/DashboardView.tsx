@@ -48,7 +48,7 @@ export default function DashboardView() {
     { title: "Deliveries this week", value: String(deliveries.length).padStart(2, "0"), note: "Since 04 November", icon: Truck, change: `${deliveries.reduce((sum, document) => sum + document.lines.reduce((lineSum, line) => lineSum + line.quantity, 0), 0)} line items`, warm: false },
     { title: "Value received", value: visibleMoney ? money(receivedValue) : "••••••", note: "Approved deliveries", icon: PoundSterling, change: visibleMoney ? "Net of credits" : "Hidden for this role", warm: false },
     { title: "Open credit notes", value: String(credits).padStart(2, "0"), note: "Waiting to be matched", icon: ArrowDownRight, change: "Check supplier claims", warm: true },
-    { title: "Stock value on hand", value: visibleMoney ? money(onHandValue) : "••••••", note: "Current ledger balance", icon: Boxes, change: `${data.products.length} active products`, warm: false },
+    { title: "Stock value on hand", value: visibleMoney ? money(onHandValue) : "••••••", note: "Current ledger balance", icon: Boxes, change: `${data.products.filter((product) => !product.archived).length} active products`, warm: false },
   ];
 
   return (

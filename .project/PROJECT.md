@@ -32,3 +32,5 @@ Soft-drink products can be counted by case, while post-mix stock can be counted 
 Group Admins can remove staff from the roster with confirmation. Historical stock counts and document activity retain the names recorded when those actions occurred, and at least one Group Admin must remain.
 
 Product par levels can now be overridden per pub. Catalogue stock indicators, stock-take reorder suggestions, order-list exports and group ledger totals use the selected sites’ effective par targets; blank site overrides continue to use the product’s default par.
+
+Products can be retired from active choices and restored later. Retiring a product keeps its saved details and historical counts, paperwork, transfers, wastage and reports intact, while excluding it from new counts, wastage entries, draught setup, paperwork matching and transfers.
