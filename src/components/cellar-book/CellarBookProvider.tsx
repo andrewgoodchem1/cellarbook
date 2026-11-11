@@ -99,6 +99,7 @@ interface CellarBookContextValue {
   addProduct: (product: Product) => boolean;
   updateProduct: (product: Product) => boolean;
   saveCocktailRecipe: (recipe: CocktailRecipe) => boolean;
+  deleteCocktailRecipe: (recipeId: string) => boolean;
   recordCocktailBatch: (recipeId: string, siteId: string) => boolean;
   recordCocktailServings: (recipeId: string, siteId: string, servings: number) => boolean;
   setProductArchived: (productId: string, archived: boolean) => boolean;
@@ -356,6 +357,22 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     });
     return true;
   };
+  const deleteCocktailRecipe = (recipeId: string) => {
+    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides)) return false;
+    const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
+    if (!recipe) return false;
+    const linkedProductIds = new Set(data.products.filter((product) => product.recipeId === recipeId).map((product) => product.id));
+    setData((current) => ({
+      ...current,
+      cocktailRecipes: current.cocktailRecipes.filter((item) => item.id !== recipeId),
+      products: current.products.map((product) => linkedProductIds.has(product.id) ? { ...product, recipeId: undefined, archived: true } : product),
+      sites: current.sites.map((site) => ({
+        ...site,
+        draughtLines: site.draughtLines?.filter((line) => !linkedProductIds.has(line.productId)),
+      })),
+    }));
+    return true;
+  };
   const recipeStockChanges = (ingredients: RecipeIngredient[]) => {
     const changes = new Map<string, number>();
     for (const ingredient of ingredients) {
@@ -595,6 +612,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     addProduct,
     updateProduct,
     saveCocktailRecipe,
+    deleteCocktailRecipe,
     recordCocktailBatch,
     recordCocktailServings,
     setProductArchived,

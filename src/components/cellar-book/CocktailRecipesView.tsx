@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CheckCircle2, PackagePlus, Pencil, Plus, Save, Trash2 } from "lucide-react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,7 +35,7 @@ function dateLabel(value: string) {
 }
 
 export default function CocktailRecipesView() {
-  const { data, role, siteId, ready, canDo, saveCocktailRecipe, recordCocktailBatch, recordCocktailServings, allowedSiteIds } = useCellarBook();
+  const { data, role, siteId, ready, canDo, saveCocktailRecipe, deleteCocktailRecipe, recordCocktailBatch, recordCocktailServings, allowedSiteIds } = useCellarBook();
   const [name, setName] = useState("Sex on the Beach Mix");
   const [measureMl, setMeasureMl] = useState("50");
   const [premixLines, setPremixLines] = useState<IngredientDraft[]>([
@@ -47,6 +48,7 @@ export default function CocktailRecipesView() {
     blankIngredient("example-grenadine"),
   ]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [recipeToDelete, setRecipeToDelete] = useState<CocktailRecipe | null>(null);
   const [servingCounts, setServingCounts] = useState<Record<string, string>>({});
   const [productionSiteId, setProductionSiteId] = useState("");
 
@@ -58,6 +60,7 @@ export default function CocktailRecipesView() {
       : visibleSites[0]?.id ?? "";
   const activeSite = visibleSites.find((site) => site.id === activeSiteId);
   const canEdit = canDo("edit");
+  const canDeleteRecipe = role === "Group Admin" && canEdit;
   const canRecord = canDo("record-wastage");
   const recipes = data.cocktailRecipes ?? [];
   const measuredProducts = useMemo(
@@ -125,6 +128,17 @@ export default function CocktailRecipesView() {
     }
     toast.success(editingId ? "Recipe updated" : "Recipe saved", { description: "The batch yield is calculated from the premix measures." });
     resetEditor();
+  };
+
+  const removeRecipe = () => {
+    if (!recipeToDelete) return;
+    if (!deleteCocktailRecipe(recipeToDelete.id)) {
+      toast.error("Couldn’t delete this recipe.");
+      return;
+    }
+    toast.success(`${recipeToDelete.name} deleted`, { description: "Its cocktail mix is removed from active products; past wastage records remain." });
+    if (editingId === recipeToDelete.id) resetEditor();
+    setRecipeToDelete(null);
   };
 
   const makeBatch = (recipe: CocktailRecipe) => {
@@ -215,7 +229,7 @@ export default function CocktailRecipesView() {
               <article key={recipe.id} className="overflow-hidden rounded-md border border-border bg-card">
                 <div className="flex items-start justify-between gap-3 border-b border-border p-4">
                   <div className="min-w-0"><h4 className="truncate font-heading text-xl">{recipe.name}</h4><p className="mt-1 text-xs text-muted-foreground">{formatMl(recipe.premixYieldMl)} ml batch · {formatMl(recipe.measureMl)} ml premix per drink</p></div>
-                  {canEdit && <Button variant="ghost" size="icon" aria-label={`Edit ${recipe.name}`} onClick={() => editRecipe(recipe)}><Pencil size={15} /></Button>}
+                  {(canEdit || canDeleteRecipe) && <div className="flex shrink-0 items-center"><Button variant="ghost" size="icon" aria-label={`Edit ${recipe.name}`} disabled={!canEdit} onClick={() => editRecipe(recipe)}><Pencil size={15} /></Button>{canDeleteRecipe && <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Delete ${recipe.name}`} onClick={() => setRecipeToDelete(recipe)}><Trash2 size={15} /></Button>}</div>}
                 </div>
                 <div className="space-y-4 p-4">
                   <div className="space-y-2"><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Premix</p>{recipe.premixIngredients.map((ingredient, index) => <div key={`${ingredient.productId}-${index}`} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{productName(ingredient.productId)}</span><span className="shrink-0 tabular-nums">{formatMl(ingredient.quantityMl)} ml</span></div>)}</div>
@@ -234,6 +248,18 @@ export default function CocktailRecipesView() {
           }) : <div className="grid min-h-56 place-items-center rounded-md border border-dashed border-border bg-card px-5 py-8 text-center"><div className="max-w-sm"><span className="mx-auto grid size-10 place-items-center rounded-full bg-secondary text-primary"><Plus size={18} /></span><p className="mt-3 font-heading text-2xl">No saved recipes yet</p><p className="mt-1 text-sm leading-6 text-muted-foreground">Choose the liquid products in your premix and the mixers added to each drink, then save it for the bar team.</p></div></div>}
         </section>
       </div>
+      <AlertDialog open={Boolean(recipeToDelete)} onOpenChange={(open) => { if (!open) setRecipeToDelete(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {recipeToDelete?.name ?? "this recipe"}?</AlertDialogTitle>
+            <AlertDialogDescription>This permanently removes the recipe and its batch and serving log. Its generated cocktail mix leaves active products, while past wastage records stay in your reports.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep recipe</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={removeRecipe}>Delete recipe</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
