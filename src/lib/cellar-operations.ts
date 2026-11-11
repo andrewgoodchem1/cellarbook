@@ -8,7 +8,7 @@ export interface WastageRecord {
   itemName: string;
   quantity: number;
   unit: string;
-  reason: WastageReason;
+  reason?: WastageReason;
   recordedBy: string;
   notes: string;
 }
@@ -49,7 +49,7 @@ function isWastageRecord(value: unknown): value is WastageRecord {
     && typeof value.itemName === "string"
     && typeof value.quantity === "number"
     && typeof value.unit === "string"
-    && typeof value.reason === "string"
+    && (value.reason === undefined || typeof value.reason === "string")
     && typeof value.recordedBy === "string"
     && typeof value.notes === "string";
 }

@@ -359,7 +359,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     siteNames.get(record.siteId) ?? "Unknown pub",
     record.itemName || productNames.get(record.productId) || "Unlabelled item",
     `${quantity(record.quantity)} ${record.unit}`,
-    record.reason,
+    record.reason ?? "",
     [record.recordedBy, record.notes].filter(Boolean).join(" · "),
   ]);
   drawTableSection("Wastage report", ["DATE", "PUB", "ITEM", "QUANTITY", "REASON", "RECORDED BY · NOTES"], [55, 65, 115, 62, 72, contentWidth - 369], wastageRows);

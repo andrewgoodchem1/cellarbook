@@ -1,9 +1,9 @@
 import { jsPDF } from "jspdf";
-import type { WastageRecord } from "@/lib/cellar-operations";
-
 export interface WastageReportRow {
-  record: WastageRecord;
+  dateRange: string;
+  entryCount: number;
   siteName: string;
+  itemName: string;
   quantityLabel: string;
   estimatedValue: number;
 }
@@ -40,13 +40,11 @@ export function downloadWastageReportPdf(options: WastageReportOptions) {
   const pageHeight = pdf.internal.pageSize.getHeight();
   const contentWidth = pageWidth - margin * 2;
   const columns = [
-    { label: "DATE", width: 52 },
+    { label: "DATE RANGE / ENTRIES", width: 92 },
     { label: "PUB", width: 63 },
-    { label: "STOCK ITEM", width: 107 },
-    { label: "QUANTITY", width: 73 },
-    { label: "REASON", width: 62 },
-    { label: "RECORDED BY", width: 70 },
-    { label: "NOTES", width: contentWidth - 427 },
+    { label: "STOCK ITEM", width: 113 },
+    { label: "TOTAL QUANTITY", width: 90 },
+    ...(showPrices ? [{ label: "EST. VALUE", width: 70 }] : []),
   ];
   let y = 0;
 
@@ -93,17 +91,18 @@ export function downloadWastageReportPdf(options: WastageReportOptions) {
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(10);
   pdf.setTextColor(...ink);
-  pdf.text(`${rows.length} ${rows.length === 1 ? "entry" : "entries"}`, margin, 153);
+  const entryTotal = rows.reduce((total, row) => total + row.entryCount, 0);
+  pdf.text(`${rows.length} product ${rows.length === 1 ? "total" : "totals"} · ${entryTotal} ${entryTotal === 1 ? "entry" : "entries"}`, margin, 153);
   if (showPrices) {
     pdf.setFont("helvetica", "normal");
     pdf.setTextColor(...muted);
-    pdf.text(`Estimated stock value: ${formatMoney(estimatedTotal)}`, margin + 90, 153);
+    pdf.text(`Estimated stock value: ${formatMoney(estimatedTotal)}`, margin, 166);
   }
-  y = 174;
+  y = showPrices ? 187 : 174;
   drawTableHead();
 
-  rows.forEach(({ record, siteName, quantityLabel }) => {
-    const values = [formatDate(record.date), siteName, record.itemName, quantityLabel, record.reason, record.recordedBy || "—", record.notes || "—"];
+  rows.forEach((row) => {
+    const values = [`${row.dateRange}\n${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`, row.siteName, row.itemName, row.quantityLabel, ...(showPrices ? [formatMoney(row.estimatedValue)] : []), ""];
     const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width - 8).slice(0, 3));
     const rowHeight = Math.max(29, ...wrapped.map((lines) => lines.length * 8 + 10));
     if (y + rowHeight > pageHeight - 40) {
