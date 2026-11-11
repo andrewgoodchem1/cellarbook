@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, CalendarDays, CheckCircle2, Clock3, Droplets, PackagePlus, Plus, Wine } from "lucide-react";
+import { Activity, AlertTriangle, CalendarDays, CheckCircle2, Clock3, Download, Droplets, FileSpreadsheet, PackagePlus, Plus, Wine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { money, siteName } from "@/lib/cellar-utils";
+import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
+import { downloadWastageReportPdf } from "@/lib/cellar-wastage-report";
 import type { Product } from "@/lib/cellar-data";
 import { CELLAR_OPERATIONS_STORAGE_KEY, EMPTY_OPERATIONS_STORE, readCellarOperations, type CleaningRecord, type OperationsStore, type WastageReason, type WastageRecord } from "@/lib/cellar-operations";
 import { toast } from "sonner";
@@ -102,6 +103,9 @@ export default function WastageView() {
   const [timeNow, setTimeNow] = useState("");
   const [store, setStore] = useState<OperationsStore>(EMPTY_OPERATIONS_STORE);
   const [storeReady, setStoreReady] = useState(false);
+  const [reportFrom, setReportFrom] = useState("");
+  const [reportTo, setReportTo] = useState("");
+  const [reportSiteId, setReportSiteId] = useState("all");
   const [wastageOpen, setWastageOpen] = useState(false);
   const [cleaningOpen, setCleaningOpen] = useState(false);
   const [wastageForm, setWastageForm] = useState(emptyWastageForm("", ""));
@@ -111,6 +115,8 @@ export default function WastageView() {
     const now = new Date();
     setToday(dateKey(now));
     setTimeNow(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`);
+    setReportFrom(dateKey(new Date(now.getFullYear(), now.getMonth(), 1)));
+    setReportTo(dateKey(now));
     setStore(readCellarOperations());
     setStoreReady(true);
   }, []);
@@ -123,6 +129,7 @@ export default function WastageView() {
     if (!today) return;
     setWastageForm((current) => ({ ...current, date: current.date || today, siteId: current.siteId || (siteId === "group" ? "" : siteId) }));
     setCleaningForm((current) => ({ ...current, date: current.date || today, time: current.time || timeNow, siteId: current.siteId || (siteId === "group" ? "" : siteId) }));
+    setReportSiteId(siteId === "group" ? "all" : siteId);
   }, [siteId, timeNow, today]);
 
   const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : data.sites.map((site) => site.id);
@@ -131,6 +138,20 @@ export default function WastageView() {
   const selectedSite = visibleSites.find((site) => site.id === siteId);
   const periodFrom = today ? periodStart(period, today) : "";
   const visibleWastage = useMemo(() => store.wastage.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= periodFrom && record.date <= today).sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`)), [store.wastage, visibleSiteIds, periodFrom, today]);
+  const reportSiteIds = reportSiteId === "all" ? visibleSiteIds : visibleSiteIds.includes(reportSiteId) ? [reportSiteId] : [];
+  const reportWastage = useMemo(() => store.wastage.filter((record) => reportSiteIds.includes(record.siteId) && (!reportFrom || record.date >= reportFrom) && (!reportTo || record.date <= reportTo)).sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`)), [store.wastage, reportSiteIds, reportFrom, reportTo]);
+  const reportRows = reportWastage.map((record) => {
+    const product = data.products.find((item) => item.id === record.productId);
+    const quantityLabel = record.unit === "ml" && product
+      ? `${compactNumber(record.quantity)} ml · ${volumeEquivalent(product.category, record.quantity)}`
+      : `${record.quantity} ${record.unit}`;
+    return { record, siteName: siteName(record.siteId, data.sites), quantityLabel, estimatedValue: wastageValue(record, product) };
+  });
+  const reportEstimatedTotal = reportRows.reduce((total, row) => total + row.estimatedValue, 0);
+  const invalidReportRange = Boolean(reportFrom && reportTo && reportFrom > reportTo);
+  const reportScopeName = reportSiteId === "all"
+    ? reportSiteIds.length === 1 ? siteName(reportSiteIds[0], data.sites) : "All permitted pubs"
+    : siteName(reportSiteId, data.sites);
   const visibleCleaning = useMemo(() => store.cleaning.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= periodFrom && record.date <= today).sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`)), [store.cleaning, visibleSiteIds, periodFrom, today]);
   const wastageTrend = useMemo(() => {
     if (!today) return [];
@@ -245,6 +266,14 @@ export default function WastageView() {
     if (date === today) return "Due today";
     return `Due ${displayDate(date)}`;
   };
+  const exportWastageCsv = () => {
+    const headers = ["Date", "Pub", "Stock item", "Quantity", "Reason", "Recorded by", "Notes"];
+    if (canDo("view-prices")) headers.push("Estimated stock value");
+    downloadCsv("cellarbook-wastage-report.csv", [headers, ...reportRows.map(({ record, siteName: recordSiteName, quantityLabel, estimatedValue }) => [dateLabel(record.date), recordSiteName, record.itemName, quantityLabel, record.reason, record.recordedBy, record.notes, ...(canDo("view-prices") ? [estimatedValue.toFixed(2)] : [])])]);
+  };
+  const exportWastagePdf = () => {
+    downloadWastageReportPdf({ rows: reportRows, fromDate: reportFrom, toDate: reportTo, scopeName: reportScopeName, showPrices: canDo("view-prices"), estimatedTotal: reportEstimatedTotal });
+  };
 
   return (
     <div className="space-y-5">
@@ -280,6 +309,19 @@ export default function WastageView() {
           <section className="grid gap-3 sm:grid-cols-2">
             <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Entries {periodLabel}</p><p className="mt-1 font-heading text-3xl tabular-nums">{visibleWastage.length}</p><p className="mt-1 text-xs text-muted-foreground">Each entry stays attached to its pub and stock item.</p></article>
             {canDo("view-prices") && <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Estimated stock value</p><p className="mt-1 font-heading text-3xl tabular-nums">{money(estimatedLoss)}</p><p className="mt-1 text-xs text-muted-foreground">Volume losses use the product pack size; other stock uses its catalogue unit.</p></article>}
+          </section>
+          <section className="rounded-md border border-border bg-card p-4 sm:p-5">
+            <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a wastage report</h3><p className="mt-1 text-sm text-muted-foreground">Choose a pub and date range, then download the matching entries.</p></div>
+              <div className="rounded-sm bg-secondary px-3 py-2 text-sm font-semibold tabular-nums">{reportWastage.length} {reportWastage.length === 1 ? "entry" : "entries"}{canDo("view-prices") && <span className="ml-2 text-muted-foreground">· {money(reportEstimatedTotal)}</span>}</div>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-1.5"><Label htmlFor="wastage-report-from">From</Label><Input id="wastage-report-from" type="date" value={reportFrom} max={reportTo || undefined} onChange={(event) => setReportFrom(event.target.value)} /></div>
+              <div className="space-y-1.5"><Label htmlFor="wastage-report-to">To</Label><Input id="wastage-report-to" type="date" value={reportTo} min={reportFrom || undefined} onChange={(event) => setReportTo(event.target.value)} /></div>
+              <div className="space-y-1.5"><Label htmlFor="wastage-report-pub">Pub</Label><Select value={reportSiteId} onValueChange={(value) => value && setReportSiteId(value)}><SelectTrigger id="wastage-report-pub" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All visible pubs</SelectItem>{visibleSiteIds.map((id) => { const site = data.sites.find((item) => item.id === id); return site ? <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem> : null; })}</SelectContent></Select></div>
+              <div className="flex items-end gap-2"><Button variant="outline" className="min-w-0 flex-1 gap-2" onClick={exportWastageCsv} disabled={!reportRows.length || invalidReportRange}><FileSpreadsheet size={15} /> CSV</Button><Button className="min-w-0 flex-1 gap-2" onClick={exportWastagePdf} disabled={!reportRows.length || invalidReportRange}><Download size={15} /> PDF</Button></div>
+            </div>
+            {invalidReportRange && <p className="mt-2 text-xs text-destructive">The end date must be on or after the start date.</p>}
           </section>
           <section className="overflow-hidden rounded-md border border-border bg-card">
             <div className="flex items-start gap-3 border-b border-border px-4 py-3 sm:px-5"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><Activity size={17} /></span><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Eight-week picture</p><h3 className="mt-0.5 font-heading text-2xl">Wastage trend</h3><p className="mt-1 text-xs text-muted-foreground">Weekly entry counts show whether recorded losses are rising. Different stock units aren’t added together.</p></div></div>
