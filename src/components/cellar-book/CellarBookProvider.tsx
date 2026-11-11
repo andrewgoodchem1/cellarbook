@@ -24,6 +24,7 @@ import {
   type RolePermissionOverrides,
   type Site,
   type SiteDraughtLine,
+  type Supplier,
   type StockCount,
   type StockTransfer,
   type UploadReviewDraft,
@@ -68,8 +69,9 @@ interface CellarBookContextValue {
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => boolean;
-  addProduct: (product: Product) => void;
-  updateProduct: (product: Product) => void;
+  addSupplier: (supplier: Supplier) => boolean;
+  addProduct: (product: Product) => boolean;
+  updateProduct: (product: Product) => boolean;
   saveCocktailRecipe: (recipe: CocktailRecipe) => boolean;
   recordCocktailBatch: (recipeId: string, siteId: string) => boolean;
   recordCocktailServings: (recipeId: string, siteId: string, servings: number) => boolean;
@@ -79,7 +81,7 @@ interface CellarBookContextValue {
   updateSiteManager: (siteId: string, managerUserId: string | null) => boolean;
   updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
   deleteSite: (siteId: string) => boolean;
-  inviteUser: (user: { name: string; email: string; role: Role; sites: string[] }) => Promise<void>;
+  inviteUser: (user: { name: string; email: string; role: Role; sites: string[] }) => Promise<{ inviteUrl: string; emailSent: boolean }>;
   updateUserRole: (id: string, role: Role, sites?: string[]) => Promise<void>;
   removeUser: (id: string) => Promise<boolean>;
   setThreshold: (threshold: number) => void;
@@ -287,8 +289,29 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     });
     return true;
   };
-  const addProduct = (product: Product) => setData((current) => ({ ...current, products: [...current.products, product] }));
-  const updateProduct = (product: Product) => setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
+  const addSupplier = (supplier: Supplier) => {
+    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !supplier.name.trim() || !supplier.sites.length || !supplier.categories.length) return false;
+    if (data.suppliers.some((item) => item.name.trim().toLowerCase() === supplier.name.trim().toLowerCase())) return false;
+    setData((current) => ({
+      ...current,
+      suppliers: [...current.suppliers, supplier],
+      sites: current.sites.map((site) => ({ ...site, suppliers: site.suppliers + (supplier.sites.includes(site.id) ? 1 : 0) })),
+    }));
+    setLastSupplierState(supplier.id);
+    return true;
+  };
+  const addProduct = (product: Product) => {
+    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId && !supplier.archived)) return false;
+    if (data.products.some((item) => item.id === product.id)) return false;
+    setData((current) => ({ ...current, products: [...current.products, product] }));
+    return true;
+  };
+  const updateProduct = (product: Product) => {
+    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId)) return false;
+    if (!data.products.some((item) => item.id === product.id)) return false;
+    setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
+    return true;
+  };
   const saveCocktailRecipe = (recipe: CocktailRecipe) => {
     if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
     setData((current) => ({
@@ -355,7 +378,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const setProductArchived = (productId: string, archived: boolean) => {
-    if (!can(role, "edit", rolePermissionOverrides)) return false;
+    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides)) return false;
     const target = data.products.find((product) => product.id === productId);
     if (!target || Boolean(target.archived) === archived) return false;
     setData((current) => ({
@@ -371,7 +394,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const setSupplierArchived = (supplierId: string, archived: boolean) => {
-    if (!can(role, "edit", rolePermissionOverrides)) return false;
+    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides)) return false;
     const target = data.suppliers.find((supplier) => supplier.id === supplierId);
     if (!target || Boolean(target.archived) === archived) return false;
     if (archived && data.suppliers.filter((supplier) => !supplier.archived).length <= 1) return false;
@@ -461,8 +484,9 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const inviteUser = async (person: { name: string; email: string; role: Role; sites: string[] }) => {
-    const roster = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites });
-    setData((current) => ({ ...current, users: roster }));
+    const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites });
+    setData((current) => ({ ...current, users: result.roster }));
+    return { inviteUrl: result.inviteUrl, emailSent: result.emailSent };
   };
   const updateUserRole = async (id: string, nextRole: Role, sites?: string[]) => {
     const target = data.users.find((person) => person.id === id);
@@ -527,6 +551,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     updateCount,
     completeCount,
     addStockTransfer,
+    addSupplier,
     addProduct,
     updateProduct,
     saveCocktailRecipe,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { Download, LockKeyhole, MailPlus, ShieldCheck, Trash2, Users } from "lucide-react";
+import { Copy, Download, LockKeyhole, MailPlus, ShieldCheck, Trash2, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -24,6 +24,7 @@ export default function TeamView() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
   const [removalTarget, setRemovalTarget] = useState<TeamMember | null>(null);
+  const [inviteResult, setInviteResult] = useState<{ inviteUrl: string; email: string; emailSent: boolean } | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<Role>("Bar Supervisor");
@@ -53,12 +54,12 @@ export default function TeamView() {
     }
     setBusy(true);
     try {
-      await inviteUser({ name: name.trim(), email: email.trim().toLowerCase(), role: inviteRole, sites: assignedSites });
+      const result = await inviteUser({ name: name.trim(), email: email.trim().toLowerCase(), role: inviteRole, sites: assignedSites });
       setInviteOpen(false);
       setName("");
       setEmail("");
       setAssignedSites([]);
-      toast.success("Invitation sent", { description: `${email.trim()} can join with their own CellarBook account.` });
+      setInviteResult({ inviteUrl: result.inviteUrl, email: email.trim(), emailSent: result.emailSent });
     } catch (error) {
       toast.error("Invitation not sent", { description: error instanceof Error ? error.message : "Try again in a moment." });
     } finally {
@@ -98,6 +99,16 @@ export default function TeamView() {
     }
   };
 
+  const copyInviteLink = async () => {
+    if (!inviteResult) return;
+    try {
+      await navigator.clipboard.writeText(inviteResult.inviteUrl);
+      toast.success("Invitation link copied");
+    } catch {
+      toast.error("Couldn’t copy the link", { description: "Select the invitation link and copy it manually." });
+    }
+  };
+
   const exportUsers = () => downloadCsv("cellarbook-team.csv", [["Name", "Email", "Role", "Assigned pubs", "Status"], ...staff.map((person) => [person.name, person.email, person.role, person.sites.map(siteName).join("; "), person.status])]);
 
   return (
@@ -119,6 +130,8 @@ export default function TeamView() {
       </section>
 
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}><DialogContent className="max-w-lg"><form onSubmit={submitInvite}><DialogHeader><DialogTitle className="font-heading text-2xl">Invite a teammate</DialogTitle><DialogDescription>They’ll receive a private invitation link and sign in with their own email.</DialogDescription></DialogHeader><div className="mt-5 space-y-4"><div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1.5"><Label htmlFor="invite-name">Full name</Label><Input id="invite-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Alex Taylor" required maxLength={100} /></div><div className="space-y-1.5"><Label htmlFor="invite-email">Email address</Label><Input id="invite-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="alex@example.co.uk" required /></div></div><div className="space-y-1.5"><Label htmlFor="invite-role">Access role</Label><Select value={inviteRole} onValueChange={(value) => value && setInviteRole(value as Role)}><SelectTrigger id="invite-role" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{roles.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></div><div><p className="mb-2 text-sm font-medium">Assigned pubs</p><div className="grid gap-2 sm:grid-cols-2">{sites.map((site) => <label key={site.id} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2.5 text-xs"><Checkbox checked={assignedSites.includes(site.id)} onCheckedChange={(checked) => setAssignedSites((current) => toggleSite(current, site.id, checked === true))} /><span className="min-w-0 truncate">{site.name} · {site.town}</span></label>)}</div></div></div><DialogFooter className="mt-5"><Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>Cancel</Button><Button type="submit" disabled={busy || !sites.length} className="gap-2"><MailPlus size={15} /> {busy ? "Sending…" : "Send invitation"}</Button></DialogFooter></form></DialogContent></Dialog>
+
+      <Dialog open={Boolean(inviteResult)} onOpenChange={(open) => { if (!open) setInviteResult(null); }}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle className="font-heading text-2xl">{inviteResult?.emailSent ? "Invitation sent" : "Invitation link ready"}</DialogTitle><DialogDescription>{inviteResult?.emailSent ? `We emailed ${inviteResult.email}. You can also share this link directly.` : `The invitation is saved, but the email didn’t go through. Share this link with ${inviteResult?.email}; it expires in seven days.`}</DialogDescription></DialogHeader><div className="mt-4 space-y-2"><Label htmlFor="invite-share-link">Private invitation link</Label><Input id="invite-share-link" readOnly value={inviteResult?.inviteUrl ?? ""} onFocus={(event) => event.currentTarget.select()} /></div><DialogFooter className="mt-5"><Button variant="outline" onClick={() => setInviteResult(null)}>Done</Button><Button className="gap-2" onClick={copyInviteLink}><Copy size={15} /> Copy link</Button></DialogFooter></DialogContent></Dialog>
 
       <Dialog open={Boolean(editingMember)} onOpenChange={(open) => { if (!open) setEditingMember(null); }}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle className="font-heading text-2xl">Manage staff access</DialogTitle><DialogDescription>Choose the role and pubs this account can use.</DialogDescription></DialogHeader><div className="mt-5 space-y-4"><div className="space-y-1.5"><Label htmlFor="member-role">Access role</Label><Select value={editRole} onValueChange={(value) => value && setEditRole(value as Role)}><SelectTrigger id="member-role" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{roles.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></div><div><p className="mb-2 text-sm font-medium">Assigned pubs</p><div className="grid gap-2 sm:grid-cols-2">{sites.map((site) => <label key={site.id} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2.5 text-xs"><Checkbox checked={editSites.includes(site.id)} onCheckedChange={(checked) => setEditSites((current) => toggleSite(current, site.id, checked === true))} /><span className="min-w-0 truncate">{site.name} · {site.town}</span></label>)}</div></div></div><DialogFooter className="mt-5"><Button variant="outline" onClick={() => setEditingMember(null)}>Cancel</Button><Button onClick={saveMember} disabled={busy || !sites.length}>Save access</Button></DialogFooter></DialogContent></Dialog>
 

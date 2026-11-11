@@ -36,7 +36,7 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
       }
       if (creatingAccount) {
         setVerificationSent(true);
-        setVerificationNotice(`We sent a confirmation link to ${email.trim()}. Open it to finish joining your pub group.`);
+        setVerificationNotice(`Check your inbox and spam folder for a confirmation link to ${email.trim()}. If it hasn’t arrived, request another one below.`);
         return;
       }
       router.push(nextPath);
@@ -57,7 +57,7 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
         setError(result.error.message || "We couldn’t send another confirmation link. Try again.");
         return;
       }
-      setVerificationNotice(`Another confirmation link is on its way to ${email.trim()}.`);
+      setVerificationNotice(`We’ve requested another confirmation link for ${email.trim()}. Check your inbox and spam folder.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "We couldn’t send another confirmation link. Try again.");
     } finally {

@@ -383,23 +383,22 @@ export async function createCellarInvite(input: { name: string; email: string; r
   const inviteUrl = `${await siteUrl()}/invite/accept?token=${token}`;
   const safeName = name.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
   const safeGroup = member.groupName.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
+  let emailSent = true;
   try {
     await sendEmailOrThrow({
       to: email,
       subject: `Join ${member.groupName} on CellarBook`,
       html: `<p>Hello ${safeName},</p><p>You’ve been invited to join ${safeGroup} on CellarBook as a ${input.role}.</p><p><a href="${inviteUrl}">Accept your invitation</a></p><p>This invitation expires in seven days. If you weren’t expecting it, you can ignore this email.</p>`,
     });
-  } catch (error) {
-    await db.delete(cellarInvite).where(eq(cellarInvite.id, inviteId));
-    throw error;
+  } catch {
+    emailSent = false;
   }
 
-  return getGroupRoster(member.groupId);
+  return { roster: await getGroupRoster(member.groupId), inviteUrl, emailSent };
 }
 
 export async function acceptCellarInvite(token: string) {
   const currentUser = await requireUser();
-  if (!currentUser.emailVerified) fail("Confirm your email address before accepting a staff invitation.");
   if (!/^[a-f0-9]{64}$/.test(token)) fail("This invitation link is invalid or has expired.");
   if (await getCellarMembership(currentUser.id)) fail("This account already belongs to a pub group.");
   const tokenHash = createHash("sha256").update(token).digest("hex");

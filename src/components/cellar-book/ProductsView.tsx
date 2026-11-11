@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Archive, ArchiveRestore, Download, PackagePlus, Pencil, Plus, Search } from "lucide-react";
+import Link from "next/link";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -37,9 +38,9 @@ export default function ProductsView() {
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
-  const [form, setForm] = useState({ name: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "greene-king" });
+  const [form, setForm] = useState({ name: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
-  const canEdit = canDo("edit");
+  const canEdit = role === "Group Admin" && canDo("edit");
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
   const activeProducts = useMemo(() => data.products.filter((product) => !product.archived), [data.products]);
   const archivedProducts = data.products.filter((product) => product.archived);
@@ -58,6 +59,10 @@ export default function ProductsView() {
   };
 
   const openNew = () => {
+    if (!suppliers.length) {
+      toast.error("Add a supplier first", { description: "Products need an active supplier so paperwork can be matched correctly." });
+      return;
+    }
     setEditingProduct(null);
     setForm({ name: "", category: "Draught", pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
@@ -74,8 +79,8 @@ export default function ProductsView() {
     const tracksLiquidVolume = ["Spirits", "Wine"].includes(form.category) || (form.category === "Soft Drinks" && form.unit !== "litre");
     const invalidContainer = tracksLiquidVolume && (!Number.isFinite(Number(form.containerMl)) || Number(form.containerMl) <= 0);
     const invalidCaseSize = tracksLiquidVolume && form.unit === "case" && ![6, 12, 15, 24].includes(Number(form.caseSize));
-    if (!form.name.trim() || !form.pack.trim() || invalidContainer || invalidCaseSize || !Number.isFinite(Number(form.par)) || Number(form.par) < 0 || !Number.isFinite(Number(form.cost)) || Number(form.cost) < 0 || hasInvalidSitePar) {
-      toast.error("Complete the product details", { description: "Add a name, pack size, bottle volume and valid par level before saving." });
+    if (!form.name.trim() || !form.pack.trim() || !suppliers.some((supplier) => supplier.id === form.supplierId) || invalidContainer || invalidCaseSize || !Number.isFinite(Number(form.par)) || Number(form.par) < 0 || !Number.isFinite(Number(form.cost)) || Number(form.cost) < 0 || hasInvalidSitePar) {
+      toast.error("Complete the product details", { description: "Choose a supplier and add a name, pack size, bottle volume and valid par level before saving." });
       return;
     }
     const { sitePars, caseSize, containerMl, ...productFields } = form;
@@ -85,13 +90,18 @@ export default function ProductsView() {
       containerMl: Number(containerMl),
     } : {};
     if (editingProduct) {
-      updateProduct({ ...editingProduct, ...productFields, ...packDetails, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost) });
+      if (!updateProduct({ ...editingProduct, ...productFields, ...packDetails, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost) })) {
+        toast.error("Product changes weren’t saved", { description: "Only a Group Admin can manage the product catalogue." });
+        return;
+      }
       toast.success("Product details updated");
     } else {
-      const idBase = form.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-      const id = `${idBase}-${Date.now().toString().slice(-4)}`;
+      const id = crypto.randomUUID();
       const stock = Object.fromEntries(sites.map((site) => [site.id, 0]));
-      addProduct({ id, ...productFields, ...packDetails, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } });
+      if (!addProduct({ id, ...productFields, ...packDetails, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } })) {
+        toast.error("Product wasn’t added", { description: "Check the supplier and your catalogue access, then try again." });
+        return;
+      }
       toast.success("Product added to the catalogue", { description: "It’s ready to match against incoming supplier lines." });
     }
     setProductDialogOpen(false);
@@ -109,10 +119,12 @@ export default function ProductsView() {
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Product catalogue</p>
           <p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">A shared list of pack sizes, suppliers and par levels keeps supplier paperwork matched to the right stock unit.</p>
+          {canEdit && !suppliers.length && <p className="mt-2 text-xs text-warning">Add an active supplier before adding products.</p>}
         </div>
         <div className="flex gap-2">
           <Button variant="outline" className="h-9 gap-2" onClick={exportProducts}><Download size={15} /> Export CSV</Button>
-          {canEdit && <Button className="h-9 gap-2" onClick={openNew}><PackagePlus size={15} /> Add product</Button>}
+          {canEdit && !suppliers.length && <Button nativeButton={false} render={<Link href="/suppliers" />} className="h-9 gap-2"><Plus size={15} /> Add supplier</Button>}
+          {canEdit && suppliers.length > 0 && <Button className="h-9 gap-2" onClick={openNew}><PackagePlus size={15} /> Add product</Button>}
         </div>
       </section>
 
@@ -266,7 +278,7 @@ export default function ProductsView() {
             {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">Current cost (£)</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
             <div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{data.suppliers.filter((supplier) => !supplier.archived || supplier.id === form.supplierId).map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}{supplier.archived ? " · removed" : ""}</SelectItem>)}</SelectContent></Select></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct}><Plus size={15} /> Save product</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct} disabled={!suppliers.length}><Plus size={15} /> Save product</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <AlertDialog open={Boolean(productToArchive)} onOpenChange={(open) => { if (!open) setProductToArchive(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remove {productToArchive?.name} from active products?</AlertDialogTitle><AlertDialogDescription>This hides the product from new stock entries and draught setup. Existing counts, supplier paperwork, stock history and reports stay unchanged. You can restore the product later.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep product</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={archiveProduct}>Remove product</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>

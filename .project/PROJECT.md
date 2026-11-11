@@ -38,3 +38,5 @@ Product par levels can now be overridden per pub. Catalogue stock indicators, st
 Products can be retired from active choices and restored later. Retiring a product keeps its saved details and historical counts, paperwork, transfers, wastage and reports intact, while excluding it from new counts, wastage entries, draught setup, paperwork matching and transfers.
 
 Daily wastage can be logged for several products in one entry with shared pub, date, reason, staff name and notes; each item remains a separate record in trends and filtered exports. Stock variance reports identify the pub for each product row, use period-weighted catalogue costs, and include pub names in CSV exports. Team navigation follows the role’s directory permission.
+
+Group Admins can add suppliers and build the product catalogue from an empty group. Supplier and product catalogue controls match the server’s Group Admin permissions. Staff invitations remain available for seven days if email delivery fails, with a shareable invite link and exact invited-email matching; confirmation screens offer a resend path without claiming delivery.
