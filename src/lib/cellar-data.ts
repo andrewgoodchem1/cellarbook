@@ -29,6 +29,7 @@ export interface Site {
 export interface Supplier {
   id: string;
   name: string;
+  archived?: boolean;
   accountNumber: string;
   categories: StockCategory[];
   sites: string[];

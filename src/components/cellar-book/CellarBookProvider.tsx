@@ -61,6 +61,7 @@ interface CellarBookContextValue {
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => boolean;
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
+  setSupplierArchived: (supplierId: string, archived: boolean) => boolean;
   addSite: (site: Site, supplierIds: string[]) => boolean;
   updateSiteManager: (siteId: string, managerUserId: string | null) => boolean;
   updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
@@ -289,6 +290,29 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
   const addProduct = (product: Product) => setData((current) => ({ ...current, products: [...current.products, product] }));
   const updateProduct = (product: Product) => setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
+  const setSupplierArchived = (supplierId: string, archived: boolean) => {
+    if (!can(role, "edit", rolePermissionOverrides)) return false;
+    const target = data.suppliers.find((supplier) => supplier.id === supplierId);
+    if (!target || Boolean(target.archived) === archived) return false;
+    if (archived && data.suppliers.filter((supplier) => !supplier.archived).length <= 1) return false;
+    const replacement = archived
+      ? data.suppliers.find((supplier) => supplier.id !== supplierId && !supplier.archived)
+      : target;
+    setData((current) => {
+      const nextSuppliers = current.suppliers.map((supplier) => supplier.id === supplierId ? { ...supplier, archived } : supplier);
+      return {
+        ...current,
+        suppliers: nextSuppliers,
+        sites: current.sites.map((site) => ({
+          ...site,
+          suppliers: nextSuppliers.filter((supplier) => !supplier.archived && supplier.sites.includes(site.id)).length,
+        })),
+      };
+    });
+    if (archived && lastSupplierId === supplierId && replacement) setLastSupplierState(replacement.id);
+    if (!archived && !data.suppliers.some((supplier) => !supplier.archived)) setLastSupplierState(supplierId);
+    return true;
+  };
   const addSite = (site: Site, supplierIds: string[]) => {
     if (role !== "Group Admin" || data.sites.some((item) => item.id === site.id || item.name.trim().toLowerCase() === site.name.trim().toLowerCase())) return false;
     setData((current) => ({
@@ -424,6 +448,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     addStockTransfer,
     addProduct,
     updateProduct,
+    setSupplierArchived,
     addSite,
     updateSiteManager,
     updateSiteDraughtLines,

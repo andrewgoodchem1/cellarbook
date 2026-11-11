@@ -14,7 +14,7 @@ const weekStarts = ["2026-09-30", "2026-10-07", "2026-10-14", "2026-10-21", "202
 export default function DashboardView() {
   const { data, siteId, role, canDo } = useCellarBook();
   const sites = data.sites;
-  const suppliers = data.suppliers;
+  const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
   const demoName = data.users.find((user) => user.role === role)?.name.split(" ")[0] ?? "team";
   const siteIds = siteId === "group" ? sites.map((site) => site.id) : [siteId];
   const documents = data.documents.filter((document) => siteIds.includes(document.siteId));

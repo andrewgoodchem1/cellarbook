@@ -65,7 +65,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const router = useRouter();
   const { data, role, siteId, reviewDrafts, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo } = useCellarBook();
   const sites = data.sites;
-  const suppliers = data.suppliers;
+  const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
   const [files, setFiles] = useState<SelectedFile[]>([]);
   const [scanCards, setScanCards] = useState<ScanCard[]>([]);
   const [extractedDrafts, setExtractedDrafts] = useState<Record<string, UploadReviewDraft>>({});
