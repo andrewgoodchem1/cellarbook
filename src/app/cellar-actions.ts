@@ -1,0 +1,484 @@
+"use server";
+
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+
+import { db } from "@/db";
+import { cellarGroup, cellarInvite, cellarMembership, cellarWorkspace, user } from "@/db/schema";
+import {
+  can,
+  normaliseRolePermissionOverrides,
+  roles,
+  type CellarState,
+  type DocumentType,
+  type Role,
+  type TeamMember,
+} from "@/lib/cellar-data";
+import { requireUser } from "@/lib/auth";
+import { createUploadUrl } from "@/lib/storage";
+import { sendEmailOrThrow } from "@/lib/email";
+import { siteUrl } from "@/lib/site";
+import {
+  emptyCellarPayload,
+  getCellarMembership,
+  getGroupRoster,
+  normaliseCellarPayload,
+  readCellarSnapshot,
+  type CellarPayload,
+} from "@/lib/cellar-workspace";
+
+const allowedUploadTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+function jsonSize(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function same(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function mergeScoped<T>(current: T[], next: T[], isScoped: (value: T) => boolean): T[] {
+  return [...current.filter((value) => !isScoped(value)), ...next.filter(isScoped)];
+}
+
+function canUpload(role: Role, type: DocumentType, overrides: ReturnType<typeof normaliseRolePermissionOverrides>): boolean {
+  return can(role, "upload-any", overrides) || (type === "Delivery note" && can(role, "upload-delivery", overrides));
+}
+
+function restoreHiddenDocumentPrices(current: CellarState, next: CellarState): CellarState["documents"] {
+  const prior = new Map(current.documents.map((document) => [document.id, document]));
+  return next.documents.map((document) => {
+    const saved = prior.get(document.id);
+    if (!saved) return document;
+    const savedLines = new Map(saved.lines.map((line) => [line.id, line]));
+    const lines = document.lines.map((line) => {
+      const priorLine = savedLines.get(line.id);
+      return priorLine ? { ...line, unitCost: priorLine.unitCost, lineTotal: priorLine.lineTotal } : line;
+    });
+    return { ...document, sourcePhotoId: saved.sourcePhotoId, lines, subtotal: saved.subtotal, vat: saved.vat, total: saved.total };
+  });
+}
+
+function mergeProductSiteValues(current: CellarState["products"], next: CellarState["products"], siteIds: Set<string>, allowBaselineUpdates: boolean) {
+  const nextById = new Map(next.map((product) => [product.id, product]));
+  return current.map((product) => {
+    const updated = nextById.get(product.id);
+    if (!updated) return product;
+    return {
+      ...product,
+      stock: { ...product.stock, ...Object.fromEntries(Object.entries(updated.stock).filter(([id]) => siteIds.has(id))) },
+      opening: allowBaselineUpdates ? { ...product.opening, ...Object.fromEntries(Object.entries(updated.opening).filter(([id]) => siteIds.has(id))) } : product.opening,
+      parBySite: allowBaselineUpdates ? { ...product.parBySite, ...Object.fromEntries(Object.entries(updated.parBySite ?? {}).filter(([id]) => siteIds.has(id))) } : product.parBySite,
+    };
+  });
+}
+
+function mergeScopedRecipes(current: CellarState["cocktailRecipes"], next: CellarState["cocktailRecipes"], siteIds: Set<string>) {
+  const nextById = new Map(next.map((recipe) => [recipe.id, recipe]));
+  return current.map((recipe) => {
+    const updated = nextById.get(recipe.id);
+    if (!updated) return recipe;
+    const priorBatches = new Map(recipe.batches.map((record) => [record.id, record]));
+    const priorServes = new Map(recipe.serves.map((record) => [record.id, record]));
+    return {
+      ...recipe,
+      premixStockMlBySite: { ...recipe.premixStockMlBySite, ...Object.fromEntries(Object.entries(updated.premixStockMlBySite).filter(([id]) => siteIds.has(id))) },
+      batches: mergeScoped(recipe.batches, updated.batches, (record) => siteIds.has(record.siteId)).map((record) => priorBatches.get(record.id) ?? record),
+      serves: mergeScoped(recipe.serves, updated.serves, (record) => siteIds.has(record.siteId)).map((record) => priorServes.get(record.id) ?? record),
+    };
+  });
+}
+
+function scopedRecipeActivity(recipes: CellarState["cocktailRecipes"], siteIds: Set<string>) {
+  return recipes.map((recipe) => ({
+    id: recipe.id,
+    stock: Object.fromEntries(Object.entries(recipe.premixStockMlBySite).filter(([id]) => siteIds.has(id))),
+    batches: recipe.batches.filter((record) => siteIds.has(record.siteId)),
+    serves: recipe.serves.filter((record) => siteIds.has(record.siteId)),
+  }));
+}
+
+async function assertWorkspaceChanges(
+  member: NonNullable<Awaited<ReturnType<typeof getCellarMembership>>>,
+  stored: CellarPayload,
+  incoming: CellarPayload,
+): Promise<CellarPayload> {
+  const overrides = normaliseRolePermissionOverrides(stored.rolePermissionOverrides);
+  const allowedSiteIds = member.role === "Group Admin"
+    ? new Set(stored.data.sites.map((site) => site.id).concat(incoming.data.sites.map((site) => site.id)))
+    : new Set(member.siteIds);
+  const inScope = (siteId: string) => allowedSiteIds.has(siteId);
+  const admin = member.role === "Group Admin";
+  const nextData: CellarState = { ...stored.data };
+
+  if (admin) {
+    nextData.sites = incoming.data.sites;
+  } else if (!same(stored.data.sites.filter((site) => inScope(site.id)), incoming.data.sites)) {
+    if (!can(member.role, "edit", overrides)) fail("Your role can’t change pub setup.");
+    const incomingById = new Map(incoming.data.sites.map((site) => [site.id, site]));
+    const scopedSites = stored.data.sites.filter((site) => inScope(site.id));
+    if (incoming.data.sites.length !== scopedSites.length || scopedSites.some((site) => !incomingById.has(site.id))) fail("Only the Group Admin can add or remove pubs.");
+    nextData.sites = stored.data.sites.map((site) => {
+      const updated = incomingById.get(site.id);
+      if (!updated || !inScope(site.id)) return site;
+      if (!same({ ...site, draughtLines: undefined }, { ...updated, draughtLines: undefined })) fail("Only the Group Admin can change pub details.");
+      return { ...site, draughtLines: updated.draughtLines };
+    });
+  }
+
+  if (admin) {
+    nextData.products = incoming.data.products;
+    nextData.suppliers = incoming.data.suppliers;
+    nextData.cocktailRecipes = incoming.data.cocktailRecipes;
+  } else {
+    const productStockChanged = stored.data.products.some((product) => {
+      const next = incoming.data.products.find((item) => item.id === product.id);
+      if (!next) return false;
+      const keys = [...allowedSiteIds];
+      return keys.some((id) => product.stock[id] !== next.stock[id] || product.opening[id] !== next.opening[id] || product.parBySite?.[id] !== next.parBySite?.[id]);
+    });
+    const productBaselineChanged = stored.data.products.some((product) => {
+      const next = incoming.data.products.find((item) => item.id === product.id);
+      return Boolean(next && [...allowedSiteIds].some((id) => product.opening[id] !== next.opening[id] || product.parBySite?.[id] !== next.parBySite?.[id]));
+    });
+    if (productBaselineChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t change opening stock or par levels.");
+    if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update stock records.");
+    nextData.products = mergeProductSiteValues(stored.data.products, incoming.data.products, allowedSiteIds, can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides));
+    if (!same(stored.data.suppliers, incoming.data.suppliers)) fail("Only the Group Admin can update supplier details.");
+    const recipesChanged = !same(scopedRecipeActivity(stored.data.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(incoming.data.cocktailRecipes, allowedSiteIds));
+    if (recipesChanged && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update cocktail records.");
+    const savedRecipeIds = new Set(stored.data.cocktailRecipes.map((recipe) => recipe.id));
+    if (incoming.data.cocktailRecipes.some((recipe) => !savedRecipeIds.has(recipe.id))) fail("Only the Group Admin can add cocktail recipes.");
+    nextData.cocktailRecipes = mergeScopedRecipes(stored.data.cocktailRecipes, incoming.data.cocktailRecipes, allowedSiteIds);
+  }
+
+  const currentDocs = stored.data.documents.filter((document) => inScope(document.siteId));
+  const nextDocs = incoming.data.documents.filter((document) => inScope(document.siteId));
+  if (!same(currentDocs, nextDocs)) {
+    const currentById = new Map(currentDocs.map((document) => [document.id, document]));
+    const nextById = new Map(nextDocs.map((document) => [document.id, document]));
+    for (const document of nextDocs) {
+      const previous = currentById.get(document.id);
+      if (!previous) {
+        if (!canUpload(member.role, document.type, overrides)) fail("Your role can’t add this paperwork.");
+      } else if (document.status === "Approved" && previous.status !== "Approved") {
+        if (!can(member.role, "approve", overrides)) fail("Your role can’t approve paperwork.");
+      } else if (!same({ ...document, comments: previous.comments }, previous)) {
+        if (!canUpload(member.role, document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t edit this paperwork.");
+      } else if (!same(document, previous) && !canUpload(member.role, document.type, overrides) && !can(member.role, "approve", overrides)) {
+        fail("Your role can’t edit this paperwork.");
+      }
+    }
+    if (!admin && [...currentById.keys()].some((id) => !nextById.has(id))) fail("Only the Group Admin can remove paperwork.");
+    const merged = mergeScoped(stored.data.documents, nextDocs, (document) => inScope(document.siteId));
+    nextData.documents = can(member.role, "view-prices", overrides) ? merged : restoreHiddenDocumentPrices(stored.data, { ...stored.data, documents: merged });
+  }
+
+  const currentCounts = stored.data.counts.filter((count) => inScope(count.siteId));
+  const nextCounts = incoming.data.counts.filter((count) => inScope(count.siteId));
+  if (!same(currentCounts, nextCounts)) {
+    if (!can(member.role, "stock-take", overrides)) fail("Your role can’t record stock takes.");
+    nextData.counts = mergeScoped(stored.data.counts, nextCounts, (count) => inScope(count.siteId));
+  }
+
+  const currentTransfers = stored.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
+  const nextTransfers = incoming.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
+  if (!same(currentTransfers, nextTransfers)) {
+    if (!can(member.role, "transfer-stock", overrides)) fail("Your role can’t transfer stock.");
+    nextData.transfers = mergeScoped(stored.data.transfers, nextTransfers, (record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
+  }
+
+  const currentSales = stored.data.weeklySales.filter((record) => inScope(record.siteId));
+  const nextSales = incoming.data.weeklySales.filter((record) => inScope(record.siteId));
+  if (!same(currentSales, nextSales)) {
+    if (!admin) fail("Only the Group Admin can update sales history.");
+    nextData.weeklySales = incoming.data.weeklySales;
+  }
+
+  if (!same(stored.data.threshold, incoming.data.threshold)) {
+    if (!admin) fail("Only the Group Admin can change stock thresholds.");
+    nextData.threshold = incoming.data.threshold;
+  }
+  if (!same(stored.rolePermissionOverrides, incoming.rolePermissionOverrides) && !admin) fail("Only the Group Admin can change role permissions.");
+
+  const currentWastage = stored.operations.wastage.filter((record) => inScope(record.siteId));
+  const nextWastage = incoming.operations.wastage.filter((record) => inScope(record.siteId));
+  const currentCleaning = stored.operations.cleaning.filter((record) => inScope(record.siteId));
+  const nextCleaning = incoming.operations.cleaning.filter((record) => inScope(record.siteId));
+  if (!same(currentWastage, nextWastage) || !same(currentCleaning, nextCleaning)) {
+    if (!can(member.role, "record-wastage", overrides)) fail("Your role can’t record wastage or line cleaning.");
+  }
+
+  const currentDrafts = stored.reviewDrafts.filter((draft) => inScope(draft.document.siteId));
+  const nextDrafts = incoming.reviewDrafts.filter((draft) => inScope(draft.document.siteId));
+  const currentDraftById = new Map(currentDrafts.map((draft) => [draft.id, draft]));
+  const nextDraftById = new Map(nextDrafts.map((draft) => [draft.id, draft]));
+  if (!same(currentDrafts, nextDrafts)) {
+    for (const draft of nextDrafts) {
+      const previous = currentDraftById.get(draft.id);
+      if ((!previous || !same(previous, draft)) && !canUpload(member.role, draft.document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t update document reviews.");
+    }
+    if (!admin && [...currentDraftById.keys()].some((id) => !nextDraftById.has(id))) fail("Only the Group Admin can remove document reviews.");
+  }
+  const mergedDrafts = mergeScoped(stored.reviewDrafts, nextDrafts, (draft) => inScope(draft.document.siteId));
+
+  return {
+    data: { ...nextData, users: [] },
+    reviewDrafts: mergedDrafts,
+    operations: {
+      wastage: mergeScoped(stored.operations.wastage, nextWastage, (record) => inScope(record.siteId)),
+      cleaning: mergeScoped(stored.operations.cleaning, nextCleaning, (record) => inScope(record.siteId)),
+    },
+    rolePermissionOverrides: admin ? incoming.rolePermissionOverrides : stored.rolePermissionOverrides,
+  };
+}
+
+export async function createCellarGroup(name: string, importedPayload?: unknown) {
+  const currentUser = await requireUser();
+  if (await getCellarMembership(currentUser.id)) fail("This account already belongs to a pub group.");
+  const groupName = name.trim();
+  if (groupName.length < 2 || groupName.length > 80) fail("Enter a group name between 2 and 80 characters.");
+  if (importedPayload !== undefined && jsonSize(importedPayload) > 850_000) fail("The saved records are too large to bring across in one step.");
+
+  const payload = importedPayload === undefined ? emptyCellarPayload() : normaliseCellarPayload(importedPayload);
+  const groupId = randomUUID();
+  const memberId = randomUUID();
+  const rosterMember: TeamMember = {
+    id: memberId,
+    name: currentUser.name,
+    email: currentUser.email,
+    role: "Group Admin",
+    sites: payload.data.sites.map((site) => site.id),
+    lastActive: "Staff account",
+    status: "Active",
+  };
+  payload.data.users = [rosterMember];
+
+  await db.transaction(async (tx) => {
+    await tx.insert(cellarGroup).values({ id: groupId, name: groupName, createdBy: currentUser.id });
+    await tx.insert(cellarMembership).values({ id: memberId, groupId, userId: currentUser.id, role: "Group Admin", siteIds: rosterMember.sites });
+    await tx.insert(cellarWorkspace).values({ groupId, payload: payload as unknown as Record<string, unknown>, revision: 1 });
+  });
+
+  return { success: true };
+}
+
+export async function getCellarSnapshot() {
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id);
+  if (!member) fail("Set up your pub group before opening the shared ledger.");
+  return readCellarSnapshot(member, currentUser.id);
+}
+
+export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision: number) {
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id);
+  if (!member) fail("Your staff access is no longer active.");
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) fail("Refresh CellarBook before saving these changes.");
+  if (jsonSize(payloadValue) > 850_000) fail("These records are too large to save together.");
+
+  let incoming = normaliseCellarPayload(payloadValue);
+  const rows = await db.select({ payload: cellarWorkspace.payload, revision: cellarWorkspace.revision })
+    .from(cellarWorkspace).where(eq(cellarWorkspace.groupId, member.groupId)).limit(1);
+  const row = rows[0];
+  if ((row?.revision ?? 0) !== expectedRevision) fail("Newer changes were saved by another teammate. Refresh to load them before continuing.");
+  const stored = normaliseCellarPayload(row?.payload);
+  if (member.role !== "Group Admin") incoming.data.suppliers = stored.data.suppliers;
+  if (!can(member.role, "view-prices", stored.rolePermissionOverrides)) {
+    const savedProducts = new Map(stored.data.products.map((product) => [product.id, product]));
+    const savedSuppliers = new Map(stored.data.suppliers.map((supplier) => [supplier.id, supplier]));
+    const savedSales = new Map(stored.data.weeklySales.map((record) => [`${record.weekStart}:${record.siteId}:${record.productId}`, record]));
+    const siteIds = member.role === "Group Admin" ? new Set(stored.data.sites.map((site) => site.id)) : new Set(member.siteIds);
+    incoming = {
+      ...incoming,
+      data: {
+        ...incoming.data,
+        products: incoming.data.products.map((product) => {
+          const saved = savedProducts.get(product.id);
+          if (!saved) return product;
+          return {
+            ...product,
+            cost: saved.cost,
+            stock: { ...saved.stock, ...Object.fromEntries(Object.entries(product.stock).filter(([id]) => siteIds.has(id))) },
+            opening: { ...saved.opening, ...Object.fromEntries(Object.entries(product.opening).filter(([id]) => siteIds.has(id))) },
+            parBySite: { ...saved.parBySite, ...Object.fromEntries(Object.entries(product.parBySite ?? {}).filter(([id]) => siteIds.has(id))) },
+          };
+        }),
+        suppliers: incoming.data.suppliers.map((supplier) => ({ ...supplier, spend: savedSuppliers.get(supplier.id)?.spend ?? supplier.spend })),
+        weeklySales: incoming.data.weeklySales.map((record) => {
+          const saved = savedSales.get(`${record.weekStart}:${record.siteId}:${record.productId}`);
+          return saved ? { ...record, netSales: saved.netSales, catalogueCost: saved.catalogueCost } : record;
+        }),
+        documents: restoreHiddenDocumentPrices(stored.data, incoming.data),
+      },
+      reviewDrafts: incoming.reviewDrafts.map((draft) => {
+        const savedDraft = stored.reviewDrafts.find((saved) => saved.id === draft.id);
+        const restoredDocument = restoreHiddenDocumentPrices(stored.data, { ...stored.data, documents: [draft.document] })[0] ?? draft.document;
+        return {
+          ...draft,
+          document: {
+            ...restoredDocument,
+            sourcePhotoId: savedDraft?.document.sourcePhotoId ?? restoredDocument.sourcePhotoId,
+          },
+        };
+      }),
+    };
+  }
+  const merged = await assertWorkspaceChanges(member, stored, incoming);
+  const nextRevision = expectedRevision + 1;
+
+  if (!row) {
+    const inserted = await db.insert(cellarWorkspace)
+      .values({ groupId: member.groupId, payload: merged as unknown as Record<string, unknown>, revision: nextRevision })
+      .onConflictDoNothing({ target: cellarWorkspace.groupId })
+      .returning({ revision: cellarWorkspace.revision });
+    if (!inserted.length) fail("Newer changes were saved by another teammate. Refresh to load them before continuing.");
+    return { revision: nextRevision };
+  }
+
+  const updated = await db.update(cellarWorkspace)
+    .set({ payload: merged as unknown as Record<string, unknown>, revision: nextRevision, updatedAt: new Date() })
+    .where(and(eq(cellarWorkspace.groupId, member.groupId), eq(cellarWorkspace.revision, expectedRevision)))
+    .returning({ revision: cellarWorkspace.revision });
+  if (!updated.length) fail("Newer changes were saved by another teammate. Refresh to load them before continuing.");
+  return { revision: nextRevision };
+}
+
+export async function createCellarInvite(input: { name: string; email: string; role: Role; siteIds: string[] }) {
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id);
+  if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can invite staff.");
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  if (!name || name.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("Add a name and a valid email address.");
+  if (!roles.includes(input.role)) fail("Choose a valid staff role.");
+  const existingAccount = await db.select({ id: user.id }).from(user).where(eq(user.email, email)).limit(1);
+  if (existingAccount.length && (await db.select({ id: cellarMembership.id }).from(cellarMembership).where(eq(cellarMembership.userId, existingAccount[0].id)).limit(1)).length) {
+    fail("That account already belongs to a pub group.");
+  }
+  const snapshot = await readCellarSnapshot(member, currentUser.id);
+  const siteIds = [...new Set(input.siteIds)].filter((id) => snapshot.data.sites.some((site) => site.id === id));
+  if (!siteIds.length) fail("Choose at least one pub for this staff member.");
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const inviteId = randomUUID();
+
+  await db.delete(cellarInvite).where(and(eq(cellarInvite.groupId, member.groupId), eq(cellarInvite.email, email), isNull(cellarInvite.acceptedAt)));
+  await db.insert(cellarInvite).values({
+    id: inviteId,
+    groupId: member.groupId,
+    email,
+    name,
+    role: input.role,
+    siteIds,
+    tokenHash,
+    invitedBy: currentUser.id,
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  });
+
+  const inviteUrl = `${await siteUrl()}/invite/accept?token=${token}`;
+  const safeName = name.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
+  const safeGroup = member.groupName.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] ?? character);
+  try {
+    await sendEmailOrThrow({
+      to: email,
+      subject: `Join ${member.groupName} on CellarBook`,
+      html: `<p>Hello ${safeName},</p><p>You’ve been invited to join ${safeGroup} on CellarBook as a ${input.role}.</p><p><a href="${inviteUrl}">Accept your invitation</a></p><p>This invitation expires in seven days. If you weren’t expecting it, you can ignore this email.</p>`,
+    });
+  } catch (error) {
+    await db.delete(cellarInvite).where(eq(cellarInvite.id, inviteId));
+    throw error;
+  }
+
+  return getGroupRoster(member.groupId);
+}
+
+export async function acceptCellarInvite(token: string) {
+  const currentUser = await requireUser();
+  if (!currentUser.emailVerified) fail("Confirm your email address before accepting a staff invitation.");
+  if (!/^[a-f0-9]{64}$/.test(token)) fail("This invitation link is invalid or has expired.");
+  if (await getCellarMembership(currentUser.id)) fail("This account already belongs to a pub group.");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const rows = await db.select().from(cellarInvite).where(and(
+    eq(cellarInvite.tokenHash, tokenHash),
+    isNull(cellarInvite.acceptedAt),
+  )).limit(1);
+  const invite = rows[0];
+  if (!invite || invite.expiresAt <= new Date() || invite.email.toLowerCase() !== currentUser.email.toLowerCase()) fail("This invitation link is invalid or has expired.");
+  if (!roles.includes(invite.role as Role)) fail("This invitation doesn’t have a valid staff role.");
+
+  await db.transaction(async (tx) => {
+    await tx.insert(cellarMembership).values({
+      id: randomUUID(),
+      groupId: invite.groupId,
+      userId: currentUser.id,
+      role: invite.role,
+      siteIds: invite.siteIds,
+    });
+    const updated = await tx.update(cellarInvite).set({ acceptedAt: new Date() })
+      .where(and(eq(cellarInvite.id, invite.id), isNull(cellarInvite.acceptedAt)))
+      .returning({ id: cellarInvite.id });
+    if (!updated.length) fail("This invitation has already been accepted.");
+  });
+  return { success: true };
+}
+
+export async function updateCellarMember(input: { id: string; role: Role; siteIds: string[] }) {
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id);
+  if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can change staff access.");
+  if (input.id === member.id) fail("You can’t change your own access here.");
+  if (!roles.includes(input.role)) fail("Choose a valid staff role.");
+  const snapshot = await readCellarSnapshot(member, currentUser.id);
+  const siteIds = [...new Set(input.siteIds)].filter((id) => snapshot.data.sites.some((site) => site.id === id));
+  if (!siteIds.length) fail("Choose at least one pub for this staff member.");
+  const inviteRows = await db.select({ id: cellarInvite.id }).from(cellarInvite)
+    .where(and(eq(cellarInvite.id, input.id), eq(cellarInvite.groupId, member.groupId), isNull(cellarInvite.acceptedAt))).limit(1);
+  if (inviteRows.length) {
+    await db.update(cellarInvite).set({ role: input.role, siteIds }).where(eq(cellarInvite.id, input.id));
+    return getGroupRoster(member.groupId);
+  }
+  const updated = await db.update(cellarMembership).set({ role: input.role, siteIds })
+    .where(and(eq(cellarMembership.id, input.id), eq(cellarMembership.groupId, member.groupId)))
+    .returning({ id: cellarMembership.id });
+  if (!updated.length) fail("That staff account is no longer on this team.");
+  return getGroupRoster(member.groupId);
+}
+
+export async function removeCellarMember(id: string) {
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id);
+  if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can remove staff.");
+  const inviteRows = await db.select({ id: cellarInvite.id }).from(cellarInvite)
+    .where(and(eq(cellarInvite.id, id), eq(cellarInvite.groupId, member.groupId), isNull(cellarInvite.acceptedAt))).limit(1);
+  if (inviteRows.length) {
+    await db.delete(cellarInvite).where(eq(cellarInvite.id, id));
+    return getGroupRoster(member.groupId);
+  }
+  const target = await db.select({ userId: cellarMembership.userId, role: cellarMembership.role })
+    .from(cellarMembership).where(and(eq(cellarMembership.id, id), eq(cellarMembership.groupId, member.groupId))).limit(1);
+  if (!target.length || target[0].userId === currentUser.id) fail("Choose another staff account to remove.");
+  if (target[0].role === "Group Admin") {
+    const admins = await db.select({ id: cellarMembership.id }).from(cellarMembership)
+      .where(and(eq(cellarMembership.groupId, member.groupId), eq(cellarMembership.role, "Group Admin")));
+    if (admins.length <= 1) fail("Keep at least one Group Admin on the team.");
+  }
+  await db.delete(cellarMembership).where(and(eq(cellarMembership.id, id), eq(cellarMembership.groupId, member.groupId)));
+  return getGroupRoster(member.groupId);
+}
+
+export async function startCellarPhotoUpload(input: { filename: string; contentType: string; size: number; siteId: string; documentType: DocumentType }) {
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id);
+  if (!member) fail("Join your pub group before uploading paperwork.");
+  if (!allowedUploadTypes.has(input.contentType) || !Number.isInteger(input.size) || input.size <= 0 || input.size > 8 * 1024 * 1024) {
+    fail("Choose a JPEG, PNG, WebP or GIF photo under 8 MB.");
+  }
+  const snapshot = await readCellarSnapshot(member, currentUser.id);
+  if (!snapshot.allowedSiteIds.includes(input.siteId) || !canUpload(member.role, input.documentType, snapshot.rolePermissionOverrides)) fail("Your role can’t upload paperwork for this pub.");
+  return createUploadUrl({ filename: input.filename.slice(0, 120), contentType: input.contentType, size: input.size });
+}

@@ -17,6 +17,8 @@ import { relations } from "drizzle-orm";
 import {
   boolean,
   index,
+  integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -98,6 +100,57 @@ export const userRelations = relations(user, ({ many }) => ({
   sessions: many(session),
   accounts: many(account),
 }));
+
+export const cellarGroup = pgTable("cellar_group", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  createdBy: text("created_by").notNull().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const cellarMembership = pgTable(
+  "cellar_membership",
+  {
+    id: text("id").primaryKey(),
+    groupId: text("group_id").notNull().references(() => cellarGroup.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    siteIds: jsonb("site_ids").$type<string[]>().notNull().default([]),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cellar_membership_user_idx").on(t.userId),
+    index("cellar_membership_group_idx").on(t.groupId),
+  ],
+);
+
+export const cellarInvite = pgTable(
+  "cellar_invite",
+  {
+    id: text("id").primaryKey(),
+    groupId: text("group_id").notNull().references(() => cellarGroup.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    role: text("role").notNull(),
+    siteIds: jsonb("site_ids").$type<string[]>().notNull().default([]),
+    tokenHash: text("token_hash").notNull(),
+    invitedBy: text("invited_by").notNull().references(() => user.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at").notNull(),
+    acceptedAt: timestamp("accepted_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cellar_invite_token_idx").on(t.tokenHash),
+    index("cellar_invite_group_email_idx").on(t.groupId, t.email),
+  ],
+);
+
+export const cellarWorkspace = pgTable("cellar_workspace", {
+  groupId: text("group_id").primaryKey().references(() => cellarGroup.id, { onDelete: "cascade" }),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  revision: integer("revision").notNull().default(1),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
 
 // ─── Your tables go below this line ───────────────────────────────────────────
 //

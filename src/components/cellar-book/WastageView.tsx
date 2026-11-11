@@ -14,7 +14,7 @@ import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
 import { downloadWastageReportPdf } from "@/lib/cellar-wastage-report";
 import { downloadCellarCleaningReportPdf } from "@/lib/cellar-cleaning-report";
 import { productUnitLabel, type Product } from "@/lib/cellar-data";
-import { CELLAR_OPERATIONS_STORAGE_KEY, EMPTY_OPERATIONS_STORE, readCellarOperations, type CleaningRecord, type OperationsStore, type WastageReason, type WastageRecord } from "@/lib/cellar-operations";
+import type { CleaningRecord, WastageReason, WastageRecord } from "@/lib/cellar-operations";
 import { toast } from "sonner";
 
 type Period = "day" | "week" | "month";
@@ -97,13 +97,11 @@ function volumeEquivalent(category: Product["category"], millilitres: number) {
 }
 
 export default function WastageView() {
-  const { data, siteId, role, canDo, ready: cellarReady } = useCellarBook();
+  const { data, siteId, role, canDo, ready: cellarReady, allowedSiteIds, operations: store, setOperations: setStore } = useCellarBook();
   const [view, setView] = useState<View>("wastage");
   const [period, setPeriod] = useState<Period>("day");
   const [today, setToday] = useState("");
   const [timeNow, setTimeNow] = useState("");
-  const [store, setStore] = useState<OperationsStore>(EMPTY_OPERATIONS_STORE);
-  const [storeReady, setStoreReady] = useState(false);
   const [reportFrom, setReportFrom] = useState("");
   const [reportTo, setReportTo] = useState("");
   const [reportSiteId, setReportSiteId] = useState("all");
@@ -118,13 +116,7 @@ export default function WastageView() {
     setTimeNow(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`);
     setReportFrom(dateKey(new Date(now.getFullYear(), now.getMonth(), 1)));
     setReportTo(dateKey(now));
-    setStore(readCellarOperations());
-    setStoreReady(true);
   }, []);
-
-  useEffect(() => {
-    if (storeReady) window.localStorage.setItem(CELLAR_OPERATIONS_STORAGE_KEY, JSON.stringify(store));
-  }, [store, storeReady]);
 
   useEffect(() => {
     if (!today) return;
@@ -133,7 +125,6 @@ export default function WastageView() {
     setReportSiteId(siteId === "group" ? "all" : siteId);
   }, [siteId, timeNow, today]);
 
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : data.sites.map((site) => site.id);
   const visibleSites = data.sites.filter((site) => allowedSiteIds.includes(site.id));
   const visibleSiteIds = siteId === "group" ? allowedSiteIds : [siteId];
   const selectedSite = visibleSites.find((site) => site.id === siteId);
@@ -269,7 +260,7 @@ export default function WastageView() {
     setStore((current) => ({ ...current, cleaning: [...records, ...current.cleaning] }));
     setCleaningOpen(false);
     setCleaningForm(emptyCleaningForm(siteId === "group" ? "" : siteId, today, timeNow));
-    toast.success(`${records.length} line-cleaning ${records.length === 1 ? "record" : "records"} saved in this browser.`);
+    toast.success(`${records.length} line-cleaning ${records.length === 1 ? "record" : "records"} saved to your shared stock book.`);
   };
 
   const periodLabel = period === "day" ? "today" : period === "week" ? "this week" : "this month";
@@ -513,7 +504,7 @@ export default function WastageView() {
         </DialogContent>
       </Dialog>
 
-      {!cellarReady || !storeReady ? <div className="sr-only" aria-live="polite">Loading records</div> : null}
+      {!cellarReady ? <div className="sr-only" aria-live="polite">Loading records</div> : null}
       <div className="flex items-center gap-2 text-[10px] text-muted-foreground"><CalendarDays size={13} /> {period === "day" ? "Day view" : period === "week" ? "Week view" : "Month view"} · {today ? displayDate(today) : ""} {timeNow && view === "cleaning" && <><Clock3 size={13} /> local time</>}</div>
     </div>
   );

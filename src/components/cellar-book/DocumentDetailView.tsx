@@ -12,7 +12,7 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { CellarDocument, DocumentLine } from "@/lib/cellar-data";
-import { dateLabel, downloadCsv, money, supplierName } from "@/lib/cellar-utils";
+import { dateLabel, downloadCsv, money, supplierName as getSupplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 function signedLineAmount(line: DocumentLine, type: CellarDocument["type"]) {
@@ -23,9 +23,10 @@ function signedLineAmount(line: DocumentLine, type: CellarDocument["type"]) {
 export default function DocumentDetailView() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { data, role, canDo, approveDocument, setDocumentStatus, updateDocument, addComment, deleteDocument } = useCellarBook();
+  const { data, role, canDo, approveDocument, setDocumentStatus, updateDocument, addComment, deleteDocument, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers;
+  const supplierName = (supplierId: string) => getSupplierName(supplierId, suppliers);
   const document = data.documents.find((item) => item.id === id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<CellarDocument | null>(document ?? null);
@@ -34,7 +35,6 @@ export default function DocumentDetailView() {
   const showPrices = canDo("view-prices");
   const editable = canDo("edit");
   const manager = canDo("approve");
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const mayViewDocument = Boolean(document && allowedSiteIds.includes(document.siteId));
 
   useEffect(() => {
@@ -43,9 +43,9 @@ export default function DocumentDetailView() {
 
   const lines = editing && draft ? draft.lines : document?.lines ?? [];
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + (document ? signedLineAmount(line, document.type) : line.lineTotal), 0), [lines, document]);
-  if (!document || !mayViewDocument) return <div className="grid min-h-[55vh] place-items-center rounded-md border border-border bg-card px-5 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><FileText size={20} /></span><h2 className="mt-4 font-heading text-2xl">{document ? "This document is outside your assigned sites" : "This document isn’t in the inbox"}</h2><p className="mt-1 text-sm text-muted-foreground">{document ? "Switch to a role and pub site that has permission to open it." : "It may have been removed or the demo data was reset."}</p><Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="mt-4 gap-2"><ArrowLeft size={15} /> Back to inbox</Button></div></div>;
+  if (!document || !mayViewDocument) return <div className="grid min-h-[55vh] place-items-center rounded-md border border-border bg-card px-5 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><FileText size={20} /></span><h2 className="mt-4 font-heading text-2xl">{document ? "This document is outside your assigned sites" : "This document isn’t in the inbox"}</h2><p className="mt-1 text-sm text-muted-foreground">{document ? "Ask a Group Admin if you need access to this pub." : "It may have been removed from the inbox."}</p><Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="mt-4 gap-2"><ArrowLeft size={15} /> Back to inbox</Button></div></div>;
 
-  const siteNameForDoc = sites.find((site) => site.id === document.siteId)?.name ?? "Unknown site";
+  const siteNameForDoc = sites.find((site) => site.id === document.siteId)?.name ?? "Unknown pub";
   const supplier = suppliers.find((item) => item.id === document.supplierId);
   const mismatches = document.lines.filter((line) => !line.productId).length;
   const varianceLines = document.lines.filter((line) => {
@@ -105,7 +105,7 @@ export default function DocumentDetailView() {
           <Button variant="outline" className="h-9 gap-1.5" onClick={exportDocument}><Download size={14} /> CSV</Button>
           {manager && document.status !== "Approved" && <Button className="h-9 gap-1.5" onClick={() => setConfirmApprove(true)}><CheckCircle2 size={15} /> Approve</Button>}
           {manager && document.status !== "Disputed" && document.status !== "Approved" && <Button variant="outline" className="h-9 gap-1.5 text-destructive" onClick={() => { setDocumentStatus(document.id, "Disputed"); toast.error("Document marked as disputed", { description: "It stays out of the stock ledger until reviewed." }); }}><ShieldAlert size={14} /> Dispute</Button>}
-          {role === "Group Admin" && <AlertDialog><AlertDialogTrigger render={<Button variant="ghost" size="icon" aria-label="Delete document" className="text-muted-foreground hover:text-destructive" />}><Trash2 size={16} /></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this document?</AlertDialogTitle><AlertDialogDescription>{document.number} will be removed from this demo inbox. Approved stock movements stay in the ledger.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep document</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={removeDocument}>Delete document</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
+          {role === "Group Admin" && <AlertDialog><AlertDialogTrigger render={<Button variant="ghost" size="icon" aria-label="Delete document" className="text-muted-foreground hover:text-destructive" />}><Trash2 size={16} /></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this document?</AlertDialogTitle><AlertDialogDescription>{document.number} will be removed from the inbox. Approved stock movements stay in the ledger.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep document</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={removeDocument}>Delete document</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
         </div>
       </section>
 

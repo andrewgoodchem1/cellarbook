@@ -1,18 +1,14 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
   can,
-  createInitialState,
   getDefaultDraughtLines,
-  normaliseRolePermissionOverrides,
   permissionActions,
   productUnitLabel,
-  roles,
-  sites,
   stockUnitVolumeMl,
-  suppliers,
-  upgradeDemoMetrics,
   type CocktailBatchRecord,
   type CocktailRecipe,
   type CocktailServeRecord,
@@ -30,19 +26,25 @@ import {
   type SiteDraughtLine,
   type StockCount,
   type StockTransfer,
-  type TeamMember,
   type UploadReviewDraft,
   type WeeklyProductSale,
 } from "@/lib/cellar-data";
-import { clearDocumentPhotos, deleteDocumentPhoto } from "@/lib/cellar-attachments";
+import { deleteDocumentPhoto } from "@/lib/cellar-attachments";
+import type { CellarSnapshot } from "@/lib/cellar-workspace";
+import { EMPTY_OPERATIONS_STORE, type OperationsStore } from "@/lib/cellar-operations";
 
-const STORAGE_KEY = "cellarbook-demo-v1";
 const DEFAULT_SITE = "group";
 
 interface CellarBookContextValue {
   data: CellarState;
   role: Role;
   siteId: string;
+  allowedSiteIds: string[];
+  memberName: string;
+  memberEmail: string;
+  memberId: string;
+  groupName: string;
+  operations: OperationsStore;
   reviewDrafts: UploadReviewDraft[];
   lastSupplierId: string;
   ready: boolean;
@@ -50,8 +52,8 @@ interface CellarBookContextValue {
   canForRole: (role: Role, action: PermissionAction) => boolean;
   rolePermissionOverrides: RolePermissionOverrides;
   setRolePermission: (role: Role, action: PermissionAction, allowed: boolean) => void;
-  setRole: (role: Role) => void;
   setSiteId: (siteId: string) => void;
+  setOperations: (operations: OperationsStore | ((current: OperationsStore) => OperationsStore)) => void;
   setLastSupplierId: (supplierId: string) => void;
   setReviewDrafts: (drafts: UploadReviewDraft[]) => void;
   updateReviewDraft: (draft: UploadReviewDraft) => void;
@@ -77,72 +79,58 @@ interface CellarBookContextValue {
   updateSiteManager: (siteId: string, managerUserId: string | null) => boolean;
   updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
   deleteSite: (siteId: string) => boolean;
-  inviteUser: (user: TeamMember) => void;
-  updateUserRole: (id: string, role: Role) => void;
-  removeUser: (id: string) => boolean;
+  inviteUser: (user: { name: string; email: string; role: Role; sites: string[] }) => Promise<void>;
+  updateUserRole: (id: string, role: Role, sites?: string[]) => Promise<void>;
+  removeUser: (id: string) => Promise<boolean>;
   setThreshold: (threshold: number) => void;
   replaceWeeklySales: (records: WeeklyProductSale[]) => void;
-  resetDemo: () => void;
 }
 
 const CellarBookContext = createContext<CellarBookContextValue | null>(null);
 
-export function CellarBookProvider({ children }: { children: React.ReactNode }) {
-  const [data, setData] = useState<CellarState>(createInitialState);
-  const [role, setRoleState] = useState<Role>(roles[0]);
-  const [siteId, setSiteState] = useState(DEFAULT_SITE);
-  const [reviewDrafts, setReviewDraftsState] = useState<UploadReviewDraft[]>([]);
-  const [lastSupplierId, setLastSupplierState] = useState("greene-king");
-  const [rolePermissionOverrides, setRolePermissionOverrides] = useState<RolePermissionOverrides>({});
-  const [ready, setReady] = useState(false);
+export function CellarBookProvider({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
+  const [data, setData] = useState<CellarState>(snapshot.data);
+  const [siteId, setSiteState] = useState(snapshot.role === "Group Admin" ? DEFAULT_SITE : snapshot.allowedSiteIds[0] ?? DEFAULT_SITE);
+  const [operations, setOperations] = useState<OperationsStore>(snapshot.operations ?? EMPTY_OPERATIONS_STORE);
+  const [reviewDrafts, setReviewDraftsState] = useState<UploadReviewDraft[]>(snapshot.reviewDrafts);
+  const [lastSupplierId, setLastSupplierState] = useState(snapshot.data.suppliers[0]?.id ?? "");
+  const [rolePermissionOverrides, setRolePermissionOverrides] = useState<RolePermissionOverrides>(snapshot.rolePermissionOverrides);
+  const role = snapshot.role;
+  const allowedSiteIds = snapshot.allowedSiteIds;
+  const memberName = snapshot.memberName;
+  const memberEmail = snapshot.memberEmail;
+  const memberId = snapshot.memberId;
+  const groupName = snapshot.groupName;
+  const ready = true;
+  const revision = useRef(snapshot.revision);
+  const firstSave = useRef(true);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<{ data: CellarState; role: Role; siteId: string; reviewDrafts: UploadReviewDraft[]; lastSupplierId: string; rolePermissionOverrides: unknown }>;
-        if (parsed.data?.documents && parsed.data.products) {
-          const restoredData = upgradeDemoMetrics(parsed.data);
-          const loadedProducts = restoredData.products;
-          const loadedSites = Array.isArray(restoredData.sites) ? restoredData.sites : sites;
-          setData({
-            ...restoredData,
-            sites: loadedSites.map((site) => ({
-              ...site,
-              draughtLines: Array.isArray(site.draughtLines)
-                ? site.draughtLines.filter((line) => loadedProducts.some((product) => product.id === line.productId && product.category === "Draught" && !product.archived))
-                : getDefaultDraughtLines(site.id, loadedProducts),
-            })),
-            suppliers: Array.isArray(restoredData.suppliers) ? restoredData.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
-            transfers: Array.isArray(restoredData.transfers) ? restoredData.transfers : [],
-            weeklySales: Array.isArray(restoredData.weeklySales) ? restoredData.weeklySales : createInitialState().weeklySales,
-          });
-        }
-        if (parsed.role && roles.includes(parsed.role)) setRoleState(parsed.role);
-        if (parsed.siteId && (parsed.siteId === DEFAULT_SITE || parsed.data?.sites?.some((site) => site.id === parsed.siteId) || (!parsed.data?.sites && sites.some((site) => site.id === parsed.siteId)))) setSiteState(parsed.siteId);
-        if (Array.isArray(parsed.reviewDrafts)) setReviewDraftsState(parsed.reviewDrafts);
-        if (parsed.lastSupplierId) setLastSupplierState(parsed.lastSupplierId);
-        setRolePermissionOverrides(normaliseRolePermissionOverrides(parsed.rolePermissionOverrides));
-      }
-    } catch {
-      window.localStorage.removeItem(STORAGE_KEY);
+    if (firstSave.current) {
+      firstSave.current = false;
+      return;
     }
-    setReady(true);
-  }, []);
+    const timer = window.setTimeout(() => {
+      const payload = { data, reviewDrafts, operations, rolePermissionOverrides };
+      saveQueue.current = saveQueue.current.then(async () => {
+        try {
+          const result = await saveCellarSnapshot(payload, revision.current);
+          revision.current = result.revision;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Your changes couldn’t be saved.";
+          toast.error("CellarBook couldn’t save that change", { description: message });
+          if (message.includes("Newer changes were saved")) window.setTimeout(() => window.location.reload(), 1200);
+        }
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [data, reviewDrafts, operations, rolePermissionOverrides]);
 
-  useEffect(() => {
-    if (!ready) return;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, role, siteId, reviewDrafts, lastSupplierId, rolePermissionOverrides }));
-  }, [data, role, siteId, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready]);
-
-  const setRole = (nextRole: Role) => {
-    setRoleState(nextRole);
-    if (nextRole === "Site Manager") setSiteState("york");
-    else if (nextRole === "Bar Supervisor") setSiteState("leeds");
-    else if (nextRole === "Area Manager" || nextRole === "Stock Taker") setSiteState("leeds");
+  const setSiteId = (nextSiteId: string) => {
+    if (nextSiteId === DEFAULT_SITE && role === "Group Admin") setSiteState(nextSiteId);
+    else if (allowedSiteIds.includes(nextSiteId)) setSiteState(nextSiteId);
   };
-
-  const setSiteId = (nextSiteId: string) => setSiteState(nextSiteId);
   const setRolePermission = (targetRole: Role, action: PermissionAction, allowed: boolean) => {
     if (role !== "Group Admin" || targetRole === "Group Admin" || !permissionActions.includes(action)) return;
     setRolePermissionOverrides((current) => ({
@@ -159,7 +147,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     setData((current) => {
       const target = current.documents.find((document) => document.id === id);
       if (!target || target.status === "Approved") return current;
-      const actor = current.users.find((user) => user.role === role)?.name ?? "Demo user";
+      const actor = memberName;
       const documents = current.documents.map((document) => document.id === id ? {
         ...document,
         status: "Approved" as const,
@@ -187,10 +175,9 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       ? can(role, "upload-any", rolePermissionOverrides) || can(role, "upload-delivery", rolePermissionOverrides)
       : can(role, "upload-any", rolePermissionOverrides);
     if (!mayUploadDocument) return null;
-    const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : ["leeds", "york", "harrogate"];
     if (!allowedSiteIds.includes(draft.document.siteId)) return null;
     const timestamp = new Date().toISOString();
-    const actor = data.users.find((user) => user.role === role)?.name ?? "Demo user";
+    const actor = memberName;
     const existing = data.documents.find((item) => item.id === draft.document.id);
     const alreadyPosted = existing?.status === "Approved";
     const document: CellarDocument = {
@@ -237,7 +224,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       ...input,
       id,
       deliveryDate: input.date,
-      uploadedBy: "Demo user",
+      uploadedBy: memberName,
       status: "Needs review",
       subtotal,
       vat: Number((subtotal * 0.2).toFixed(2)),
@@ -269,7 +256,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
   const addStockTransfer = (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => {
     if (!can(role, "transfer-stock", rolePermissionOverrides) || input.fromSiteId === input.toSiteId || !input.date || !Number.isFinite(input.quantity) || input.quantity <= 0) return false;
-    if (role === "Site Manager" && input.fromSiteId !== siteId && input.toSiteId !== siteId) return false;
+    if (!allowedSiteIds.includes(input.fromSiteId) || !allowedSiteIds.includes(input.toSiteId)) return false;
     if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return false;
     const product = data.products.find((item) => item.id === input.productId);
     if (!product || product.archived || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return false;
@@ -277,7 +264,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       ...input,
       id: crypto.randomUUID(),
       unit: productUnitLabel(product),
-      transferredBy: data.users.find((user) => user.role === role)?.name ?? "Demo user",
+      transferredBy: memberName,
       notes: input.notes.trim(),
     };
     setData((current) => {
@@ -322,16 +309,13 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     }
     return changes;
   };
-  const canUseRecipeSite = (targetSiteId: string) => {
-    const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : data.sites.map((site) => site.id);
-    return allowedSiteIds.includes(targetSiteId) && data.sites.some((site) => site.id === targetSiteId);
-  };
+  const canUseRecipeSite = (targetSiteId: string) => allowedSiteIds.includes(targetSiteId) && data.sites.some((site) => site.id === targetSiteId);
   const recordCocktailBatch = (recipeId: string, targetSiteId: string) => {
     if (!can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId)) return false;
     const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
     const changes = recipe ? recipeStockChanges(recipe.premixIngredients) : null;
     if (!recipe || !changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
-    const actor = data.users.find((user) => user.role === role)?.name ?? "Demo user";
+    const actor = memberName;
     const batch: CocktailBatchRecord = { id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10), siteId: targetSiteId, yieldMl: recipe.premixYieldMl, preparedBy: actor };
     setData((current) => ({
       ...current,
@@ -354,7 +338,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     const mixerIngredients = recipe.servingIngredients.map((ingredient) => ({ ...ingredient, quantityMl: ingredient.quantityMl * servings }));
     const changes = recipeStockChanges(mixerIngredients);
     if (!changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
-    const actor = data.users.find((user) => user.role === role)?.name ?? "Demo user";
+    const actor = memberName;
     const serve: CocktailServeRecord = { id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10), siteId: targetSiteId, servings, servedBy: actor };
     setData((current) => ({
       ...current,
@@ -476,21 +460,23 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     if (siteId === id) setSiteState(DEFAULT_SITE);
     return true;
   };
-  const inviteUser = (user: TeamMember) => {
-    if (!can(role, "manage-users", rolePermissionOverrides)) return;
-    setData((current) => ({ ...current, users: [...current.users, user] }));
+  const inviteUser = async (person: { name: string; email: string; role: Role; sites: string[] }) => {
+    const roster = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites });
+    setData((current) => ({ ...current, users: roster }));
   };
-  const updateUserRole = (id: string, nextRole: Role) => {
-    if (!can(role, "manage-users", rolePermissionOverrides)) return;
-    setData((current) => ({ ...current, users: current.users.map((user) => user.id === id ? { ...user, role: nextRole } : user) }));
+  const updateUserRole = async (id: string, nextRole: Role, sites?: string[]) => {
+    const target = data.users.find((person) => person.id === id);
+    if (!target) return;
+    const roster = await updateCellarMember({ id, role: nextRole, siteIds: sites ?? target.sites });
+    setData((current) => ({ ...current, users: roster }));
   };
-  const removeUser = (id: string) => {
-    if (!can(role, "manage-users", rolePermissionOverrides)) return false;
+  const removeUser = async (id: string) => {
     const target = data.users.find((user) => user.id === id);
-    if (!target || (target.role === "Group Admin" && data.users.filter((user) => user.role === "Group Admin").length <= 1)) return false;
+    if (!target) return false;
+    const roster = await removeCellarMember(id);
     setData((current) => ({
       ...current,
-      users: current.users.filter((user) => user.id !== id),
+      users: roster,
       sites: current.sites.map((site) => site.manager === target.name ? { ...site, manager: "Not assigned" } : site),
     }));
     return true;
@@ -508,22 +494,16 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       }),
     }));
   };
-  const resetDemo = () => {
-    window.localStorage.removeItem(STORAGE_KEY);
-    window.localStorage.removeItem("cellarbook-operations-v1");
-    setData(createInitialState());
-    setRoleState("Group Admin");
-    setSiteState(DEFAULT_SITE);
-    setReviewDraftsState([]);
-    setLastSupplierState("greene-king");
-    setRolePermissionOverrides({});
-    void clearDocumentPhotos().catch(() => undefined);
-  };
-
   const value = useMemo<CellarBookContextValue>(() => ({
     data,
     role,
     siteId,
+    allowedSiteIds,
+    memberName,
+    memberEmail,
+    memberId,
+    groupName,
+    operations,
     reviewDrafts,
     lastSupplierId,
     ready,
@@ -531,8 +511,8 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     canForRole: (targetRole, action) => can(targetRole, action, rolePermissionOverrides),
     rolePermissionOverrides,
     setRolePermission,
-    setRole,
     setSiteId,
+    setOperations,
     setLastSupplierId,
     setReviewDrafts,
     updateReviewDraft,
@@ -563,8 +543,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     removeUser,
     setThreshold,
     replaceWeeklySales,
-    resetDemo,
-  }), [data, role, siteId, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready]);
+  }), [data, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { inferCaseSize, inferContainerMl, parForSite, productUnitLabel, type Product, type StockCategory } from "@/lib/cellar-data";
-import { downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
+import { downloadCsv, money, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables", "Cocktail mixes"];
@@ -26,9 +26,11 @@ function packForCaseSize(pack: string, size: string) {
 }
 
 export default function ProductsView() {
-  const { data, siteId, role, canDo, addProduct, updateProduct, setProductArchived } = useCellarBook();
+  const { data, siteId, role, canDo, addProduct, updateProduct, setProductArchived, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
+  const siteName = (id: string) => getSiteName(id, sites);
+  const supplierName = (id: string) => getSupplierName(id, data.suppliers);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
@@ -38,7 +40,6 @@ export default function ProductsView() {
   const [form, setForm] = useState({ name: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "greene-king" });
   const showPrices = canDo("view-prices");
   const canEdit = canDo("edit");
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
   const activeProducts = useMemo(() => data.products.filter((product) => !product.archived), [data.products]);
   const archivedProducts = data.products.filter((product) => product.archived);
@@ -100,7 +101,7 @@ export default function ProductsView() {
     const values = activeSiteIds.map((id) => parForSite(product, id));
     return values.length > 0 && values.every((value) => value === values[0]) ? String(values[0]) : values.length > 0 ? "Varies" : String(product.par);
   };
-  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Default par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id, sites)} stock`, `${siteName(id, sites)} par`]), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, productUnitLabel(product), product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.flatMap((id) => [product.stock[id] ?? 0, parForSite(product, id)]), supplierName(product.supplierId)])]);
+  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Default par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, productUnitLabel(product), product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.flatMap((id) => [product.stock[id] ?? 0, parForSite(product, id)]), supplierName(product.supplierId)])]);
 
   return (
     <div className="space-y-5">
@@ -183,7 +184,7 @@ export default function ProductsView() {
           ))}
         </div>
         {products.length === 0 && <div className="grid min-h-56 place-items-center px-5 text-center"><div><p className="font-heading text-2xl">No products found</p><p className="mt-1 text-sm text-muted-foreground">Change your search or clear a filter.</p></div></div>}
-        <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId, sites)} · low stock highlights when on hand falls below par</div>
+        <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId)} · low stock highlights when on hand falls below par</div>
       </section>
 
       {canEdit && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{archivedProducts.length}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{product.name}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{product.category} · {product.pack} · per {productUnitLabel(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}

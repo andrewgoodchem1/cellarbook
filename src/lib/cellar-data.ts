@@ -394,6 +394,22 @@ export const seedCounts: StockCount[] = [
   { id: "count-1", date: "2026-11-02", siteId: "leeds", takenBy: "Jess Morgan", type: "Full", status: "Complete", quantities: { moretti: 10, guinness: 7, landlord: 5, aspall: 4, coke: 13, tonic: 6, smirnoff: 4, hendricks: 7, rioja: 5, "white-wine": 15, crisps: 4, milk: 3, chips: 6, napkins: 3 }, expected: { moretti: 11, guinness: 8, landlord: 6, aspall: 4, coke: 12, tonic: 5, smirnoff: 5, hendricks: 7, rioja: 4, "white-wine": 14, crisps: 3, milk: 4, chips: 6, napkins: 2 } },
 ];
 
+export function createEmptyState(): CellarState {
+  return {
+    sites: [],
+    suppliers: [],
+    documents: [],
+    products: [],
+    cocktailRecipes: [],
+    counts: [],
+    transfers: [],
+    weeklySales: [],
+    users: [],
+    threshold: 5,
+    demoMetricsVersion: 2,
+  };
+}
+
 export function createInitialState(): CellarState {
   const seededProducts = seedProducts.map((product) => ({
     ...product,

@@ -26,13 +26,12 @@ interface SiteForm {
 const emptyForm: SiteForm = { name: "", town: "", address: "", manager: "" };
 
 export default function SitesView() {
-  const { data, role, siteId, canDo, addSite, updateSiteManager, deleteSite } = useCellarBook();
+  const { data, role, siteId, canDo, addSite, updateSiteManager, deleteSite, allowedSiteIds } = useCellarBook();
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Site | null>(null);
   const [draughtSetupSite, setDraughtSetupSite] = useState<Site | null>(null);
   const [form, setForm] = useState<SiteForm>(emptyForm);
   const [supplierIds, setSupplierIds] = useState<string[]>([]);
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Stock Taker" || role === "Area Manager" ? ["leeds", "york"] : data.sites.map((site) => site.id);
   const siteCards = data.sites.filter((site) => allowedSiteIds.includes(site.id) && (siteId === "group" || site.id === siteId));
   const activeStaff = data.users.filter((user) => user.status === "Active");
   const isAdmin = role === "Group Admin";

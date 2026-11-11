@@ -9,22 +9,21 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { parForSite, productUnitLabel, type StockCategory, type StockCount } from "@/lib/cellar-data";
-import { dateLabel, downloadCsv, money, siteName as getSeedSiteName } from "@/lib/cellar-utils";
+import { dateLabel, downloadCsv, money } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
 
 export default function StockTakeView() {
-  const { data, siteId, role, canDo, addCount, updateCount, completeCount } = useCellarBook();
+  const { data, siteId, role, canDo, addCount, updateCount, completeCount, allowedSiteIds, memberName } = useCellarBook();
   const sites = data.sites;
-  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
+  const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unknown pub";
   const [activeId, setActiveId] = useState(data.counts[0]?.id ?? "");
   const [createOpen, setCreateOpen] = useState(false);
   const [countType, setCountType] = useState<"Full" | "Spot" | "Order check">("Full");
-  const [countSite, setCountSite] = useState(siteId === "group" ? "leeds" : siteId);
+  const [countSite, setCountSite] = useState(siteId === "group" ? allowedSiteIds[0] ?? "" : siteId);
   const [countCategory, setCountCategory] = useState<StockCategory>("Draught");
   const canTake = canDo("stock-take");
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Stock Taker" || role === "Area Manager" ? ["leeds", "york"] : sites.map((site) => site.id);
   const visibleCounts = data.counts.filter((count) => allowedSiteIds.includes(count.siteId));
   const selectedCount = visibleCounts.find((count) => count.id === activeId) ?? visibleCounts[0];
   const countProducts = selectedCount ? data.products.filter((product) => selectedCount.quantities[product.id] !== undefined) : [];
@@ -49,7 +48,7 @@ export default function StockTakeView() {
       id: `count-${Date.now()}`,
       date: new Date().toISOString().slice(0, 10),
       siteId: countSite,
-      takenBy: data.users.find((user) => user.role === role)?.name ?? "Demo stock taker",
+      takenBy: memberName,
       type: countType,
       status: "In progress",
       quantities,
@@ -69,7 +68,7 @@ export default function StockTakeView() {
   const saveProgress = () => {
     if (selectedCount) {
       updateCount(selectedCount);
-      toast.success("Count saved", { description: "Your progress is saved in this browser." });
+      toast.success("Count saved", { description: "Your count is saved for your team." });
     }
   };
 

@@ -9,21 +9,20 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import type { Supplier } from "@/lib/cellar-data";
-import { dateLabel, money, siteName as getSeedSiteName } from "@/lib/cellar-utils";
+import { dateLabel, money } from "@/lib/cellar-utils";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
 import Link from "next/link";
 import { toast } from "sonner";
 
 export default function SuppliersView() {
-  const { data, role, siteId, canDo, setSupplierArchived } = useCellarBook();
+  const { data, role, siteId, canDo, setSupplierArchived, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers;
-  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? "Unknown pub";
   const [query, setQuery] = useState("");
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
   const [supplierToArchive, setSupplierToArchive] = useState<Supplier | null>(null);
   const showPrices = canDo("view-prices");
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
   const accounts = useMemo(() => suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id)) && supplier.name.toLowerCase().includes(query.trim().toLowerCase())), [suppliers, activeSiteIds, query]);
   const archivedSuppliers = suppliers.filter((supplier) => supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id)));

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   AlertCircle,
@@ -16,6 +16,7 @@ import {
   Droplets,
   FileText,
   LayoutDashboard,
+  LogOut,
   Menu,
   Package,
   Search,
@@ -32,7 +33,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
 import { CellarBookProvider, useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { roles } from "@/lib/cellar-data";
+import type { CellarSnapshot } from "@/lib/cellar-workspace";
+import { signOut } from "@/lib/auth-client";
 import { toast } from "sonner";
 
 const navigation = [
@@ -65,9 +67,9 @@ const pageTitles: Record<string, string> = {
   "/settings": "Settings",
 };
 
-export default function CellarBookShell({ children }: { children: React.ReactNode }) {
+export default function CellarBookShell({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
   return (
-    <CellarBookProvider>
+    <CellarBookProvider snapshot={snapshot}>
       <WorkspaceFrame>{children}</WorkspaceFrame>
       <Toaster position="bottom-right" richColors />
     </CellarBookProvider>
@@ -76,7 +78,8 @@ export default function CellarBookShell({ children }: { children: React.ReactNod
 
 function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { data, role, siteId, setRole, setSiteId, canDo } = useCellarBook();
+  const router = useRouter();
+  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo } = useCellarBook();
   const sites = data.sites;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -91,7 +94,6 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
     }).slice(0, 4)
     : [];
 
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const allowedSites = sites.filter((site) => allowedSiteIds.includes(site.id));
   const visibleSiteIds = allowedSites.map((site) => site.id);
   const siteOptions = role === "Group Admin" ? [{ id: "group", name: "All sites", town: "Group" }, ...sites] : allowedSites;
@@ -100,7 +102,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const handleSiteChange = (value: string | null) => {
     if (!value) return;
     if (value === "group" && role !== "Group Admin") {
-      setSiteId(visibleSiteIds[0] ?? "leeds");
+      setSiteId(visibleSiteIds[0] ?? "");
       return;
     }
     setSiteId(value);
@@ -120,30 +122,19 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             onClick={(event) => {
               if (locked) {
                 event.preventDefault();
-                toast.error(`${label} is locked for ${role}`, { description: "Switch the demo role to see who can use this area." });
+                toast.error(`${label} is locked for ${role}`, { description: "Ask a Group Admin if you need access to this area." });
               } else if (mobile) setMobileOpen(false);
             }}
             className={`group flex min-h-10 items-center gap-3 rounded-md px-3 text-sm transition-colors ${active && !locked ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold" : "text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"} ${locked ? "cursor-not-allowed opacity-45" : ""}`}
           >
             <Icon size={17} strokeWidth={1.7} />
-            <span className="min-w-0 flex-1 truncate">{label}</span>
+              <span className="min-w-0 flex-1 truncate">{label}</span>
             {locked && <ShieldCheck size={14} aria-hidden="true" />}
             {label === "Document inbox" && pendingCount > 0 && <span className="rounded-sm bg-[var(--brass)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--green-950)]">{pendingCount}</span>}
           </Link>
         );
       })}
     </nav>
-  );
-
-  const roleSelector = (
-    <Select value={role} onValueChange={(value) => value && setRole(value as typeof role)}>
-      <SelectTrigger aria-label="Demo as role" className="h-9 w-full border-white/15 bg-white/10 text-white hover:bg-white/15 [&_svg]:text-white/60">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent align="end">
-        {roles.map((item) => <SelectItem value={item} key={item}>{item}</SelectItem>)}
-      </SelectContent>
-    </Select>
   );
 
   const siteSelector = (
@@ -165,7 +156,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           <span className="flex size-9 items-center justify-center rounded-full bg-sidebar-primary text-sidebar-primary-foreground"><Beer size={18} strokeWidth={1.8} /></span>
           <div className="min-w-0">
             <p className="font-heading text-[22px] leading-none tracking-tight">CellarBook</p>
-            <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-sidebar-foreground/50">Copper Kettle Group</p>
+            <p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-sidebar-foreground/50">{groupName}</p>
           </div>
         </div>
         <div className="px-3 pt-4">
@@ -182,7 +173,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             <p className="mt-1 text-xs leading-5 text-sidebar-foreground/55">{pendingCount} documents need a match or approval.</p>
             <Link href="/inbox" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brass)] hover:underline">Open inbox <ChevronDown size={13} className="-rotate-90" /></Link>
           </div>
-          <div className="flex items-center gap-2 border-t border-sidebar-border pt-3 text-xs text-sidebar-foreground/50"><span className="size-2 rounded-full bg-emerald-400" /> Demo workspace <span className="ml-auto">v1.0</span></div>
+          <div className="flex items-center gap-2 border-t border-sidebar-border pt-3 text-xs text-sidebar-foreground/65"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-[10px] font-semibold text-white">{memberName.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><span className="min-w-0 flex-1 truncate">{memberName}</span><Button variant="ghost" size="icon" className="size-8 text-sidebar-foreground hover:bg-white/10" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={15} /></Button></div>
         </div>
       </aside>
 
@@ -200,7 +191,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             </SheetContent>
           </Sheet>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-muted-foreground">The Copper Kettle Group <span className="mx-1.5">/</span> {pageTitles[pathname] ?? "Document"}</p>
+            <p className="truncate text-xs font-medium text-muted-foreground">{groupName} <span className="mx-1.5">/</span> {pageTitles[pathname] ?? "Document"}</p>
             <h1 className="truncate font-heading text-[27px] leading-tight tracking-tight sm:text-[30px]">{pageTitles[pathname] ?? "Document details"}</h1>
           </div>
           <div className="relative hidden w-[min(27vw,270px)] md:block">
@@ -221,16 +212,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             <AlertCircle size={18} />
             {pendingCount > 0 && <span className="absolute top-1.5 right-1.5 size-2 rounded-full border-2 border-background bg-[var(--brass)]" />}
           </Button>
-          <div className="hidden w-[180px] sm:block">
-            <p className="mb-1 text-[9px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Demo as:</p>
-            {roleSelector}
-          </div>
-          <div className="sm:hidden">
-            <Select value={role} onValueChange={(value) => value && setRole(value as typeof role)}>
-              <SelectTrigger aria-label="Demo as role" className="h-9 w-[min(34vw,140px)] min-w-[96px] shrink-0 border-border px-2 [&_svg:first-child]:hidden"><Users size={16} /><SelectValue /></SelectTrigger>
-              <SelectContent align="end">{roles.map((item) => <SelectItem value={item} key={item}>{item}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
+          <div className="hidden min-w-0 sm:block"><p className="max-w-[150px] truncate text-xs font-semibold">{memberName}</p><p className="max-w-[150px] truncate text-[10px] text-muted-foreground">{role} · {memberEmail}</p></div>
+          <Button variant="outline" size="icon" className="shrink-0 sm:hidden" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /></Button>
         </header>
         <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">{children}</main>
         {isPricesHidden && <div className="fixed right-4 bottom-4 z-10 hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium shadow-sm sm:flex"><ShieldCheck size={14} className="text-primary" /> Quantities-only view</div>}

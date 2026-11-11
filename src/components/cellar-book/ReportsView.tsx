@@ -83,15 +83,8 @@ function scopedWeeks(period: Period) {
   return salesWeeks.filter((week) => week >= "2026-10-01");
 }
 
-function scopedSiteIds(role: string, sites: Array<{ id: string }>, siteId: string) {
-  const allowed = role === "Site Manager"
-    ? ["york"]
-    : role === "Bar Supervisor"
-      ? ["leeds"]
-      : role === "Area Manager" || role === "Stock Taker"
-        ? ["leeds", "york"]
-        : sites.map((site) => site.id);
-  return siteId === "group" ? allowed : allowed.includes(siteId) ? [siteId] : [allowed[0]].filter(Boolean);
+function scopedSiteIds(allowedSiteIds: string[], siteId: string) {
+  return siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]].filter(Boolean);
 }
 
 function sumBy<T>(rows: T[], getValue: (row: T) => number) {
@@ -329,13 +322,13 @@ function parseSquareSales(text: string, data: ReturnType<typeof useCellarBook>["
 }
 
 export default function ReportsView() {
-  const { data, role, siteId, replaceWeeklySales, canDo } = useCellarBook();
+  const { data, siteId, replaceWeeklySales, canDo, allowedSiteIds } = useCellarBook();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [period, setPeriod] = useState<Period>("four-weeks");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [activeTab, setActiveTab] = useState<ReportTab>("gross-profit");
   const [loadingTab, setLoadingTab] = useState(false);
-  const siteIds = scopedSiteIds(role, data.sites, siteId);
+  const siteIds = scopedSiteIds(allowedSiteIds, siteId);
   const weeks = scopedWeeks(period);
   const weekSet = new Set(weeks);
   const transfersInPeriod = data.transfers.filter((transfer) => weekSet.has(mondayForDate(transfer.date)) && (siteIds.includes(transfer.fromSiteId) || siteIds.includes(transfer.toSiteId)));
@@ -503,7 +496,7 @@ export default function ReportsView() {
       <section className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="min-w-0">
           <p className="max-w-[76ch] text-sm leading-6 text-muted-foreground">What the stock taker needs: how much you sold, what it should have cost, and where the stock went missing.</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground"><Badge variant="outline" className={squareImported ? "border-success/40 bg-success/10 text-success" : "border-accent/60 bg-accent/35 text-accent-foreground"}>{squareImported ? "Square CSV imported" : "Sample demo figures"}</Badge><span>{activeLabel} · figures are saved with this demo</span></div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground"><Badge variant="outline" className={squareImported ? "border-success/40 bg-success/10 text-success" : "border-accent/60 bg-accent/35 text-accent-foreground"}>{squareImported ? "Square CSV imported" : "CellarBook records"}</Badge><span>{activeLabel} · based on recorded stock and deliveries</span></div>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <Select value={period} onValueChange={(value) => value && setPeriod(value as Period)}>

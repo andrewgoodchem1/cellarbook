@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import type { CellarDocument, DocumentLine, DocumentType, Site, Supplier, UploadReviewDraft } from "@/lib/cellar-data";
-import { money, siteName as getSeedSiteName } from "@/lib/cellar-utils";
+import { money } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 function signedLineTotal(line: DocumentLine, type: DocumentType) {
@@ -37,13 +37,13 @@ interface ReviewEditorProps {
   suppliers: Supplier[];
   priceVisible: boolean;
   role: ReturnType<typeof useCellarBook>["role"];
+  allowedSiteIds: string[];
   readOnly: boolean;
   onChange: (draft: UploadReviewDraft) => void;
 }
 
-function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, readOnly, onChange }: ReviewEditorProps) {
+function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, allowedSiteIds, readOnly, onChange }: ReviewEditorProps) {
   const document = draft.document;
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const permittedSites = sites.filter((site) => allowedSiteIds.includes(site.id));
   const lineSubtotal = signedSubtotal(document.lines, document.type);
   const linesReconcile = Math.abs(lineSubtotal - document.subtotal) < 0.01;
@@ -112,10 +112,10 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, r
       {draft.source === "scan" ? <div className={`rounded-md border px-4 py-3.5 ${draft.extractionWarnings?.length ? "border-warning/25 bg-warning/5" : "border-info/25 bg-info/5"}`}>
         <p className={`flex items-start gap-2 text-xs font-semibold leading-5 ${draft.extractionWarnings?.length ? "text-warning" : "text-info"}`}><Info size={15} className="mt-0.5 shrink-0" />Read from your paperwork. Check every field before approval; scanned details can need correction.</p>
         {!!draft.extractionWarnings?.length && <ul className="mt-2 max-h-36 list-disc space-y-1 overflow-y-auto pl-8 text-[11px] leading-4 text-warning">{draft.extractionWarnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>}
-      </div> : draft.source === "manual" ? <div className="rounded-md border border-info/25 bg-info/5 px-4 py-3.5"><p className="flex items-start gap-2 text-xs font-semibold leading-5 text-info"><Info size={15} className="mt-0.5 shrink-0" />Manual entry. Confirm all details before approval; approving posts real stock movements.</p></div> : <div className="rounded-md border border-warning/25 bg-warning/5 px-4 py-3.5"><p className="flex items-start gap-2 text-xs font-semibold leading-5 text-warning"><Info size={15} className="mt-0.5 shrink-0" />This saved draft uses sample details from the earlier demo scan. Check and replace them with the actual paperwork before approval.</p></div>}
+      </div> : draft.source === "manual" ? <div className="rounded-md border border-info/25 bg-info/5 px-4 py-3.5"><p className="flex items-start gap-2 text-xs font-semibold leading-5 text-info"><Info size={15} className="mt-0.5 shrink-0" />Manual entry. Confirm all details before approval; approving posts real stock movements.</p></div> : <div className="rounded-md border border-warning/25 bg-warning/5 px-4 py-3.5"><p className="flex items-start gap-2 text-xs font-semibold leading-5 text-warning"><Info size={15} className="mt-0.5 shrink-0" />This is an older saved draft. Check and replace its details with the actual paperwork before approval.</p></div>}
 
       <section className="rounded-md border border-border bg-card">
-        <div className="flex items-center gap-3 border-b border-border px-4 py-3.5"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><FileText size={17} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{draft.filename}</span><span className="mt-0.5 block text-[10px] text-muted-foreground">{draft.source === "scan" ? "Details read from paperwork · check before posting" : draft.source === "manual" ? "Entered by hand" : "Older demo details · replace before posting"}</span></span><span className="shrink-0 rounded-full bg-accent px-2 py-1 text-[9px] font-semibold text-accent-foreground">{draft.source === "scan" ? "Scanned draft" : draft.source === "manual" ? "Manual entry" : "Demo draft"}</span></div>
+        <div className="flex items-center gap-3 border-b border-border px-4 py-3.5"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><FileText size={17} /></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{draft.filename}</span><span className="mt-0.5 block text-[10px] text-muted-foreground">{draft.source === "scan" ? "Details read from paperwork · check before posting" : draft.source === "manual" ? "Entered by hand" : "Older draft · replace before posting"}</span></span><span className="shrink-0 rounded-full bg-accent px-2 py-1 text-[9px] font-semibold text-accent-foreground">{draft.source === "scan" ? "Scanned draft" : draft.source === "manual" ? "Manual entry" : "Saved draft"}</span></div>
         <div className="grid gap-x-4 gap-y-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="space-y-1.5"><Label>Supplier</Label><Select value={document.supplierId} onValueChange={(value) => { if (!value) return; const supplier = suppliers.find((item) => item.id === value); patchDocument({ supplierId: value, accountNumber: supplier?.accountNumber ?? document.accountNumber }); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.filter((supplier) => !supplier.archived || supplier.id === document.supplierId).map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}{supplier.archived ? " · removed" : ""}</SelectItem>)}</SelectContent></Select></div>
           <div className="space-y-1.5"><Label>Pub site</Label><Select value={document.siteId} onValueChange={(value) => { if (value) patchDocument({ siteId: value }); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{permittedSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
@@ -152,10 +152,10 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, r
 }
 
 export default function DocumentReviewView() {
-  const { data, role, reviewDrafts, ready, canDo, updateReviewDraft, saveReviewDraft } = useCellarBook();
+  const { data, role, reviewDrafts, ready, canDo, updateReviewDraft, saveReviewDraft, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers;
-  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? "Unknown pub";
   const [activeId, setActiveId] = useState<string | null>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
   const activeDraft = reviewDrafts.find((draft) => draft.id === activeId) ?? reviewDrafts.find((draft) => draft.reviewStatus !== "Posted") ?? reviewDrafts[0];
@@ -216,8 +216,7 @@ export default function DocumentReviewView() {
 
   if (!ready) return <section className="grid min-h-72 place-items-center rounded-md border border-border bg-card text-sm text-muted-foreground">Loading your review…</section>;
   if (!reviewDrafts.length || !activeDraft) return <section className="grid min-h-[54vh] place-items-center rounded-md border border-border bg-card p-6 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><FileText size={20} /></span><h1 className="mt-4 font-heading text-2xl">No documents waiting for review</h1><p className="mt-2 text-sm text-muted-foreground">Upload paperwork or enter a document manually to start a review.</p><Button nativeButton={false} render={<Link href="/inbox?upload=1" />} className="mt-4 gap-2"><ArrowLeft size={14} /> Back to document inbox</Button></div></section>;
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
-  if (!allowedSiteIds.includes(activeDraft.document.siteId)) return <section className="grid min-h-[54vh] place-items-center rounded-md border border-border bg-card p-6 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-muted text-muted-foreground"><ShieldCheck size={20} /></span><h1 className="mt-4 font-heading text-2xl">This review belongs to another site</h1><p className="mt-2 text-sm text-muted-foreground">Switch to a role with access to {siteName(activeDraft.document.siteId)} to continue reviewing this paperwork.</p><Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="mt-4 gap-2"><ArrowLeft size={14} /> Back to inbox</Button></div></section>;
+  if (!allowedSiteIds.includes(activeDraft.document.siteId)) return <section className="grid min-h-[54vh] place-items-center rounded-md border border-border bg-card p-6 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-muted text-muted-foreground"><ShieldCheck size={20} /></span><h1 className="mt-4 font-heading text-2xl">This review belongs to another site</h1><p className="mt-2 text-sm text-muted-foreground">Ask a Group Admin if you need access to {siteName(activeDraft.document.siteId)}.</p><Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="mt-4 gap-2"><ArrowLeft size={14} /> Back to inbox</Button></div></section>;
 
   const document = activeDraft.document;
   const saveDisabled = isPosted || !canUpload || (role === "Bar Supervisor" && document.type !== "Delivery note");
@@ -226,7 +225,7 @@ export default function DocumentReviewView() {
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div className="min-w-0"><Button nativeButton={false} render={<Link href="/inbox" />} variant="ghost" size="sm" className="mb-2 -ml-2 h-8 gap-1.5 px-2 text-xs"><ArrowLeft size={14} /> Inbox</Button><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">Document intake · {reviewDrafts.length > 1 ? `${activeIndex} of ${reviewDrafts.length}` : activeDraft.source === "scan" ? "review from scan" : activeDraft.source === "manual" ? "manual review" : "saved demo review"}</p><h1 className="mt-1 font-heading text-3xl">Check before it reaches the ledger</h1><p className="mt-1 max-w-[68ch] text-sm text-muted-foreground">Confirm the details and match each line to the catalogue. Nothing changes in stock until approval.</p></div><span className={`inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[10px] font-semibold ${isPosted ? "bg-success/10 text-success" : "bg-accent text-accent-foreground"}`}><ShieldCheck size={13} /> {isPosted ? "Posted · stock updated" : "Review only · no stock posted"}</span></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div className="min-w-0"><Button nativeButton={false} render={<Link href="/inbox" />} variant="ghost" size="sm" className="mb-2 -ml-2 h-8 gap-1.5 px-2 text-xs"><ArrowLeft size={14} /> Inbox</Button><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">Document intake · {reviewDrafts.length > 1 ? `${activeIndex} of ${reviewDrafts.length}` : activeDraft.source === "scan" ? "review from scan" : activeDraft.source === "manual" ? "manual review" : "saved draft"}</p><h1 className="mt-1 font-heading text-3xl">Check before it reaches the ledger</h1><p className="mt-1 max-w-[68ch] text-sm text-muted-foreground">Confirm the details and match each line to the catalogue. Nothing changes in stock until approval.</p></div><span className={`inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[10px] font-semibold ${isPosted ? "bg-success/10 text-success" : "bg-accent text-accent-foreground"}`}><ShieldCheck size={13} /> {isPosted ? "Posted · stock updated" : "Review only · no stock posted"}</span></section>
 
       {hasUnsavedDrafts && <div role="status" className="sticky top-[76px] z-10 flex items-center gap-2 rounded-md border border-warning/35 bg-warning/10 px-4 py-3 text-xs font-semibold text-warning shadow-sm"><AlertTriangle size={15} className="shrink-0" />{isUnsaved ? "Unsaved — this has not reached your inbox yet" : `Unsaved — ${unsavedDraftCount} ${unsavedDraftCount === 1 ? "draft has" : "drafts have"} not reached your inbox yet`}</div>}
 
@@ -240,7 +239,7 @@ export default function DocumentReviewView() {
         <div className="min-w-0 space-y-4">
           {isPosted && <p className="rounded-sm border border-success/25 bg-success/5 px-3 py-2 text-xs leading-5 text-success">This document has already been posted. Its details are locked to protect the stock record.</p>}
           {hasUnmatched && !isPosted && <p className="rounded-sm border border-warning/30 bg-warning/5 px-3 py-2 text-xs leading-5 text-warning">At least one line is unmatched. Match every line to a catalogue product before stock can be posted; you can still save this draft.</p>}
-          <ReviewEditor key={activeDraft.id} draft={activeDraft} products={data.products} sites={sites} suppliers={suppliers} priceVisible={priceVisible} role={role} readOnly={isPosted} onChange={updateDraft} />
+          <ReviewEditor key={activeDraft.id} draft={activeDraft} products={data.products} sites={sites} suppliers={suppliers} priceVisible={priceVisible} role={role} allowedSiteIds={allowedSiteIds} readOnly={isPosted} onChange={updateDraft} />
 
           <section className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-3 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:-mx-8 lg:px-8"><div className="min-w-0"><p className="text-xs font-semibold">{reviewDrafts.length > 1 ? `${reviewDrafts.length} files kept in this queue` : "Ready for your decision"}</p><p className="mt-0.5 truncate text-[10px] text-muted-foreground">{document.type === "Invoice" ? "Invoices record supplier costs but don’t change stock quantities." : "Only matched product lines update on-hand quantities."}</p></div><div className="flex flex-wrap items-center justify-end gap-2"><Button type="button" variant="outline" disabled={saveDisabled} onClick={() => completeCurrent(false)}>Save as draft</Button><Button type="button" disabled={!canApprove} title={approvalBlockedReason} onClick={() => setConfirmApprove(true)}>Approve &amp; post to stock <ArrowRight size={14} /></Button></div></section>
           {!canDo("approve") && <p className="text-right text-[10px] text-muted-foreground">Your current role can review and save this document, but can’t approve or post stock movements.</p>}

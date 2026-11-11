@@ -5,13 +5,13 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Camera, Check, FilePlus2, FileText, ImagePlus, Info, LoaderCircle, ScanLine, Trash2, UploadCloud } from "lucide-react";
 import { scanSupplierDocument } from "@/app/actions";
+import { startCellarPhotoUpload } from "@/app/cellar-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { storeDocumentPhoto } from "@/lib/cellar-attachments";
 import type { DocumentType, UploadReviewDraft } from "@/lib/cellar-data";
 import { createReviewDraft } from "@/lib/cellar-upload";
 import { toast } from "sonner";
@@ -63,14 +63,14 @@ async function prepareDocumentFile(file: File): Promise<File> {
 
 export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocumentDialogProps) {
   const router = useRouter();
-  const { data, role, siteId, reviewDrafts, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo } = useCellarBook();
+  const { data, role, siteId, reviewDrafts, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
   const [files, setFiles] = useState<SelectedFile[]>([]);
   const [scanCards, setScanCards] = useState<ScanCard[]>([]);
   const [extractedDrafts, setExtractedDrafts] = useState<Record<string, UploadReviewDraft>>({});
   const [supplierId, setSupplierId] = useState(lastSupplierId);
-  const [targetSite, setTargetSite] = useState(siteId === "group" ? "leeds" : siteId);
+  const [targetSite, setTargetSite] = useState(siteId === "group" ? "" : siteId);
   const [type, setType] = useState<DocumentType>("Delivery note");
   const [dragOver, setDragOver] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -82,7 +82,6 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const canUploadDelivery = canDo("upload-delivery");
   const allowedDocumentTypes = documentTypes.filter((item) => canUploadAny || (item === "Delivery note" && canUploadDelivery));
   const isSupervisor = role === "Bar Supervisor";
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : isSupervisor ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const selectableSites = sites.filter((site) => allowedSiteIds.includes(site.id));
   const scanStarted = scanCards.length > 0;
   const visibleScanCards: ScanCard[] = scanCards.length
@@ -92,7 +91,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   useEffect(() => {
     if (!open) return;
     setSupplierId(lastSupplierId);
-    setTargetSite(allowedSiteIds.includes(siteId) ? siteId : selectableSites[0]?.id ?? "leeds");
+    setTargetSite(allowedSiteIds.includes(siteId) ? siteId : selectableSites[0]?.id ?? "");
     setType("Delivery note");
   }, [open, lastSupplierId, siteId, role]);
 
@@ -169,13 +168,20 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
 
   const storeAndReview = async (drafts: UploadReviewDraft[]) => {
     try {
-      await Promise.all(drafts.map(async (draft) => {
+      const draftsWithSharedPhotos = await Promise.all(drafts.map(async (draft) => {
+        const preparedDraft = { ...draft, document: { ...draft.document } };
         const photoId = draft.document.sourcePhotoId;
         const selected = photoId ? files.find((item) => item.id === photoId) : undefined;
-        if (photoId && selected) await storeDocumentPhoto(photoId, selected.file);
+        if (!photoId || !selected) return preparedDraft;
+        const upload = await startCellarPhotoUpload({ filename: selected.file.name, contentType: selected.file.type, size: selected.file.size, siteId: draft.document.siteId, documentType: draft.document.type });
+        const response = await fetch(upload.uploadUrl, { method: "PUT", headers: { "Content-Type": selected.file.type }, body: selected.file });
+        if (!response.ok) throw new Error("The photo upload did not finish.");
+        preparedDraft.document.sourcePhotoId = upload.publicUrl;
+        return preparedDraft;
       }));
+      drafts = draftsWithSharedPhotos;
     } catch {
-      toast.error("The document photo couldn’t be saved", { description: "Keep this upload open and try again so the original photo can be included in your combined PDF." });
+      toast.error("The document photo couldn’t be shared", { description: "Keep this upload open and try again so your team can open the original." });
       return;
     }
     setLastSupplierId(supplierId);

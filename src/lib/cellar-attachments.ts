@@ -29,6 +29,14 @@ export async function storeDocumentPhoto(id: string, photo: Blob): Promise<void>
 }
 
 export async function getDocumentPhoto(id: string): Promise<Blob | null> {
+  if (/^https:\/\//i.test(id)) {
+    try {
+      const response = await fetch(id);
+      return response.ok ? await response.blob() : null;
+    } catch {
+      return null;
+    }
+  }
   const database = await openPhotoDatabase();
   try {
     return await new Promise<Blob | null>((resolve, reject) => {

@@ -33,7 +33,7 @@ function dateLabel(value: string) {
 }
 
 export default function CocktailRecipesView() {
-  const { data, role, siteId, ready, canDo, saveCocktailRecipe, recordCocktailBatch, recordCocktailServings } = useCellarBook();
+  const { data, role, siteId, ready, canDo, saveCocktailRecipe, recordCocktailBatch, recordCocktailServings, allowedSiteIds } = useCellarBook();
   const [name, setName] = useState("Sex on the Beach Mix");
   const [measureMl, setMeasureMl] = useState("50");
   const [premixLines, setPremixLines] = useState<IngredientDraft[]>([
@@ -49,7 +49,6 @@ export default function CocktailRecipesView() {
   const [servingCounts, setServingCounts] = useState<Record<string, string>>({});
   const [productionSiteId, setProductionSiteId] = useState("");
 
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : data.sites.map((site) => site.id);
   const visibleSites = data.sites.filter((site) => allowedSiteIds.includes(site.id));
   const activeSiteId = siteId !== "group" && allowedSiteIds.includes(siteId)
     ? siteId

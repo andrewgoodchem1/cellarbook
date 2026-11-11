@@ -17,7 +17,7 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import type { DocumentType } from "@/lib/cellar-data";
 import { downloadCellarReportPdf } from "@/lib/cellar-report-pdf";
 import { readCellarOperations } from "@/lib/cellar-operations";
-import { dateLabel, downloadCsv, money, siteName as getSeedSiteName, supplierName } from "@/lib/cellar-utils";
+import { dateLabel, downloadCsv, money, supplierName as getSupplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 const tabs = [
@@ -39,10 +39,11 @@ function parseSupplierFilter(value: string | null): string[] {
 }
 
 export default function DocumentInboxView() {
-  const { data, siteId, role, canDo, approveDocument } = useCellarBook();
+  const { data, siteId, role, canDo, approveDocument, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers;
-  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? "Unknown pub";
+  const supplierName = (id: string) => getSupplierName(id, suppliers);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -74,7 +75,6 @@ export default function DocumentInboxView() {
     router.replace(`${pathname}${params.size ? `?${params.toString()}` : ""}`, { scroll: false });
   };
 
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
   const filtered = useMemo(() => data.documents.filter((document) => {
     if (!activeSiteIds.includes(document.siteId)) return false;

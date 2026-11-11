@@ -7,15 +7,16 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Button } from "@/components/ui/button";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
-import { dateLabel, money, siteName, stockValue, supplierName } from "@/lib/cellar-utils";
+import { dateLabel, money, siteName, stockValue, supplierName as getSupplierName } from "@/lib/cellar-utils";
 
 const weekStarts = ["2026-09-30", "2026-10-07", "2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04"];
 
 export default function DashboardView() {
-  const { data, siteId, role, canDo } = useCellarBook();
+  const { data, siteId, canDo, memberName } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
-  const demoName = data.users.find((user) => user.role === role)?.name.split(" ")[0] ?? "team";
+  const supplierName = (id: string) => getSupplierName(id, data.suppliers);
+  const greetingName = memberName.split(" ")[0] || "team";
   const siteIds = siteId === "group" ? sites.map((site) => site.id) : [siteId];
   const documents = data.documents.filter((document) => siteIds.includes(document.siteId));
   const visibleMoney = canDo("view-prices");
@@ -56,7 +57,7 @@ export default function DashboardView() {
       <section className="flex flex-col gap-3 border-b border-[var(--paper-line)] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Wednesday · 11 November 2026</p>
-          <h2 className="mt-1 font-heading text-3xl tracking-tight sm:text-4xl">Good morning, {demoName}.</h2>
+          <h2 className="mt-1 font-heading text-3xl tracking-tight sm:text-4xl">Good morning, {greetingName}.</h2>
           <p className="mt-1 text-sm text-muted-foreground">Here’s what needs your attention across {siteId === "group" ? "the group" : siteName(siteId, sites)}.</p>
         </div>
         {canDo("upload-any") || canDo("upload-delivery") ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Add a document</Button> : <Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Review inbox</Button>}
@@ -136,7 +137,7 @@ export default function DashboardView() {
           <Button nativeButton={false} render={<Link href="/suppliers" />} variant="outline" className="mt-5 h-9 w-full gap-2 text-xs">See supplier accounts <ArrowRight size={14} /></Button>
         </article>
       </section>
-      <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className="size-1.5 rounded-full bg-success" /> Figures reflect the selected site view and are saved in this browser.</p>
+      <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><span className="size-1.5 rounded-full bg-success" /> Figures reflect the selected pub view in your shared stock book.</p>
     </div>
   );
 }

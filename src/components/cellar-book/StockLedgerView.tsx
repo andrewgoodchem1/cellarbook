@@ -10,16 +10,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { parForSite, type Product, type StockCategory } from "@/lib/cellar-data";
-import { dateLabel, downloadCsv, money, siteName as getSeedSiteName, supplierName } from "@/lib/cellar-utils";
+import { dateLabel, downloadCsv, money, supplierName as getSupplierName } from "@/lib/cellar-utils";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
 import SiteTransferDialog from "@/components/cellar-book/SiteTransferDialog";
 
 const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
 
 export default function StockLedgerView() {
-  const { data, siteId, role, canDo } = useCellarBook();
+  const { data, siteId, role, canDo, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
-  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
+  const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unknown pub";
+  const supplierName = (id: string) => getSupplierName(id, data.suppliers);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -29,9 +30,8 @@ export default function StockLedgerView() {
     if (productId) setSelectedProduct(data.products.find((product) => product.id === productId) ?? null);
   }, [data.products]);
   const showPrices = canDo("view-prices");
-  const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : sites.map((site) => site.id);
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
-  const transferSites = role === "Site Manager" ? sites : sites.filter((site) => allowedSiteIds.includes(site.id));
+  const transferSites = sites.filter((site) => allowedSiteIds.includes(site.id));
   const filteredProducts = useMemo(() => data.products.filter((product) => {
     return (category === "all" || product.category === category) && `${product.name} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
   }), [data.products, category, query]);
