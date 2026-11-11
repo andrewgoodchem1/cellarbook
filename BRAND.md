@@ -4,7 +4,7 @@ slug: "cellarbook"
 one_liner: "Multi-site pub stock control that turns supplier paperwork into a stock ledger."
 audience: "Pub groups, site managers, area managers, stock takers and bar supervisors."
 value_props:
-  - "Role-aware dashboard, document inbox with demo extraction and line review, approval/dispute detail, multi-site stock ledger, stock takes with variance reports, supplier and product catalogues, site overview, team roster, permissions matrix, settings and downloadable CSV exports. Demo edits persist in browser local storage"
+  - "Role-aware dashboard, document inbox with demo extraction and line review, approval/dispute detail, multi-site stock ledger, stock takes with variance reports, supplier and product catalogues, admin-managed site creation and deletion with related records kept in sync, site overview, team roster, permissions matrix, settings and downloadable CSV exports. Demo edits persist in browser local storage"
 ctas:
   - "Open inbox"
 palette:

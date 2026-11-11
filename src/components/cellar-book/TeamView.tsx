@@ -10,12 +10,14 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { roles, sites, type Role } from "@/lib/cellar-data";
-import { downloadCsv, siteName } from "@/lib/cellar-utils";
+import { roles, type Role } from "@/lib/cellar-data";
+import { downloadCsv, siteName as getSeedSiteName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 export default function TeamView() {
   const { data, role: activeRole, canDo, inviteUser, updateUserRole } = useCellarBook();
+  const sites = data.sites;
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");

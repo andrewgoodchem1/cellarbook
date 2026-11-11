@@ -11,14 +11,21 @@ import CellarStatus from "@/components/cellar-book/CellarStatus";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { sites, suppliers, type CellarDocument, type DocumentLine } from "@/lib/cellar-data";
-import { dateLabel, downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
+import type { CellarDocument, DocumentLine } from "@/lib/cellar-data";
+import { dateLabel, downloadCsv, money, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
+
+function signedLineAmount(line: DocumentLine, type: CellarDocument["type"]) {
+  if (type === "Invoice") return 0;
+  return line.credit || type === "Credit note" ? -Math.abs(line.lineTotal) : Math.abs(line.lineTotal);
+}
 
 export default function DocumentDetailView() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { data, role, canDo, approveDocument, setDocumentStatus, updateDocument, addComment, deleteDocument } = useCellarBook();
+  const sites = data.sites;
+  const suppliers = data.suppliers;
   const document = data.documents.find((item) => item.id === id);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<CellarDocument | null>(document ?? null);
@@ -35,10 +42,10 @@ export default function DocumentDetailView() {
   }, [document]);
 
   const lines = editing && draft ? draft.lines : document?.lines ?? [];
-  const subtotal = useMemo(() => lines.reduce((sum, line) => sum + (document?.type !== "Credit note" && line.credit ? -line.lineTotal : line.lineTotal), 0), [lines, document?.type]);
+  const subtotal = useMemo(() => lines.reduce((sum, line) => sum + (document ? signedLineAmount(line, document.type) : line.lineTotal), 0), [lines, document]);
   if (!document || !mayViewDocument) return <div className="grid min-h-[55vh] place-items-center rounded-md border border-border bg-card px-5 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><FileText size={20} /></span><h2 className="mt-4 font-heading text-2xl">{document ? "This document is outside your assigned sites" : "This document isn’t in the inbox"}</h2><p className="mt-1 text-sm text-muted-foreground">{document ? "Switch to a role and pub site that has permission to open it." : "It may have been removed or the demo data was reset."}</p><Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="mt-4 gap-2"><ArrowLeft size={15} /> Back to inbox</Button></div></div>;
 
-  const siteNameForDoc = sites.find((site) => site.id === document.siteId)?.name ?? siteName(document.siteId);
+  const siteNameForDoc = sites.find((site) => site.id === document.siteId)?.name ?? "Unknown site";
   const supplier = suppliers.find((item) => item.id === document.supplierId);
   const mismatches = document.lines.filter((line) => !line.productId).length;
   const varianceLines = document.lines.filter((line) => {
@@ -46,8 +53,8 @@ export default function DocumentDetailView() {
     const currentCost = data.products.find((product) => product.id === line.productId)?.cost;
     return currentCost !== undefined && Math.abs((line.unitCost - currentCost) / currentCost) * 100 > data.threshold;
   });
-  const quantityImpact = document.lines.reduce((sum, line) => sum + (document.type === "Credit note" || line.credit ? -line.quantity : document.type === "Delivery note" ? line.quantity : 0), 0);
-  const valueImpact = document.lines.reduce((sum, line) => sum + (document.type === "Credit note" || line.credit ? -line.lineTotal : document.type === "Delivery note" ? line.lineTotal : 0), 0);
+  const quantityImpact = document.type === "Invoice" ? 0 : document.lines.reduce((sum, line) => sum + (line.credit || document.type === "Credit note" ? -Math.abs(line.quantity) : Math.abs(line.quantity)), 0);
+  const valueImpact = document.lines.reduce((sum, line) => sum + signedLineAmount(line, document.type), 0);
   const movementText = quantityImpact < 0 ? `−${Math.abs(quantityImpact)} units` : quantityImpact > 0 ? `+${quantityImpact} units` : "No quantity change";
   const valueMovementText = valueImpact < 0 ? `−${money(Math.abs(valueImpact))}` : `+${money(valueImpact)}`;
 
@@ -60,7 +67,7 @@ export default function DocumentDetailView() {
       next.lineTotal = Number((next.quantity * next.unitCost).toFixed(2));
       return next;
     });
-    const nextSubtotal = Number(nextLines.reduce((sum, line) => sum + (draft.type !== "Credit note" && line.credit ? -line.lineTotal : line.lineTotal), 0).toFixed(2));
+    const nextSubtotal = Number(nextLines.reduce((sum, line) => sum + signedLineAmount(line, draft.type), 0).toFixed(2));
     setDraft({ ...draft, lines: nextLines, subtotal: nextSubtotal, vat: Number((nextSubtotal * 0.2).toFixed(2)), total: Number((nextSubtotal * 1.2).toFixed(2)) });
   };
 
@@ -127,11 +134,11 @@ export default function DocumentDetailView() {
         </section>
 
         <aside className="space-y-5">
-          <section className="rounded-md border border-border bg-card p-4 sm:p-5"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Document record</p><div className="mt-3 space-y-3 text-xs"><div className="flex justify-between gap-3"><span className="text-muted-foreground">Supplier account</span><span className="truncate font-semibold">{supplier?.accountNumber ?? "—"}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Pub</span><span className="truncate font-semibold">{siteNameForDoc}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Delivery date</span><span className="font-semibold tabular-nums">{dateLabel(document.deliveryDate)}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Uploaded by</span><span className="truncate font-semibold">{document.uploadedBy}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Stock movement</span><span className={`font-semibold ${quantityImpact < 0 ? "text-warning" : "text-success"}`}>{movementText}</span></div>{showPrices && valueImpact !== 0 && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Value movement</span><span className="font-semibold tabular-nums">{valueMovementText}</span></div>}</div></section>
+          <section className="rounded-md border border-border bg-card p-4 sm:p-5"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Document record</p><div className="mt-3 space-y-3 text-xs"><div className="flex justify-between gap-3"><span className="text-muted-foreground">Supplier account</span><span className="truncate font-semibold">{document.accountNumber ?? supplier?.accountNumber ?? "—"}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Pub</span><span className="truncate font-semibold">{siteNameForDoc}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Delivery date</span><span className="font-semibold tabular-nums">{dateLabel(document.deliveryDate)}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Uploaded by</span><span className="truncate font-semibold">{document.uploadedBy}</span></div><div className="flex justify-between gap-3"><span className="text-muted-foreground">Stock movement</span><span className={`font-semibold ${quantityImpact < 0 ? "text-warning" : "text-success"}`}>{movementText}</span></div>{showPrices && valueImpact !== 0 && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Value movement</span><span className="font-semibold tabular-nums">{valueMovementText}</span></div>}</div></section>
 
           <section className="rounded-md border border-border bg-card p-4 sm:p-5"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Audit trail</p><div className="mt-4 space-y-4">
             <div className="flex gap-3"><span className="mt-1 size-2 shrink-0 rounded-full bg-success ring-4 ring-success/10" /><div className="min-w-0"><p className="text-xs font-semibold">Uploaded by {document.uploadedBy}</p><p className="mt-0.5 text-[11px] text-muted-foreground">{dateLabel(document.date)} · {document.status === "Approved" ? "Document received" : "Awaiting review"}</p></div></div>
-            <div className="flex gap-3"><span className={`mt-1 size-2 shrink-0 rounded-full ring-4 ${document.status === "Approved" ? "bg-primary ring-primary/10" : "bg-warning ring-warning/10"}`} /><div className="min-w-0"><p className="text-xs font-semibold">{document.status === "Approved" ? "Stock movement posted" : document.status === "Disputed" ? "Marked for supplier follow-up" : "Review is still open"}</p><p className="mt-0.5 text-[11px] text-muted-foreground">{document.status === "Approved" ? `Applied to ${siteNameForDoc}` : "No stock change until approval"}</p></div></div>
+            {document.auditTrail?.length ? document.auditTrail.map((entry, index) => <div key={`${entry.timestamp}-${index}`} className="flex gap-3"><span className={`mt-1 size-2 shrink-0 rounded-full ring-4 ${entry.action.includes("Approved") ? "bg-primary ring-primary/10" : "bg-info ring-info/10"}`} /><div className="min-w-0"><p className="text-xs font-semibold">{entry.action} · {entry.actor}</p><p className="mt-0.5 text-[11px] text-muted-foreground">{dateLabel(entry.timestamp.slice(0, 10))} · {entry.timestamp.slice(11, 16)}</p></div></div>) : <div className="flex gap-3"><span className={`mt-1 size-2 shrink-0 rounded-full ring-4 ${document.status === "Approved" ? "bg-primary ring-primary/10" : "bg-warning ring-warning/10"}`} /><div className="min-w-0"><p className="text-xs font-semibold">{document.status === "Approved" ? "Stock movement posted" : document.status === "Disputed" ? "Marked for supplier follow-up" : "Review is still open"}</p><p className="mt-0.5 text-[11px] text-muted-foreground">{document.status === "Approved" ? `Applied to ${siteNameForDoc}` : "No stock change until approval"}</p></div></div>}
             {document.comments.map((note, index) => <div key={`${index}-${note}`} className="flex gap-3"><span className="mt-1 size-2 shrink-0 rounded-full bg-info ring-4 ring-info/10" /><p className="min-w-0 text-xs leading-5"><span className="font-semibold">Note</span><span className="block text-muted-foreground">{note}</span></p></div>)}
           </div><div className="mt-4 border-t border-border pt-3"><div className="flex gap-2"><Input aria-label="Add a note to the audit trail" value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a note…" className="h-9 min-w-0 flex-1 text-xs" onKeyDown={(event) => { if (event.key === "Enter") submitComment(); }} /><Button size="icon" aria-label="Add note" disabled={!comment.trim()} onClick={submitComment} className="size-9 shrink-0"><MessageSquare size={15} /></Button></div></div></section>
         </aside>

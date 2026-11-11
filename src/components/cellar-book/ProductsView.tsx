@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { sites, suppliers, type Product, type StockCategory } from "@/lib/cellar-data";
+import type { Product, StockCategory } from "@/lib/cellar-data";
 import { downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -17,6 +17,8 @@ const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks"
 
 export default function ProductsView() {
   const { data, siteId, role, canDo, addProduct, updateProduct } = useCellarBook();
+  const sites = data.sites;
+  const suppliers = data.suppliers;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
@@ -55,7 +57,7 @@ export default function ProductsView() {
     }
     setProductDialogOpen(false);
   };
-  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.map(siteName), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, product.unit, product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.map((id) => product.stock[id] ?? 0), supplierName(product.supplierId)])]);
+  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.map((id) => siteName(id, sites)), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, product.unit, product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.map((id) => product.stock[id] ?? 0), supplierName(product.supplierId)])]);
 
   return (
     <div className="space-y-5">
@@ -65,7 +67,7 @@ export default function ProductsView() {
         <div className="hidden overflow-x-auto md:block"><Table className="min-w-[760px]"><TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="pl-5">Product</TableHead><TableHead>Category</TableHead><TableHead>Pack / unit</TableHead><TableHead className="text-right">Par</TableHead>{showPrices && <TableHead className="text-right">Current cost</TableHead>}{activeSiteIds.map((id) => <TableHead key={id} className="text-right">{sites.find((site) => site.id === id)?.town}</TableHead>)}<TableHead>Supplier</TableHead>{canEdit && <TableHead className="w-10" />}</TableRow></TableHeader><TableBody>{products.map((product) => <TableRow key={product.id}><TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.category}</span></TableCell><TableCell>{product.category}</TableCell><TableCell><span className="block text-xs">{product.pack}</span><span className="text-[10px] text-muted-foreground">per {product.unit}</span></TableCell><TableCell className="text-right tabular-nums">{product.par}</TableCell>{showPrices && <TableCell className="text-right font-semibold tabular-nums">{money(product.cost)}</TableCell>}{activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</TableCell>)}<TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>{canEdit && <TableCell><Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button></TableCell>}</TableRow>)}</TableBody></Table></div>
         <div className="divide-y divide-border md:hidden">{products.map((product) => <article key={product.id} className="flex min-w-0 items-start gap-3 p-4"><span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><PackagePlus size={16} /></span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{product.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {product.pack}</p></div>{canEdit && <Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button>}</div><div className="mt-3 flex flex-wrap gap-2">{activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < product.par ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong></span>)}<span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">Par {product.par}</span>{showPrices && <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">{money(product.cost)} / {product.unit}</span>}</div><p className="mt-2 truncate text-[10px] text-muted-foreground">Supplier · {supplierName(product.supplierId)}</p></div></article>)}</div>
         {products.length === 0 && <div className="grid min-h-56 place-items-center px-5 text-center"><div><p className="font-heading text-2xl">No products found</p><p className="mt-1 text-sm text-muted-foreground">Change your search or clear a filter.</p></div></div>}
-        <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId)} · low stock highlights when on hand falls below par</div>
+        <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId, sites)} · low stock highlights when on hand falls below par</div>
       </section>
 
       <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>

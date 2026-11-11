@@ -29,7 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Toaster } from "@/components/ui/sonner";
 import { CellarBookProvider, useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { can, roles, sites, suppliers } from "@/lib/cellar-data";
+import { can, roles } from "@/lib/cellar-data";
 import { toast } from "sonner";
 
 const navigation = [
@@ -68,6 +68,7 @@ export default function CellarBookShell({ children }: { children: React.ReactNod
 function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { data, role, siteId, setRole, setSiteId, canDo } = useCellarBook();
+  const sites = data.sites;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [showSearch, setShowSearch] = useState(false);
@@ -76,7 +77,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const isPricesHidden = !canDo("view-prices");
   const filteredDocs = search.trim().length > 1
     ? data.documents.filter((document) => {
-      const supplierName = suppliers.find((supplier) => supplier.id === document.supplierId)?.name ?? "";
+      const supplierName = data.suppliers.find((supplier) => supplier.id === document.supplierId)?.name ?? "";
       return `${document.number} ${supplierName} ${document.type}`.toLowerCase().includes(search.toLowerCase());
     }).slice(0, 4)
     : [];
@@ -203,7 +204,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
               placeholder="Search documents…"
               className="h-9 border-border bg-card pl-9 text-sm"
             />
-            {showSearch && filteredDocs.length > 0 && <div className="absolute top-11 right-0 left-0 z-50 overflow-hidden rounded-md border border-border bg-popover p-1 shadow-lg">{filteredDocs.map((document) => <Link key={document.id} href={`/documents/${document.id}`} className="block rounded px-3 py-2 text-sm hover:bg-muted"><span className="font-medium">{document.number}</span><span className="ml-2 text-muted-foreground">{suppliers.find((supplier) => supplier.id === document.supplierId)?.name}</span></Link>)}</div>}
+            {showSearch && filteredDocs.length > 0 && <div className="absolute top-11 right-0 left-0 z-50 overflow-hidden rounded-md border border-border bg-popover p-1 shadow-lg">{filteredDocs.map((document) => <Link key={document.id} href={`/documents/${document.id}`} className="block rounded px-3 py-2 text-sm hover:bg-muted"><span className="font-medium">{document.number}</span><span className="ml-2 text-muted-foreground">{data.suppliers.find((supplier) => supplier.id === document.supplierId)?.name}</span></Link>)}</div>}
             {showSearch && search.length > 1 && filteredDocs.length === 0 && <div className="absolute top-11 right-0 left-0 z-50 rounded-md border border-border bg-popover px-3 py-2 text-sm text-muted-foreground shadow-lg">No matching documents</div>}
           </div>
           <Button variant="ghost" size="icon" aria-label={`${openCredits} credit notes need review`} className="relative shrink-0" onClick={() => toast.info(`${pendingCount} documents need attention`, { description: `${openCredits} credit notes are still open.` })}>

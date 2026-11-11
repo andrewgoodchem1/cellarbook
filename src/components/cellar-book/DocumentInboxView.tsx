@@ -13,8 +13,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
 import UploadDocumentDialog from "@/components/cellar-book/UploadDocumentDialog";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { sites, suppliers, type DocumentType } from "@/lib/cellar-data";
-import { dateLabel, downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
+import type { DocumentType } from "@/lib/cellar-data";
+import { dateLabel, downloadCsv, money, siteName as getSeedSiteName, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 const tabs = [
@@ -33,6 +33,9 @@ const typeTabs: Record<string, DocumentType | null> = {
 
 export default function DocumentInboxView() {
   const { data, siteId, role, canDo, approveDocument } = useCellarBook();
+  const sites = data.sites;
+  const suppliers = data.suppliers;
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -73,13 +76,13 @@ export default function DocumentInboxView() {
     if (toDate && document.date > toDate) return false;
     const tabType = typeTabs[activeTab];
     if (tabType && document.type !== tabType) return false;
-    if (activeTab === "review" && document.status !== "Needs review") return false;
+    if (activeTab === "review" && !["Uploaded", "Needs review"].includes(document.status)) return false;
     const search = query.trim().toLowerCase();
     if (search && !`${document.number} ${supplierName(document.supplierId)} ${document.type} ${siteName(document.siteId)} ${document.uploadedBy}`.toLowerCase().includes(search)) return false;
     return true;
   }).sort((a, b) => b.date.localeCompare(a.date)), [data.documents, activeSiteIds, siteFilter, supplierFilter, statusFilter, fromDate, toDate, activeTab, query]);
 
-  const reviewCount = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && document.status === "Needs review").length;
+  const reviewCount = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && ["Uploaded", "Needs review"].includes(document.status)).length;
   const toggleSelected = (id: string, checked: boolean) => setSelectedIds((current) => checked ? [...new Set([...current, id])] : current.filter((item) => item !== id));
   const selectAll = (checked: boolean) => setSelectedIds(checked ? filtered.filter((document) => document.status === "Needs review").map((document) => document.id) : []);
   const bulkApprove = () => {
@@ -159,7 +162,7 @@ export default function DocumentInboxView() {
           </article>)}
         </div>
 
-        {filtered.length === 0 && <div className="grid min-h-64 place-items-center px-5 text-center"><div><span className="mx-auto grid size-11 place-items-center rounded-full bg-secondary text-primary"><SlidersHorizontal size={18} /></span><p className="mt-3 text-sm font-semibold">No paperwork matches those filters</p><p className="mt-1 text-xs text-muted-foreground">Try widening the date range or clearing a filter.</p><Button variant="outline" size="sm" className="mt-3" onClick={clearFilters}>Clear filters</Button></div></div>}
+        {filtered.length === 0 && <div className="grid min-h-64 place-items-center px-5 text-center"><div><span className="mx-auto grid size-11 place-items-center rounded-full bg-secondary text-primary"><SlidersHorizontal size={18} /></span>{data.documents.filter((document) => activeSiteIds.includes(document.siteId)).length === 0 && activeTab === "all" && canUpload ? <><p className="mt-3 text-sm font-semibold">No supplier paperwork yet</p><p className="mt-1 text-xs text-muted-foreground">Add your first delivery note, credit note or invoice to start the site’s stock record.</p><Button size="sm" className="mt-3 gap-2" onClick={() => setUploadOpen(true)}><FilePlus2 size={14} /> Upload documents</Button></> : <><p className="mt-3 text-sm font-semibold">No paperwork matches those filters</p><p className="mt-1 text-xs text-muted-foreground">Try widening the date range or clearing a filter.</p><Button variant="outline" size="sm" className="mt-3" onClick={clearFilters}>Clear filters</Button></>}</div></div>}
         <div className="flex flex-col gap-1 border-t border-border px-4 py-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-5"><span>Showing {filtered.length} of {data.documents.filter((document) => activeSiteIds.includes(document.siteId)).length} documents</span><span className="tabular-nums">{showPrices ? `Queue value ${money(filtered.reduce((sum, document) => sum + document.total, 0))}` : `${filtered.reduce((sum, document) => sum + document.lines.reduce((lineSum, line) => lineSum + line.quantity, 0), 0)} total units`}</span></div>
       </section>
       <UploadDocumentDialog open={uploadOpen} onOpenChange={closeUpload} />

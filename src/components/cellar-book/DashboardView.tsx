@@ -7,13 +7,14 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Button } from "@/components/ui/button";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
-import { sites, suppliers } from "@/lib/cellar-data";
 import { dateLabel, money, siteName, stockValue, supplierName } from "@/lib/cellar-utils";
 
 const weekStarts = ["2026-09-30", "2026-10-07", "2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04"];
 
 export default function DashboardView() {
   const { data, siteId, role, canDo } = useCellarBook();
+  const sites = data.sites;
+  const suppliers = data.suppliers;
   const demoName = data.users.find((user) => user.role === role)?.name.split(" ")[0] ?? "team";
   const siteIds = siteId === "group" ? sites.map((site) => site.id) : [siteId];
   const documents = data.documents.filter((document) => siteIds.includes(document.siteId));
@@ -56,7 +57,7 @@ export default function DashboardView() {
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Wednesday · 11 November 2026</p>
           <h2 className="mt-1 font-heading text-3xl tracking-tight sm:text-4xl">Good morning, {demoName}.</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Here’s what needs your attention across {siteId === "group" ? "the group" : siteName(siteId)}.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Here’s what needs your attention across {siteId === "group" ? "the group" : siteName(siteId, sites)}.</p>
         </div>
         {canDo("upload-any") || canDo("upload-delivery") ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Add a document</Button> : <Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Review inbox</Button>}
       </section>
@@ -113,7 +114,7 @@ export default function DashboardView() {
           <div className="divide-y divide-border">
             {documents.slice(0, 5).map((document) => <Link key={document.id} href={`/documents/${document.id}`} className="flex min-w-0 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50 sm:px-5">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-secondary text-primary"><FileCheck2 size={16} /></span>
-              <span className="min-w-0 flex-1"><span className="flex items-center gap-2 truncate text-sm font-semibold">{supplierName(document.supplierId)} <span className="hidden font-normal text-muted-foreground sm:inline">· {document.number}</span></span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{document.type} · {dateLabel(document.date)} · {siteName(document.siteId)}</span></span>
+              <span className="min-w-0 flex-1"><span className="flex items-center gap-2 truncate text-sm font-semibold">{supplierName(document.supplierId)} <span className="hidden font-normal text-muted-foreground sm:inline">· {document.number}</span></span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{document.type} · {dateLabel(document.date)} · {siteName(document.siteId, sites)}</span></span>
               <span className="hidden shrink-0 sm:block"><CellarStatus status={document.status} /></span>
               <span className="shrink-0 text-right text-sm font-semibold tabular-nums">{visibleMoney ? money(document.total) : `${document.lines.reduce((sum, line) => sum + line.quantity, 0)} items`}</span>
             </Link>)}

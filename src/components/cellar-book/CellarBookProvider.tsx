@@ -5,6 +5,8 @@ import {
   can,
   createInitialState,
   roles,
+  sites,
+  suppliers,
   type CellarDocument,
   type CellarState,
   type DocumentLine,
@@ -12,8 +14,10 @@ import {
   type DocumentType,
   type Product,
   type Role,
+  type Site,
   type StockCount,
   type TeamMember,
+  type UploadReviewDraft,
 } from "@/lib/cellar-data";
 
 const STORAGE_KEY = "cellarbook-demo-v1";
@@ -23,10 +27,16 @@ interface CellarBookContextValue {
   data: CellarState;
   role: Role;
   siteId: string;
+  reviewDrafts: UploadReviewDraft[];
+  lastSupplierId: string;
   ready: boolean;
   canDo: (action: Parameters<typeof can>[1]) => boolean;
   setRole: (role: Role) => void;
   setSiteId: (siteId: string) => void;
+  setLastSupplierId: (supplierId: string) => void;
+  setReviewDrafts: (drafts: UploadReviewDraft[]) => void;
+  updateReviewDraft: (draft: UploadReviewDraft) => void;
+  saveReviewDraft: (draft: UploadReviewDraft, approve: boolean) => string | null;
   approveDocument: (id: string) => void;
   setDocumentStatus: (id: string, status: DocumentStatus) => void;
   updateDocument: (document: CellarDocument) => void;
@@ -38,6 +48,8 @@ interface CellarBookContextValue {
   completeCount: (count: StockCount) => void;
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
+  addSite: (site: Site, supplierIds: string[]) => boolean;
+  deleteSite: (siteId: string) => boolean;
   inviteUser: (user: TeamMember) => void;
   updateUserRole: (id: string, role: Role) => void;
   setThreshold: (threshold: number) => void;
@@ -50,16 +62,26 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   const [data, setData] = useState<CellarState>(createInitialState);
   const [role, setRoleState] = useState<Role>(roles[0]);
   const [siteId, setSiteState] = useState(DEFAULT_SITE);
+  const [reviewDrafts, setReviewDraftsState] = useState<UploadReviewDraft[]>([]);
+  const [lastSupplierId, setLastSupplierState] = useState("greene-king");
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as Partial<{ data: CellarState; role: Role; siteId: string }>;
-        if (parsed.data?.documents && parsed.data.products) setData(parsed.data);
+        const parsed = JSON.parse(saved) as Partial<{ data: CellarState; role: Role; siteId: string; reviewDrafts: UploadReviewDraft[]; lastSupplierId: string }>;
+        if (parsed.data?.documents && parsed.data.products) {
+          setData({
+            ...parsed.data,
+            sites: Array.isArray(parsed.data.sites) ? parsed.data.sites : sites.map((site) => ({ ...site })),
+            suppliers: Array.isArray(parsed.data.suppliers) ? parsed.data.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
+          });
+        }
         if (parsed.role && roles.includes(parsed.role)) setRoleState(parsed.role);
-        if (parsed.siteId) setSiteState(parsed.siteId);
+        if (parsed.siteId && (parsed.siteId === DEFAULT_SITE || parsed.data?.sites?.some((site) => site.id === parsed.siteId) || (!parsed.data?.sites && sites.some((site) => site.id === parsed.siteId)))) setSiteState(parsed.siteId);
+        if (Array.isArray(parsed.reviewDrafts)) setReviewDraftsState(parsed.reviewDrafts);
+        if (parsed.lastSupplierId) setLastSupplierState(parsed.lastSupplierId);
       }
     } catch {
       window.localStorage.removeItem(STORAGE_KEY);
@@ -69,8 +91,8 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     if (!ready) return;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, role, siteId }));
-  }, [data, role, siteId, ready]);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, role, siteId, reviewDrafts, lastSupplierId }));
+  }, [data, role, siteId, reviewDrafts, lastSupplierId, ready]);
 
   const setRole = (nextRole: Role) => {
     setRoleState(nextRole);
@@ -80,25 +102,67 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
 
   const setSiteId = (nextSiteId: string) => setSiteState(nextSiteId);
+  const setLastSupplierId = (supplierId: string) => setLastSupplierState(supplierId);
+  const setReviewDrafts = (drafts: UploadReviewDraft[]) => setReviewDraftsState(drafts);
+  const updateReviewDraft = (draft: UploadReviewDraft) => setReviewDraftsState((current) => current.map((item) => item.id === draft.id ? draft : item));
 
   const approveDocument = (id: string) => {
+    if (!can(role, "approve")) return;
     setData((current) => {
       const target = current.documents.find((document) => document.id === id);
       if (!target || target.status === "Approved") return current;
-      const documents = current.documents.map((document) => document.id === id ? { ...document, status: "Approved" as const } : document);
+      const actor = current.users.find((user) => user.role === role)?.name ?? "Demo user";
+      const documents = current.documents.map((document) => document.id === id ? {
+        ...document,
+        status: "Approved" as const,
+        auditTrail: [...(document.auditTrail ?? []), { action: "Approved and posted to stock", actor, timestamp: new Date().toISOString() }],
+      } : document);
       const products = current.products.map((product) => {
-        if (product.stock[target.siteId] === undefined) return product;
+        if (target.type === "Invoice" || product.stock[target.siteId] === undefined) return product;
         const matchedLines = target.lines.filter((line) => line.productId === product.id);
         if (!matchedLines.length) return product;
         const movement = matchedLines.reduce((sum, line) => {
-          if (line.credit || target.type === "Credit note") return sum - line.quantity;
-          return target.type === "Delivery note" ? sum + line.quantity : sum;
+          if (line.credit || target.type === "Credit note") return sum - Math.abs(line.quantity);
+          return sum + Math.abs(line.quantity);
         }, 0);
         if (movement === 0) return product;
         return { ...product, stock: { ...product.stock, [target.siteId]: Math.max(0, product.stock[target.siteId] + movement) } };
       });
       return { ...current, documents, products };
     });
+  };
+
+  const saveReviewDraft = (draft: UploadReviewDraft, approve: boolean) => {
+    if (approve && !can(role, "approve")) return null;
+    if (role === "Bar Supervisor" && draft.document.type !== "Delivery note") return null;
+    const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : ["leeds", "york", "harrogate"];
+    if (!allowedSiteIds.includes(draft.document.siteId)) return null;
+    const timestamp = new Date().toISOString();
+    const actor = data.users.find((user) => user.role === role)?.name ?? "Demo user";
+    const document: CellarDocument = {
+      ...draft.document,
+      uploadedBy: actor,
+      status: approve ? "Approved" : "Uploaded",
+      auditTrail: [...(draft.document.auditTrail ?? []), {
+        action: approve ? "Approved and posted to stock" : "Saved as draft",
+        actor,
+        timestamp,
+      }],
+    };
+    setData((current) => {
+      if (current.documents.some((item) => item.id === document.id)) return current;
+      const products = !approve || document.type === "Invoice" ? current.products : current.products.map((product) => {
+        if (product.stock[document.siteId] === undefined) return product;
+        const movement = document.lines.filter((line) => line.productId === product.id).reduce((sum, line) => {
+          return sum + (line.credit || document.type === "Credit note" ? -Math.abs(line.quantity) : Math.abs(line.quantity));
+        }, 0);
+        if (!movement) return product;
+        return { ...product, stock: { ...product.stock, [document.siteId]: Math.max(0, product.stock[document.siteId] + movement) } };
+      });
+      return { ...current, documents: [document, ...current.documents], products };
+    });
+    setReviewDraftsState((current) => current.filter((item) => item.id !== draft.id));
+    return document.id;
   };
 
   const setDocumentStatus = (id: string, status: DocumentStatus) => {
@@ -146,23 +210,63 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
   const addProduct = (product: Product) => setData((current) => ({ ...current, products: [...current.products, product] }));
   const updateProduct = (product: Product) => setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
+  const addSite = (site: Site, supplierIds: string[]) => {
+    if (role !== "Group Admin" || data.sites.some((item) => item.id === site.id || item.name.trim().toLowerCase() === site.name.trim().toLowerCase())) return false;
+    setData((current) => ({
+      ...current,
+      sites: [...current.sites, { ...site, suppliers: supplierIds.length }],
+      suppliers: current.suppliers.map((supplier) => supplierIds.includes(supplier.id) ? { ...supplier, sites: [...new Set([...supplier.sites, site.id])] } : supplier),
+      products: current.products.map((product) => ({ ...product, stock: { ...product.stock, [site.id]: 0 }, opening: { ...product.opening, [site.id]: 0 } })),
+    }));
+    return true;
+  };
+  const deleteSite = (id: string) => {
+    if (role !== "Group Admin" || data.sites.length <= 1 || !data.sites.some((site) => site.id === id)) return false;
+    setData((current) => ({
+      ...current,
+      sites: current.sites.filter((site) => site.id !== id),
+      suppliers: current.suppliers.map((supplier) => ({ ...supplier, sites: supplier.sites.filter((siteId) => siteId !== id) })),
+      documents: current.documents.filter((document) => document.siteId !== id),
+      counts: current.counts.filter((count) => count.siteId !== id),
+      users: current.users.map((user) => ({ ...user, sites: user.sites.filter((siteId) => siteId !== id) })),
+      products: current.products.map((product) => {
+        const stock = { ...product.stock };
+        const opening = { ...product.opening };
+        delete stock[id];
+        delete opening[id];
+        return { ...product, stock, opening };
+      }),
+    }));
+    setReviewDraftsState((current) => current.filter((draft) => draft.document.siteId !== id));
+    if (siteId === id) setSiteState(DEFAULT_SITE);
+    return true;
+  };
   const inviteUser = (user: TeamMember) => setData((current) => ({ ...current, users: [...current.users, user] }));
   const updateUserRole = (id: string, nextRole: Role) => setData((current) => ({ ...current, users: current.users.map((user) => user.id === id ? { ...user, role: nextRole } : user) }));
   const setThreshold = (threshold: number) => setData((current) => ({ ...current, threshold }));
   const resetDemo = () => {
+    window.localStorage.removeItem(STORAGE_KEY);
     setData(createInitialState());
     setRoleState("Group Admin");
     setSiteState(DEFAULT_SITE);
+    setReviewDraftsState([]);
+    setLastSupplierState("greene-king");
   };
 
   const value = useMemo<CellarBookContextValue>(() => ({
     data,
     role,
     siteId,
+    reviewDrafts,
+    lastSupplierId,
     ready,
     canDo: (action) => can(role, action),
     setRole,
     setSiteId,
+    setLastSupplierId,
+    setReviewDrafts,
+    updateReviewDraft,
+    saveReviewDraft,
     approveDocument,
     setDocumentStatus,
     updateDocument,
@@ -174,11 +278,13 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     completeCount,
     addProduct,
     updateProduct,
+    addSite,
+    deleteSite,
     inviteUser,
     updateUserRole,
     setThreshold,
     resetDemo,
-  }), [data, role, siteId, ready]);
+  }), [data, role, siteId, reviewDrafts, lastSupplierId, ready]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

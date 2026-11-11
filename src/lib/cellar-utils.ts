@@ -1,4 +1,4 @@
-import type { CellarDocument, DocumentStatus, Product } from "@/lib/cellar-data";
+import type { CellarDocument, DocumentStatus, Product, Site } from "@/lib/cellar-data";
 import { sites, suppliers } from "@/lib/cellar-data";
 
 export const currency = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2 });
@@ -15,8 +15,8 @@ export function supplierName(id: string) {
   return suppliers.find((supplier) => supplier.id === id)?.name ?? "Unknown supplier";
 }
 
-export function siteName(id: string) {
-  return sites.find((site) => site.id === id)?.name ?? "Unknown site";
+export function siteName(id: string, availableSites: Site[] = sites) {
+  return availableSites.find((site) => site.id === id)?.name ?? "Unknown site";
 }
 
 export function documentLinesTotal(document: CellarDocument) {

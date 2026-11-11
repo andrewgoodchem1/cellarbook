@@ -6,13 +6,16 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { sites, suppliers, type Supplier } from "@/lib/cellar-data";
-import { dateLabel, money, siteName } from "@/lib/cellar-utils";
+import type { Supplier } from "@/lib/cellar-data";
+import { dateLabel, money, siteName as getSeedSiteName } from "@/lib/cellar-utils";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
 import Link from "next/link";
 
 export default function SuppliersView() {
   const { data, role, siteId, canDo } = useCellarBook();
+  const sites = data.sites;
+  const suppliers = data.suppliers;
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
   const [query, setQuery] = useState("");
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
   const showPrices = canDo("view-prices");

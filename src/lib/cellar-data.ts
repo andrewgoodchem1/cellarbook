@@ -53,6 +53,12 @@ export interface DocumentLine {
   credit: boolean;
 }
 
+export interface DocumentAuditEntry {
+  action: string;
+  actor: string;
+  timestamp: string;
+}
+
 export interface CellarDocument {
   id: string;
   date: string;
@@ -61,6 +67,7 @@ export interface CellarDocument {
   supplierId: string;
   number: string;
   siteId: string;
+  accountNumber?: string;
   uploadedBy: string;
   status: DocumentStatus;
   lines: DocumentLine[];
@@ -68,6 +75,13 @@ export interface CellarDocument {
   vat: number;
   total: number;
   comments: string[];
+  auditTrail?: DocumentAuditEntry[];
+}
+
+export interface UploadReviewDraft {
+  id: string;
+  filename: string;
+  document: CellarDocument;
 }
 
 export interface TeamMember {
@@ -92,6 +106,8 @@ export interface StockCount {
 }
 
 export interface CellarState {
+  sites: Site[];
+  suppliers: Supplier[];
   documents: CellarDocument[];
   products: Product[];
   counts: StockCount[];
@@ -220,6 +236,8 @@ export const seedCounts: StockCount[] = [
 
 export function createInitialState(): CellarState {
   return {
+    sites: sites.map((site) => ({ ...site })),
+    suppliers: suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
     documents: seedDocuments,
     products: seedProducts,
     counts: seedCounts,

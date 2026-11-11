@@ -8,14 +8,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { sites, type StockCategory, type StockCount } from "@/lib/cellar-data";
-import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
+import type { StockCategory, StockCount } from "@/lib/cellar-data";
+import { dateLabel, downloadCsv, money, siteName as getSeedSiteName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
 
 export default function StockTakeView() {
   const { data, siteId, role, canDo, addCount, updateCount, completeCount } = useCellarBook();
+  const sites = data.sites;
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
   const [activeId, setActiveId] = useState(data.counts[0]?.id ?? "");
   const [createOpen, setCreateOpen] = useState(false);
   const [countType, setCountType] = useState<"Full" | "Spot">("Full");

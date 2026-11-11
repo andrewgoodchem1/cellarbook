@@ -9,14 +9,16 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { sites, type Product, type StockCategory } from "@/lib/cellar-data";
-import { dateLabel, downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
+import type { Product, StockCategory } from "@/lib/cellar-data";
+import { dateLabel, downloadCsv, money, siteName as getSeedSiteName, supplierName } from "@/lib/cellar-utils";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
 
 const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
 
 export default function StockLedgerView() {
   const { data, siteId, role, canDo } = useCellarBook();
+  const sites = data.sites;
+  const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? getSeedSiteName(id);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
