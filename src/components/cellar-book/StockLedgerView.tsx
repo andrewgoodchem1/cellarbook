@@ -29,17 +29,22 @@ export default function StockLedgerView() {
     return (category === "all" || product.category === category) && `${product.name} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
   }), [data.products, category, query]);
   const selectedMovements = selectedProduct ? data.documents.flatMap((document) => {
-    if (!activeSiteIds.includes(document.siteId)) return [];
+    if (!activeSiteIds.includes(document.siteId) || document.status !== "Approved" || document.type === "Invoice") return [];
     const lines = document.lines.filter((line) => line.productId === selectedProduct.id);
     if (!lines.length) return [];
-    return [{ document, quantity: lines.reduce((sum, line) => sum + line.quantity, 0), value: lines.reduce((sum, line) => sum + line.lineTotal, 0) }];
+    return [{
+      document,
+      quantity: lines.reduce((sum, line) => sum + (document.type === "Credit note" || line.credit ? -Math.abs(line.quantity) : Math.abs(line.quantity)), 0),
+      value: lines.reduce((sum, line) => sum + (document.type === "Credit note" || line.credit ? -Math.abs(line.lineTotal) : Math.abs(line.lineTotal)), 0),
+    }];
   }).sort((a, b) => b.document.date.localeCompare(a.document.date)) : [];
 
   const metrics = (product: Product) => {
     const opening = activeSiteIds.reduce((sum, id) => sum + (product.opening[id] ?? 0), 0);
     const closing = activeSiteIds.reduce((sum, id) => sum + (product.stock[id] ?? 0), 0);
-    const deliveries = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && document.status === "Approved" && document.type === "Delivery note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id).reduce((lineSum, line) => lineSum + line.quantity, 0), 0);
-    const credits = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && document.status === "Approved" && document.type === "Credit note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id).reduce((lineSum, line) => lineSum + line.quantity, 0), 0);
+    const approved = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && document.status === "Approved");
+    const deliveries = approved.filter((document) => document.type === "Delivery note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id && !line.credit).reduce((lineSum, line) => lineSum + Math.abs(line.quantity), 0), 0);
+    const credits = approved.filter((document) => document.type === "Credit note" || document.type === "Delivery note").reduce((sum, document) => sum + document.lines.filter((line) => line.productId === product.id && (document.type === "Credit note" || line.credit)).reduce((lineSum, line) => lineSum + Math.abs(line.quantity), 0), 0);
     return { opening, deliveries, credits, closing, usage: Math.max(0, opening + deliveries - credits - closing), value: closing * product.cost };
   };
   const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Product", "Category", "Pack", "Opening", "Deliveries in", "Credits out", "Transfers", "Theoretical usage", "Closing", ...(showPrices ? ["Value"] : [])], ...filteredProducts.map((product) => {

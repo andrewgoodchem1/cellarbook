@@ -81,7 +81,7 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, o
       return;
     }
     const subtotal = field === "subtotal" ? value : document.subtotal;
-    const vat = field === "vat" ? value : document.vat;
+    const vat = field === "vat" ? value : field === "subtotal" ? Number((subtotal * 0.2).toFixed(2)) : document.vat;
     patchDocument({ [field]: value, subtotal, vat, total: Number((subtotal + vat).toFixed(2)) });
   };
 

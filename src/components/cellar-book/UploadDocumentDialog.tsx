@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import type { DocumentType, UploadReviewDraft } from "@/lib/cellar-data";
 import { createReviewDraft } from "@/lib/cellar-upload";
@@ -98,11 +99,17 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
     setFiles((current) => current.filter((file) => file.id !== selected.id));
   };
 
+  const clearFiles = () => {
+    previewUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    previewUrls.current = [];
+    setFiles([]);
+    setScanCards([]);
+  };
+
   const close = (nextOpen: boolean) => {
     if (!nextOpen && scanning) return;
     if (!nextOpen) {
-      setFiles([]);
-      setScanCards([]);
+      clearFiles();
       setType("Delivery note");
     }
     onOpenChange(nextOpen);
@@ -111,6 +118,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const storeAndReview = (drafts: UploadReviewDraft[]) => {
     setLastSupplierId(supplierId);
     setReviewDrafts(drafts);
+    clearFiles();
     onOpenChange(false);
     router.push("/inbox/review");
   };
@@ -170,7 +178,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5"><Label htmlFor="upload-supplier">Supplier</Label><Select value={supplierId} onValueChange={(value) => setSupplierId(value ?? lastSupplierId)}><SelectTrigger id="upload-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
             <div className="space-y-1.5"><Label htmlFor="upload-site">Pub site</Label><Select value={targetSite} onValueChange={(value) => setTargetSite(value ?? targetSite)}><SelectTrigger id="upload-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{selectableSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
-            <div className="space-y-1.5"><Label htmlFor="upload-type">Document type</Label><Select value={type} onValueChange={(value) => { if (value && documentTypes.includes(value as DocumentType)) setType(value as DocumentType); }}><SelectTrigger id="upload-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{documentTypes.map((item) => <SelectItem key={item} value={item} disabled={isSupervisor && item !== "Delivery note"} title={isSupervisor && item !== "Delivery note" ? "Bar Supervisors can upload delivery notes only." : undefined}>{item}{isSupervisor && item !== "Delivery note" ? " · role restricted" : ""}</SelectItem>)}</SelectContent></Select>{isSupervisor && <p className="text-[10px] text-muted-foreground" title="Bar Supervisors can upload delivery notes only.">Bar Supervisors can upload delivery notes only.</p>}</div>
+            <div className="space-y-1.5"><div className="flex items-center gap-1.5"><Label htmlFor="upload-type">Document type</Label>{isSupervisor && <Tooltip><TooltipTrigger render={<button type="button" aria-label="Why other document types are unavailable" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted"><Info size={12} /></button>} /><TooltipContent>Bar Supervisors can upload delivery notes only.</TooltipContent></Tooltip>}</div><Select value={type} onValueChange={(value) => { if (value && documentTypes.includes(value as DocumentType)) setType(value as DocumentType); }}><SelectTrigger id="upload-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{documentTypes.map((item) => <SelectItem key={item} value={item} disabled={isSupervisor && item !== "Delivery note"} title={isSupervisor && item !== "Delivery note" ? "Bar Supervisors can upload delivery notes only." : undefined}>{item}{isSupervisor && item !== "Delivery note" ? " · role restricted" : ""}</SelectItem>)}</SelectContent></Select>{isSupervisor && <p className="text-[10px] text-muted-foreground">Bar Supervisors can upload delivery notes only.</p>}</div>
           </div>
 
           <div onDragOver={(event) => { event.preventDefault(); setDragOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false); }} onDrop={handleDrop} className={`rounded-md border-2 border-dashed px-4 py-7 text-center transition-colors sm:px-7 ${dragOver ? "border-primary bg-accent/50" : "border-border bg-background"}`}>
@@ -186,7 +194,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           </div>
 
           {files.length > 0 && <section aria-label="Selected files" className="space-y-2">
-            <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Selected files <span className="text-muted-foreground">({files.length})</span></h3>{!scanning && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={() => { setFiles([]); setScanCards([]); }}>Clear all</Button>}</div>
+            <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Selected files <span className="text-muted-foreground">({files.length})</span></h3>{!scanning && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={clearFiles}>Clear all</Button>}</div>
             <div className="grid gap-2 sm:grid-cols-2">
               {(scanCards.length ? scanCards : files.map((selected) => ({ id: selected.id, name: selected.file.name, status: "Uploaded" as const, progress: 0 }))).map((card) => {
                 const selected = files.find((file) => file.id === card.id);
