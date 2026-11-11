@@ -1,11 +1,16 @@
 import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
-import type { CellarDocument, Site, Supplier } from "@/lib/cellar-data";
+import type { CellarDocument, Product, Site, StockCount, Supplier } from "@/lib/cellar-data";
+import type { CleaningRecord, WastageRecord } from "@/lib/cellar-operations";
 
 interface CellarReportPdfOptions {
   documents: CellarDocument[];
+  counts: StockCount[];
+  wastage: WastageRecord[];
+  cleaning: CleaningRecord[];
   suppliers: Supplier[];
   sites: Site[];
+  products: Product[];
   fromDate: string;
   toDate: string;
   showPrices: boolean;
@@ -53,13 +58,14 @@ function photoAsJpeg(photo: Blob): Promise<string> {
 }
 
 export async function downloadCellarReportPdf(options: CellarReportPdfOptions): Promise<CellarReportPdfResult> {
-  const { documents, suppliers, sites, fromDate, toDate, showPrices } = options;
+  const { documents, counts, wastage, cleaning, suppliers, sites, products, fromDate, toDate, showPrices } = options;
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
   const contentWidth = pageWidth - pageMargin * 2;
   const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.name]));
   const siteNames = new Map(sites.map((site) => [site.id, site.name]));
+  const productNames = new Map(products.map((product) => [product.id, product.name]));
   let photosIncluded = 0;
   let photosMissing = 0;
 
@@ -69,7 +75,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(8);
     pdf.setTextColor(...green);
-    pdf.text("CELLARBOOK  /  SUPPLIER PAPERWORK", pageMargin, 28);
+    pdf.text("CELLARBOOK  /  CELLAR OPERATIONS", pageMargin, 28);
   };
 
   const drawDocumentTableHeader = (y: number) => {
@@ -109,12 +115,12 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
   pdf.setTextColor(...green);
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(27);
-  pdf.text("Supplier paperwork report", pageMargin, 117);
+  pdf.text("Cellar operations report", pageMargin, 117);
   pdf.setTextColor(...muted);
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(10);
   const rangeText = `${fromDate ? reportDate(fromDate) : "Earliest record"} — ${toDate ? reportDate(toDate) : "Latest record"}`;
-  pdf.text(`Document date range: ${rangeText}`, pageMargin, 141);
+  pdf.text(`Record date range: ${rangeText}`, pageMargin, 141);
 
   const includedSuppliers = [...new Set(documents.map((document) => supplierNames.get(document.supplierId) ?? "Unknown supplier"))].sort((a, b) => a.localeCompare(b));
   const supplierLines = pdf.splitTextToSize(`Suppliers: ${includedSuppliers.join(", ") || "None"}`, contentWidth);
@@ -276,6 +282,113 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     }
   }
 
+  const drawTableSection = (title: string, headers: string[], widths: number[], rows: string[][]) => {
+    const drawSectionHeading = (continued = false) => {
+      pdf.addPage();
+      drawTopRule();
+      pdf.setTextColor(...brass);
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(9);
+      pdf.text("CELLAR RECORDS", pageMargin, 63);
+      pdf.setTextColor(...green);
+      pdf.setFontSize(21);
+      pdf.text(continued ? `${title} · continued` : title, pageMargin, 93);
+      return 119;
+    };
+
+    const drawHeader = (y: number) => {
+      pdf.setFillColor(245, 242, 235);
+      pdf.rect(pageMargin, y - 12, contentWidth, 22, "F");
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(7.5);
+      pdf.setTextColor(...muted);
+      let x = pageMargin;
+      headers.forEach((header, index) => {
+        pdf.text(header, x + 6, y + 2);
+        x += widths[index];
+      });
+      return y + 22;
+    };
+
+    let rowY = drawSectionHeading();
+    if (rows.length === 0) {
+      pdf.setFont("helvetica", "italic");
+      pdf.setFontSize(9);
+      pdf.setTextColor(...muted);
+      pdf.text("No records in this date range.", pageMargin, rowY + 12);
+      return;
+    }
+    rowY = drawHeader(rowY);
+    rows.forEach((row) => {
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8);
+      const cellLines = row.map((cell, index) => pdf.splitTextToSize(cell || "—", widths[index] - 12));
+      const lineCount = Math.max(...cellLines.map((lines) => lines.length));
+      const rowHeight = Math.max(22, lineCount * 10 + 8);
+      if (rowY + rowHeight > pageHeight - 45) rowY = drawHeader(drawSectionHeading(true));
+      pdf.setTextColor(...ink);
+      let x = pageMargin;
+      cellLines.forEach((lines, index) => {
+        pdf.text(lines, x + 6, rowY + 11);
+        x += widths[index];
+      });
+      rowY += rowHeight;
+      pdf.setDrawColor(...rule);
+      pdf.line(pageMargin, rowY - 4, pageWidth - pageMargin, rowY - 4);
+    });
+  };
+
+  const quantity = (value: number) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(value);
+  const stockTakeRows = counts.flatMap((count) => Object.entries(count.quantities).map(([productId, counted]) => {
+    const expected = count.expected[productId] ?? 0;
+    const variance = counted - expected;
+    return [
+      `${siteNames.get(count.siteId) ?? "Unknown pub"} · ${reportDate(count.date)} · ${count.type} (${count.status})`,
+      `${productNames.get(productId) ?? "Removed product"} · ${products.find((product) => product.id === productId)?.category ?? ""}`,
+      quantity(expected),
+      quantity(counted),
+      `${variance > 0 ? "+" : ""}${quantity(variance)}`,
+    ];
+  }));
+  drawTableSection("Stocktake reports", ["PUB · DATE · TYPE", "PRODUCT · CATEGORY", "EXPECTED", "COUNTED", "VARIANCE"], [96, 160, 78, 78, contentWidth - 412], stockTakeRows);
+
+  const wastageRows = wastage.map((record) => [
+    reportDate(record.date),
+    siteNames.get(record.siteId) ?? "Unknown pub",
+    record.itemName || productNames.get(record.productId) || "Unlabelled item",
+    `${quantity(record.quantity)} ${record.unit}`,
+    record.reason,
+    [record.recordedBy, record.notes].filter(Boolean).join(" · "),
+  ]);
+  drawTableSection("Wastage report", ["DATE", "PUB", "ITEM", "QUANTITY", "REASON", "RECORDED BY · NOTES"], [55, 65, 115, 62, 72, contentWidth - 369], wastageRows);
+
+  const configuredPints = (record: CleaningRecord) => sites
+    .find((site) => site.id === record.siteId)
+    ?.draughtLines?.find((line) => line.productId === record.productId)?.cleaningPints;
+  const cleaningRows = cleaning.map((record) => {
+    const linePints = configuredPints(record);
+    const actualPints = record.amountMl === undefined ? null : record.amountMl / 568;
+    const actualDrawOff = record.amountMl === undefined
+      ? "Not recorded"
+      : `${quantity(record.amountMl)} ml · ${quantity(actualPints ?? 0)} pints`;
+    const details = [
+      record.method,
+      record.cleanedBy ? `Cleaned by ${record.cleanedBy}` : "",
+      record.checkedBy ? `Checked by ${record.checkedBy}` : "",
+      record.nextDueDate ? `Next due ${reportDate(record.nextDueDate)}` : "",
+      record.notes,
+    ].filter(Boolean).join(" · ");
+    return [
+      `${reportDate(record.date)} · ${record.time}`,
+      siteNames.get(record.siteId) ?? "Unknown pub",
+      record.lineName || productNames.get(record.productId) || "Draught line",
+      linePints === undefined ? "Not set" : `${quantity(linePints)} pints / clean`,
+      actualDrawOff,
+      details,
+    ];
+  });
+  drawTableSection("Line-cleaning report", ["DATE · TIME", "PUB", "BEER LINE", "SET PER CLEAN", "DRAW-OFF", "METHOD · STAFF · NOTES"], [58, 56, 78, 80, 92, contentWidth - 364], cleaningRows);
+
   for (let page = 1; page <= pdf.getNumberOfPages(); page += 1) {
     pdf.setPage(page);
     pdf.setDrawColor(...rule);
@@ -283,11 +396,11 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     pdf.setFont("helvetica", "normal");
     pdf.setFontSize(8);
     pdf.setTextColor(...muted);
-    pdf.text("CellarBook · Generated from recorded supplier paperwork", pageMargin, pageHeight - 18);
+    pdf.text("CellarBook · Combined cellar records", pageMargin, pageHeight - 18);
     pdf.text(`Page ${page} of ${pdf.getNumberOfPages()}`, pageWidth - pageMargin, pageHeight - 18, { align: "right" });
   }
 
   const fileRange = `${fromDate || "all-dates"}-to-${toDate || "all-dates"}`;
-  pdf.save(`cellarbook-paperwork-${fileRange}.pdf`);
+  pdf.save(`cellarbook-operations-${fileRange}.pdf`);
   return { photosIncluded, photosMissing };
 }

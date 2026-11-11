@@ -54,7 +54,7 @@ export default function DraughtSetupDialog({ site, onClose }: DraughtSetupDialog
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="font-heading text-2xl">Draught stock at {site.name}</DialogTitle>
-          <DialogDescription>Choose the beers and ciders on tap. Each line starts at 3 pints per clean; 1 pint is recorded as 568 ml.</DialogDescription>
+          <DialogDescription>Choose the beers and ciders on tap, then set how many pints each line draws off per clean. New lines start at 3 pints; each pint is calculated as 568 ml.</DialogDescription>
         </DialogHeader>
         {draughtProducts.length ? (
           <div className="max-h-[55vh] space-y-2 overflow-y-auto pr-1">
@@ -67,7 +67,7 @@ export default function DraughtSetupDialog({ site, onClose }: DraughtSetupDialog
                     <p className="truncate text-sm font-medium">{product.name}</p>
                     <p className="truncate text-xs text-muted-foreground">{product.pack}</p>
                   </div>
-                  {selected && <div className="w-24 shrink-0 space-y-1"><Label htmlFor={`clean-pints-${product.id}`} className="text-[10px]">Pints per clean</Label><Input id={`clean-pints-${product.id}`} type="number" min="0.1" step="0.1" value={cleaningPints[product.id]} onChange={(event) => setCleaningPints((current) => ({ ...current, [product.id]: event.target.value }))} /></div>}
+                  {selected && <div className="w-24 shrink-0 space-y-1"><Label htmlFor={`clean-pints-${product.id}`} className="text-[10px]">Pints drawn off</Label><Input id={`clean-pints-${product.id}`} type="number" min="0.1" step="0.1" value={cleaningPints[product.id]} onChange={(event) => setCleaningPints((current) => ({ ...current, [product.id]: event.target.value }))} /></div>}
                 </div>
               );
             })}

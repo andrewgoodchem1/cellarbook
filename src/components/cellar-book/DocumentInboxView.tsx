@@ -16,6 +16,7 @@ import UploadDocumentDialog from "@/components/cellar-book/UploadDocumentDialog"
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import type { DocumentType } from "@/lib/cellar-data";
 import { downloadCellarReportPdf } from "@/lib/cellar-report-pdf";
+import { readCellarOperations } from "@/lib/cellar-operations";
 import { dateLabel, downloadCsv, money, siteName as getSeedSiteName, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -91,6 +92,7 @@ export default function DocumentInboxView() {
   }).sort((a, b) => b.date.localeCompare(a.date)), [data.documents, activeSiteIds, siteFilter, supplierFilter, statusFilter, fromDate, toDate, activeTab, query]);
 
   const reviewCount = data.documents.filter((document) => activeSiteIds.includes(document.siteId) && ["Uploaded", "Needs review"].includes(document.status)).length;
+  const reportSiteIds = siteFilter !== "all" && activeSiteIds.includes(siteFilter) ? [siteFilter] : activeSiteIds;
   const toggleSelected = (id: string, checked: boolean) => setSelectedIds((current) => checked ? [...new Set([...current, id])] : current.filter((item) => item !== id));
   const selectAll = (checked: boolean) => setSelectedIds(checked ? filtered.filter((document) => document.status === "Needs review").map((document) => document.id) : []);
   const bulkApprove = () => {
@@ -101,14 +103,22 @@ export default function DocumentInboxView() {
   };
   const exportList = () => downloadCsv("cellarbook-inbox.csv", [["Date", "Type", "Supplier", "Document number", "Site", "Lines", ...(showPrices ? ["Total"] : ["Quantity"]), "Status", "Uploaded by"], ...filtered.map((document) => [dateLabel(document.date), document.type, supplierName(document.supplierId), document.number, siteName(document.siteId), document.lines.length, ...(showPrices ? [document.total.toFixed(2)] : [document.lines.reduce((sum, line) => sum + line.quantity, 0)]), document.status, document.uploadedBy])]);
   const exportPdf = async () => {
-    if (filtered.length === 0 || isExporting) return;
+    if (isExporting) return;
     setIsExporting(true);
     try {
-      const result = await downloadCellarReportPdf({ documents: filtered, suppliers, sites, fromDate, toDate, showPrices });
+      const counts = data.counts.filter((count) => reportSiteIds.includes(count.siteId) && (!fromDate || count.date >= fromDate) && (!toDate || count.date <= toDate));
+      const operations = readCellarOperations();
+      const wastage = operations.wastage.filter((record) => reportSiteIds.includes(record.siteId) && (!fromDate || record.date >= fromDate) && (!toDate || record.date <= toDate));
+      const cleaning = operations.cleaning.filter((record) => reportSiteIds.includes(record.siteId) && (!fromDate || record.date >= fromDate) && (!toDate || record.date <= toDate));
+      if (filtered.length + counts.length + wastage.length + cleaning.length === 0) {
+        toast.info("No matching cellar records", { description: "Adjust the date or pub filters, then try again." });
+        return;
+      }
+      const result = await downloadCellarReportPdf({ documents: filtered, counts, wastage, cleaning, suppliers, sites, products: data.products, fromDate, toDate, showPrices });
       const photoSummary = result.photosMissing > 0
         ? `${result.photosIncluded} photos attached; ${result.photosMissing} saved photo${result.photosMissing === 1 ? " is" : "s are"} unavailable.`
         : `${result.photosIncluded} photo${result.photosIncluded === 1 ? "" : "s"} attached.`;
-      toast.success("Combined PDF downloaded", { description: `${filtered.length} documents included. ${photoSummary}` });
+      toast.success("Combined PDF downloaded", { description: `${filtered.length} documents, ${counts.length} stocktakes, ${wastage.length} wastage entries and ${cleaning.length} line cleans. ${photoSummary}` });
     } catch {
       toast.error("The PDF couldn’t be prepared", { description: "Try again after checking that the matching paperwork is still available." });
     } finally {
@@ -140,7 +150,7 @@ export default function DocumentInboxView() {
         <div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Supplier paperwork</p><p className="mt-1 max-w-[62ch] text-sm leading-6 text-muted-foreground">Every delivery, credit and invoice in one place. Match the lines, check the figures, then post the movement to the right pub.</p></div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="h-9 gap-2" onClick={exportList}><ArrowDownToLine size={15} /> Export CSV</Button>
-          <Button variant="outline" className="h-9 gap-2" onClick={exportPdf} disabled={filtered.length === 0 || isExporting}><ArrowDownToLine size={15} /> {isExporting ? "Preparing PDF…" : "Download PDF"}</Button>
+          <Button variant="outline" className="h-9 gap-2" onClick={exportPdf} disabled={isExporting}><ArrowDownToLine size={15} /> {isExporting ? "Preparing PDF…" : "Download combined report"}</Button>
           {canUpload && <Button className="h-9 gap-2" onClick={() => setUploadOpen(true)}><FilePlus2 size={15} /> Upload documents</Button>}
         </div>
       </section>

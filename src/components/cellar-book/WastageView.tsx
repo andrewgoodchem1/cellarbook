@@ -12,53 +12,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { money, siteName } from "@/lib/cellar-utils";
 import type { Product } from "@/lib/cellar-data";
+import { CELLAR_OPERATIONS_STORAGE_KEY, EMPTY_OPERATIONS_STORE, readCellarOperations, type CleaningRecord, type OperationsStore, type WastageReason, type WastageRecord } from "@/lib/cellar-operations";
 import { toast } from "sonner";
 
 type Period = "day" | "week" | "month";
 type View = "wastage" | "cleaning";
-type WastageReason = "Spillage" | "Expired" | "Over-pour" | "Breakage" | "Quality" | "Other";
-
-interface WastageRecord {
-  id: string;
-  date: string;
-  siteId: string;
-  productId: string;
-  itemName: string;
-  quantity: number;
-  unit: string;
-  reason: WastageReason;
-  recordedBy: string;
-  notes: string;
-}
-
-interface CleaningRecord {
-  id: string;
-  date: string;
-  time: string;
-  siteId: string;
-  productId: string;
-  lineName: string;
-  amountMl?: number;
-  method: string;
-  cleanedBy: string;
-  checkedBy: string;
-  nextDueDate: string;
-  notes: string;
-}
-
-interface OperationsStore {
-  wastage: WastageRecord[];
-  cleaning: CleaningRecord[];
-}
-
-const STORAGE_KEY = "cellarbook-operations-v1";
 const periods: { id: Period; label: string }[] = [
   { id: "day", label: "Daily" },
   { id: "week", label: "Weekly" },
   { id: "month", label: "Monthly" },
 ];
 const reasons: WastageReason[] = ["Spillage", "Expired", "Over-pour", "Breakage", "Quality", "Other"];
-const EMPTY_STORE: OperationsStore = { wastage: [], cleaning: [] };
 
 function dateKey(date: Date) {
   const year = date.getFullYear();
@@ -136,7 +100,7 @@ export default function WastageView() {
   const [period, setPeriod] = useState<Period>("day");
   const [today, setToday] = useState("");
   const [timeNow, setTimeNow] = useState("");
-  const [store, setStore] = useState<OperationsStore>(EMPTY_STORE);
+  const [store, setStore] = useState<OperationsStore>(EMPTY_OPERATIONS_STORE);
   const [storeReady, setStoreReady] = useState(false);
   const [wastageOpen, setWastageOpen] = useState(false);
   const [cleaningOpen, setCleaningOpen] = useState(false);
@@ -147,23 +111,12 @@ export default function WastageView() {
     const now = new Date();
     setToday(dateKey(now));
     setTimeNow(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`);
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<OperationsStore>;
-        setStore({
-          wastage: Array.isArray(parsed.wastage) ? parsed.wastage : [],
-          cleaning: Array.isArray(parsed.cleaning) ? parsed.cleaning : [],
-        });
-      }
-    } catch {
-      setStore(EMPTY_STORE);
-    }
+    setStore(readCellarOperations());
     setStoreReady(true);
   }, []);
 
   useEffect(() => {
-    if (storeReady) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    if (storeReady) window.localStorage.setItem(CELLAR_OPERATIONS_STORAGE_KEY, JSON.stringify(store));
   }, [store, storeReady]);
 
   useEffect(() => {

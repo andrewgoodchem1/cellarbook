@@ -20,7 +20,7 @@ Role-aware dashboard, document inbox with phone camera and PDF reading for deliv
 
 Per-site stock setup now records each pub’s draught range and the pints drawn off per line clean (3 pints by default). Cleaning entries save ml and pint equivalents; draught and spirits wastage is entered in ml and shown as pints or 700 ml bottle fractions, with catalogue-cost estimates derived from pack volume where available. These settings and records persist with the browser demo and clear on reset.
 
-The document inbox supports selecting multiple suppliers and exports the matching paperwork as one combined PDF with document details, line items, and retained photos from new image uploads. Existing records created before photo retention include their saved details but cannot include their original scans.
+The document inbox supports selecting suppliers and a date range, then exports matching paperwork, stocktakes, wastage entries, and line-cleaning records in one combined PDF with retained document photos. Per-site pints drawn off per line clean are shown alongside calculated millilitres. Existing documents created before photo retention include their saved details but cannot include their original scans.
 
 ## Constraints / must-nots
 Use the CellarBook hospitality palette and typography in DESIGN_SYSTEM.md. Invitation email delivery, authentication and shared server-side persistence are not connected; seeded business data remains a local demo. Keep the role switcher as the access-level demonstration and do not add a login screen unless asked.
