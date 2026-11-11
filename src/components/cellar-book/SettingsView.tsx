@@ -77,11 +77,11 @@ export default function SettingsView() {
                 <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader>
                 <TableBody>{permissions.map((permission) => <TableRow key={permission.action}>
                   <TableCell className="sticky left-0 bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
-                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
+                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || (item === "Bar Supervisor" && permission.action === "view-team")} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
                 </TableRow>)}</TableBody>
               </Table>
             </div>
-            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on so access can always be managed. Bar Supervisors cannot view the team directory unless you enable it here. Changes are saved in this browser preview.</p>
+            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Bar Supervisors can’t view the team directory; Area Managers, Site Managers and Stock Takers can. Only Group Admins can change role permissions. Changes are saved in this browser preview.</p>
           </section>
         </TabsContent>
 

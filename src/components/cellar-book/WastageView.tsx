@@ -45,7 +45,7 @@ function periodStart(period: Period, today: string) {
 }
 
 function emptyWastageForm(siteId: string, today: string) {
-  return { date: today, siteId, productId: "", quantity: "", reason: "Spillage" as WastageReason, recordedBy: "", notes: "" };
+  return { date: today, siteId, lines: [{ productId: "", quantity: "" }], reason: "Spillage" as WastageReason, recordedBy: "", notes: "" };
 }
 
 function emptyCleaningForm(siteId: string, today: string, time: string) {
@@ -172,12 +172,6 @@ export default function WastageView() {
   const estimatedLoss = visibleWastage.reduce((total, record) => total + wastageValue(record, data.products.find((product) => product.id === record.productId)), 0);
   const canRecord = canDo("record-wastage");
   const canAddProducts = canDo("edit");
-  const selectedWastageProduct = data.products.find((product) => product.id === wastageForm.productId);
-  const measuredByVolume = selectedWastageProduct?.category === "Draught" || selectedWastageProduct?.category === "Spirits";
-  const quantityMl = Number(wastageForm.quantity);
-  const volumePreview = selectedWastageProduct && (selectedWastageProduct.category === "Draught" || selectedWastageProduct.category === "Spirits") && quantityMl > 0
-    ? `${compactNumber(quantityMl)} ml · ${volumeEquivalent(selectedWastageProduct.category, quantityMl)}`
-    : "";
   const cleaningSiteId = cleaningForm.siteId || (siteId !== "group" ? siteId : "");
   const cleaningSite = data.sites.find((site) => site.id === cleaningSiteId);
   const configuredDraughtLines = (cleaningSite?.draughtLines ?? [])
@@ -188,6 +182,15 @@ export default function WastageView() {
     (data.sites.find((site) => site.id === selectedSiteId)?.draughtLines ?? []).map((line) => [line.productId, String(line.cleaningPints)]),
   );
 
+  const updateWastageLine = (index: number, field: "productId" | "quantity", value: string) => {
+    setWastageForm((current) => ({
+      ...current,
+      lines: current.lines.map((line, lineIndex) => lineIndex === index
+        ? { ...line, [field]: value, ...(field === "productId" ? { quantity: "" } : {}) }
+        : line),
+    }));
+  };
+
   const openCleaningDialog = () => {
     const selectedSiteId = cleaningForm.siteId || (siteId !== "group" ? siteId : "");
     setCleaningForm((current) => ({ ...current, siteId: selectedSiteId, linePints: linePintsForSite(selectedSiteId) }));
@@ -195,30 +198,38 @@ export default function WastageView() {
   };
 
   const addWastage = () => {
-    const product = data.products.find((item) => item.id === wastageForm.productId);
     const chosenSiteId = wastageForm.siteId || (siteId !== "group" ? siteId : "");
-    const enteredQuantity = Number(wastageForm.quantity);
-    const quantity = measuredByVolume ? Math.round(enteredQuantity) : enteredQuantity;
-    if (!product || !chosenSiteId || !wastageForm.date || !Number.isFinite(quantity) || quantity <= 0 || !wastageForm.recordedBy.trim()) {
-      toast.error("Add a pub, item, quantity, date and name before saving.");
+    if (!chosenSiteId || !wastageForm.date || !wastageForm.recordedBy.trim()) {
+      toast.error("Add a pub, date and name before saving.");
       return;
     }
-    const record: WastageRecord = {
-      id: crypto.randomUUID(),
-      date: wastageForm.date,
-      siteId: chosenSiteId,
-      productId: product.id,
-      itemName: product.name,
-      quantity,
-      unit: measuredByVolume ? "ml" : product.unit,
-      reason: wastageForm.reason,
-      recordedBy: wastageForm.recordedBy.trim(),
-      notes: wastageForm.notes.trim(),
-    };
-    setStore((current) => ({ ...current, wastage: [record, ...current.wastage] }));
+    const records: WastageRecord[] = [];
+    for (const line of wastageForm.lines) {
+      const product = data.products.find((item) => item.id === line.productId && !item.archived);
+      const enteredQuantity = Number(line.quantity);
+      const measuredByVolume = product?.category === "Draught" || product?.category === "Spirits";
+      const quantity = measuredByVolume ? Math.round(enteredQuantity) : enteredQuantity;
+      if (!product || !Number.isFinite(quantity) || quantity <= 0) {
+        toast.error("Choose an item and enter a positive quantity for every row.");
+        return;
+      }
+      records.push({
+        id: crypto.randomUUID(),
+        date: wastageForm.date,
+        siteId: chosenSiteId,
+        productId: product.id,
+        itemName: product.name,
+        quantity,
+        unit: measuredByVolume ? "ml" : product.unit,
+        reason: wastageForm.reason,
+        recordedBy: wastageForm.recordedBy.trim(),
+        notes: wastageForm.notes.trim(),
+      });
+    }
+    setStore((current) => ({ ...current, wastage: [...records, ...current.wastage] }));
     setWastageOpen(false);
     setWastageForm(emptyWastageForm(siteId === "group" ? "" : siteId, today));
-    toast.success("Wastage entry saved in this browser.");
+    toast.success(`${records.length} wastage ${records.length === 1 ? "item" : "items"} saved together.`);
   };
 
   const addCleaning = () => {
@@ -377,10 +388,10 @@ export default function WastageView() {
       {canAddProducts && <p className="text-xs leading-5 text-muted-foreground">Need to record a cocktail mix or another house item? <Link href="/products" className="font-semibold text-primary underline underline-offset-4">Add it to the stock catalogue</Link>, then select it in a wastage entry.</p>}
 
       <Dialog open={wastageOpen} onOpenChange={setWastageOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="font-heading text-2xl">Record wastage</DialogTitle>
-            <DialogDescription>Draught and spirits are recorded in ml; draught converts to pints and spirits to 700 ml bottles.</DialogDescription>
+            <DialogTitle className="font-heading text-2xl">Record daily wastage</DialogTitle>
+            <DialogDescription>Add every affected item, then save them together with the same pub, date and reason. Draught and spirits are recorded in ml.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2">
@@ -390,19 +401,40 @@ export default function WastageView() {
                 <SelectContent>{siteId === "group" && <SelectItem value="choose-site">Choose a pub</SelectItem>}{visibleSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name} · {site.town}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="wastage-product">Stock item</Label>
-              <Select value={wastageForm.productId || "choose-item"} onValueChange={(value) => value && setWastageForm({ ...wastageForm, productId: value === "choose-item" ? "" : value, quantity: "" })}>
-                <SelectTrigger id="wastage-product" className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
-                <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem>{data.products.filter((product) => !product.archived).map((product) => <SelectItem key={product.id} value={product.id}>{product.name} · {product.category === "Draught" || product.category === "Spirits" ? product.category : `per ${product.unit}`}</SelectItem>)}</SelectContent>
-              </Select>
+            <section className="space-y-2 sm:col-span-2" aria-label="Wastage items">
+              <div className="flex items-center justify-between gap-3">
+                <div><Label>Stock items</Label><p className="mt-0.5 text-xs text-muted-foreground">Add a separate quantity for each item.</p></div>
+                <Button type="button" variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => setWastageForm((current) => ({ ...current, lines: [...current.lines, { productId: "", quantity: "" }] }))}><Plus size={14} /> Add item</Button>
+              </div>
+              <div className="space-y-2">
+                {wastageForm.lines.map((line, index) => {
+                  const product = data.products.find((item) => item.id === line.productId);
+                  const measuredByVolume = product?.category === "Draught" || product?.category === "Spirits";
+                  const quantity = Number(line.quantity);
+                  const volumePreview = product && measuredByVolume && quantity > 0
+                    ? `${compactNumber(Math.round(quantity))} ml · ${volumeEquivalent(product.category, Math.round(quantity))}`
+                    : "";
+                  return (
+                    <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
+                      <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor={`wastage-product-${index}`}>Stock item {index + 1}</Label>
+                        <Select value={line.productId || "choose-item"} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
+                          <SelectTrigger id={`wastage-product-${index}`} className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
+                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem>{data.products.filter((item) => !item.archived).map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {item.category === "Draught" || item.category === "Spirits" ? item.category : `per ${item.unit}`}</SelectItem>)}</SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor={`wastage-quantity-${index}`}>{measuredByVolume ? "Quantity (ml)" : `Quantity (${product?.unit ?? "stock units"})`}</Label>
+                        <Input id={`wastage-quantity-${index}`} type="number" min={measuredByVolume ? "1" : "0.01"} step={measuredByVolume ? "1" : "0.01"} value={line.quantity} onChange={(event) => updateWastageLine(index, "quantity", event.target.value)} placeholder={measuredByVolume ? "e.g. 50" : "e.g. 0.5"} />
+                        {measuredByVolume && <p className="text-xs text-muted-foreground">{volumePreview || (product?.category === "Draught" ? "568 ml is 1 pint." : "50 ml is 1/14 of a 700 ml bottle.")}</p>}
+                      </div>
+                      <Button type="button" variant="ghost" size="sm" className="justify-self-start sm:mb-0.5" disabled={wastageForm.lines.length === 1} onClick={() => setWastageForm((current) => ({ ...current, lines: current.lines.filter((_, lineIndex) => lineIndex !== index) }))}>Remove</Button>
+                    </div>
+                  );
+                })}
+              </div>
               {data.products.every((product) => product.archived) && <p className="text-xs text-muted-foreground">Add or restore stock items in the catalogue first.</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="wastage-quantity">{measuredByVolume ? "Quantity (ml)" : `Quantity (${selectedWastageProduct?.unit ?? "stock units"})`}</Label>
-              <Input id="wastage-quantity" type="number" min={measuredByVolume ? "1" : "0.01"} step={measuredByVolume ? "1" : "0.01"} value={wastageForm.quantity} onChange={(event) => setWastageForm({ ...wastageForm, quantity: event.target.value })} placeholder={measuredByVolume ? "e.g. 50" : "e.g. 0.5"} />
-              {measuredByVolume && <p className="text-xs text-muted-foreground">{volumePreview || (selectedWastageProduct?.category === "Draught" ? "568 ml is 1 pint." : "50 ml is 1/14 of a 700 ml bottle.")}</p>}
-            </div>
+            </section>
             <div className="space-y-1.5">
               <Label htmlFor="wastage-reason">Reason</Label>
               <Select value={wastageForm.reason} onValueChange={(value) => value && setWastageForm({ ...wastageForm, reason: value as WastageReason })}><SelectTrigger id="wastage-reason" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{reasons.map((reason) => <SelectItem key={reason} value={reason}>{reason}</SelectItem>)}</SelectContent></Select>
@@ -411,7 +443,7 @@ export default function WastageView() {
             <div className="space-y-1.5"><Label htmlFor="wastage-by">Recorded by</Label><Input id="wastage-by" value={wastageForm.recordedBy} onChange={(event) => setWastageForm({ ...wastageForm, recordedBy: event.target.value })} placeholder="Staff name" /></div>
             <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="wastage-notes">Notes <span className="font-normal text-muted-foreground">(optional)</span></Label><Textarea id="wastage-notes" value={wastageForm.notes} onChange={(event) => setWastageForm({ ...wastageForm, notes: event.target.value })} placeholder="Add a short note if useful" rows={3} /></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setWastageOpen(false)}>Cancel</Button><Button onClick={addWastage}>Save wastage</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setWastageOpen(false)}>Cancel</Button><Button onClick={addWastage}>Save all wastage</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

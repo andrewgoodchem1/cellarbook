@@ -12,16 +12,16 @@ export const salesWeeks = [
 ];
 
 export const productYields: Record<string, number> = {
-  moretti: 88,
+  moretti: 52,
   guinness: 88,
   landlord: 72,
-  aspall: 88,
+  aspall: 52,
   coke: 24,
   tonic: 24,
-  smirnoff: 168,
-  hendricks: 28,
-  rioja: 36,
-  "white-wine": 6,
+  smirnoff: 84,
+  hendricks: 14,
+  rioja: 27,
+  "white-wine": 4,
   crisps: 48,
   milk: 12,
   chips: 80,
@@ -46,28 +46,31 @@ const portionsPerProduct: Record<string, number> = {
 };
 
 const sellingPrices: Record<string, number> = {
-  moretti: 5.5,
+  moretti: 6.25,
   guinness: 5.3,
   landlord: 5.1,
-  aspall: 5.2,
+  aspall: 5.5,
   coke: 2.6,
   tonic: 2.8,
-  smirnoff: 4.5,
-  hendricks: 4.9,
+  smirnoff: 3.9,
+  hendricks: 7.8,
   rioja: 5.8,
   "white-wine": 5.4,
   crisps: 1.9,
   milk: 2.8,
   chips: 5.5,
-  napkins: 0,
+  napkins: 0.05,
 };
 
 const weeklyFactors = [1, 1.04, 0.97, 0.84, 1.08, 1.02, 0.94, 1.05];
+const weeklyCategoryFactors: Record<number, Partial<Record<Product["category"], number>>> = {
+  6: { Food: 2.1 },
+};
 
 const siteCategoryFactors: Record<string, Record<string, number>> = {
-  leeds: { Draught: 1.2, Spirits: 1.08, Wine: 0.94, "Soft Drinks": 1.08, Food: 0.88, Consumables: 0.92 },
-  york: { Draught: 0.9, Spirits: 0.88, Wine: 0.96, "Soft Drinks": 0.92, Food: 0.94, Consumables: 0.94 },
-  harrogate: { Draught: 0.78, Spirits: 0.94, Wine: 1.02, "Soft Drinks": 1.06, Food: 1.5, Consumables: 1.22 },
+  leeds: { Draught: 1.1, Spirits: 1.5, Wine: 1.25, "Soft Drinks": 0.8, Food: 0.65, Consumables: 0.8 },
+  york: { Draught: 1.5, Spirits: 0.65, Wine: 0.7, "Soft Drinks": 1.2, Food: 0.95, Consumables: 1 },
+  harrogate: { Draught: 0.75, Spirits: 0.8, Wine: 1.1, "Soft Drinks": 1.5, Food: 1.5, Consumables: 1.2 },
 };
 
 function round(value: number, places = 4) {
@@ -123,11 +126,13 @@ export function seedWeeklyProductSales(products: Product[], sites: Site[], docum
       let previousClosing = startStock;
 
       salesWeeks.forEach((weekStart, weekIndex) => {
-        const unitsSold = Math.max(0, Math.round(basePortions * categoryFactor * weeklyFactors[weekIndex]));
+        const weekCategoryFactor = weeklyCategoryFactors[weekIndex]?.[product.category] ?? 1;
+        const unitsSold = Math.max(0, Math.round(basePortions * categoryFactor * weeklyFactors[weekIndex] * weekCategoryFactor));
         const netSales = round(unitsSold * sellingPrice, 2);
         const theoreticalUsage = unitsSold / yieldPerUnit;
         const varianceUnits = netSales > 0 ? (netSales * varianceRate) / product.cost : 0;
         const actualUsage = theoreticalUsage + varianceUnits;
+        const catalogueCost = product.id === "moretti" && weekIndex < 5 ? round(product.cost / 1.068, 2) : product.cost;
         const closingStock = round(startStock + ((targetClosingStock - startStock) * (weekIndex + 1)) / salesWeeks.length);
         const creditsOut = round(creditMovements.get(`${weekStart}:${site.id}:${product.id}`) ?? 0);
         const transfers = 0;
@@ -139,6 +144,7 @@ export function seedWeeklyProductSales(products: Product[], sites: Site[], docum
           productId: product.id,
           unitsSold,
           netSales,
+          catalogueCost,
           openingStock: round(previousClosing),
           deliveriesIn,
           creditsOut,

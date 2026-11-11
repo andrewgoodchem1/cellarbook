@@ -143,6 +143,7 @@ export interface WeeklyProductSale {
   productId: string;
   unitsSold: number;
   netSales: number;
+  catalogueCost?: number;
   openingStock: number;
   deliveriesIn: number;
   creditsOut: number;
@@ -159,6 +160,7 @@ export interface CellarState {
   counts: StockCount[];
   transfers: StockTransfer[];
   weeklySales: WeeklyProductSale[];
+  demoMetricsVersion?: number;
   users: TeamMember[];
   threshold: number;
 }
@@ -207,7 +209,7 @@ export const sites: Site[] = [
 
 export const suppliers: Supplier[] = [
   { id: "greene-king", name: "Greene King", accountNumber: "GK-48219", categories: ["Draught"], sites: ["leeds", "york", "harrogate"], spend: 12840.5, lastDelivery: "2026-11-09" },
-  { id: "carlsberg", name: "Carlsberg Britvic", accountNumber: "CB-77305", categories: ["Draught", "Soft Drinks"], sites: ["leeds", "york", "harrogate"], spend: 9462.2, lastDelivery: "2026-11-08", alert: "Birra Moretti up 4.8%" },
+  { id: "carlsberg", name: "Carlsberg Britvic", accountNumber: "CB-77305", categories: ["Draught", "Soft Drinks"], sites: ["leeds", "york", "harrogate"], spend: 9462.2, lastDelivery: "2026-11-08", alert: "Birra Moretti up 6.8%" },
   { id: "matthew-clark", name: "Matthew Clark", accountNumber: "MC-31864", categories: ["Spirits", "Wine"], sites: ["leeds", "york", "harrogate"], spend: 7835.74, lastDelivery: "2026-11-06" },
   { id: "booker", name: "Booker", accountNumber: "BK-10982", categories: ["Food", "Soft Drinks", "Consumables"], sites: ["leeds", "york"], spend: 4312.88, lastDelivery: "2026-11-05", alert: "2 unmatched lines" },
   { id: "brakes", name: "Brakes", accountNumber: "BR-55641", categories: ["Food"], sites: ["leeds", "york", "harrogate"], spend: 6210.16, lastDelivery: "2026-11-07" },
@@ -215,19 +217,19 @@ export const suppliers: Supplier[] = [
 ];
 
 export const seedProducts: Product[] = [
-  { id: "moretti", name: "Birra Moretti", category: "Draught", pack: "30L keg", unit: "keg", par: 8, cost: 112.8, supplierId: "carlsberg", stock: { leeds: 11, york: 7, harrogate: 9 }, opening: { leeds: 8, york: 6, harrogate: 7 } },
-  { id: "guinness", name: "Guinness Draught", category: "Draught", pack: "11 gallon keg", unit: "keg", par: 6, cost: 148.5, supplierId: "greene-king", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 6, york: 4, harrogate: 5 } },
-  { id: "landlord", name: "Timothy Taylor Landlord", category: "Draught", pack: "9 gallon cask", unit: "cask", par: 5, cost: 112.4, supplierId: "greene-king", stock: { leeds: 6, york: 8, harrogate: 4 }, opening: { leeds: 5, york: 6, harrogate: 5 } },
-  { id: "aspall", name: "Aspall Cyder", category: "Draught", pack: "30L keg", unit: "keg", par: 4, cost: 98.75, supplierId: "greene-king", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
-  { id: "coke", name: "Coca-Cola", category: "Soft Drinks", pack: "24 × 330ml", unit: "case", par: 10, cost: 18.2, supplierId: "carlsberg", stock: { leeds: 14, york: 11, harrogate: 12 }, opening: { leeds: 12, york: 10, harrogate: 10 } },
-  { id: "tonic", name: "Fever-Tree Tonic", category: "Soft Drinks", pack: "24 × 200ml", unit: "case", par: 6, cost: 21.6, supplierId: "carlsberg", stock: { leeds: 7, york: 5, harrogate: 8 }, opening: { leeds: 5, york: 4, harrogate: 6 } },
+  { id: "moretti", name: "Birra Moretti", category: "Draught", pack: "30L keg", unit: "keg", par: 8, cost: 120.47, supplierId: "carlsberg", stock: { leeds: 11, york: 7, harrogate: 9 }, opening: { leeds: 8, york: 6, harrogate: 7 } },
+  { id: "guinness", name: "Guinness Draught", category: "Draught", pack: "11 gallon keg", unit: "keg", par: 6, cost: 160.99, supplierId: "greene-king", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 6, york: 4, harrogate: 5 } },
+  { id: "landlord", name: "Timothy Taylor Landlord", category: "Draught", pack: "9 gallon cask", unit: "cask", par: 5, cost: 126.68, supplierId: "greene-king", stock: { leeds: 6, york: 8, harrogate: 4 }, opening: { leeds: 5, york: 6, harrogate: 5 } },
+  { id: "aspall", name: "Aspall Cyder", category: "Draught", pack: "30L keg", unit: "keg", par: 4, cost: 98.67, supplierId: "greene-king", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
+  { id: "coke", name: "Coca-Cola", category: "Soft Drinks", pack: "24 × 330ml", unit: "case", par: 10, cost: 24.34, supplierId: "carlsberg", stock: { leeds: 14, york: 11, harrogate: 12 }, opening: { leeds: 12, york: 10, harrogate: 10 } },
+  { id: "tonic", name: "Fever-Tree Tonic", category: "Soft Drinks", pack: "24 × 200ml", unit: "case", par: 6, cost: 24.19, supplierId: "carlsberg", stock: { leeds: 7, york: 5, harrogate: 8 }, opening: { leeds: 5, york: 4, harrogate: 6 } },
   { id: "smirnoff", name: "Smirnoff Vodka", category: "Spirits", pack: "70cl × 6", unit: "case", par: 4, cost: 86.4, supplierId: "matthew-clark", stock: { leeds: 5, york: 3, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
   { id: "hendricks", name: "Hendrick’s Gin", category: "Spirits", pack: "70cl bottle", unit: "bottle", par: 6, cost: 28.95, supplierId: "matthew-clark", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 7, york: 4, harrogate: 6 } },
-  { id: "rioja", name: "Campo Viejo Rioja", category: "Wine", pack: "75cl × 6", unit: "case", par: 4, cost: 47.4, supplierId: "matthew-clark", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
-  { id: "white-wine", name: "House White", category: "Wine", pack: "75cl bottle", unit: "bottle", par: 12, cost: 6.9, supplierId: "matthew-clark", stock: { leeds: 17, york: 13, harrogate: 15 }, opening: { leeds: 14, york: 12, harrogate: 12 } },
-  { id: "crisps", name: "Pub crisps variety", category: "Food", pack: "48 × 25g", unit: "case", par: 3, cost: 25.2, supplierId: "booker", stock: { leeds: 4, york: 3, harrogate: 2 }, opening: { leeds: 3, york: 2, harrogate: 3 } },
-  { id: "milk", name: "Whole milk", category: "Food", pack: "12 × 1L", unit: "case", par: 3, cost: 15.6, supplierId: "paynes", stock: { leeds: 4, york: 2, harrogate: 3 }, opening: { leeds: 3, york: 2, harrogate: 2 } },
-  { id: "chips", name: "Skin-on chips", category: "Food", pack: "4 × 2.5kg", unit: "case", par: 5, cost: 28.8, supplierId: "brakes", stock: { leeds: 7, york: 5, harrogate: 6 }, opening: { leeds: 6, york: 4, harrogate: 4 } },
+  { id: "rioja", name: "Campo Viejo Rioja", category: "Wine", pack: "75cl × 6", unit: "case", par: 4, cost: 46.98, supplierId: "matthew-clark", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
+  { id: "white-wine", name: "House White", category: "Wine", pack: "75cl bottle", unit: "bottle", par: 12, cost: 6.48, supplierId: "matthew-clark", stock: { leeds: 17, york: 13, harrogate: 15 }, opening: { leeds: 14, york: 12, harrogate: 12 } },
+  { id: "crisps", name: "Pub crisps variety", category: "Food", pack: "48 × 25g", unit: "case", par: 3, cost: 28.73, supplierId: "booker", stock: { leeds: 4, york: 3, harrogate: 2 }, opening: { leeds: 3, york: 2, harrogate: 3 } },
+  { id: "milk", name: "Whole milk", category: "Food", pack: "12 × 1L", unit: "case", par: 3, cost: 10.58, supplierId: "paynes", stock: { leeds: 4, york: 2, harrogate: 3 }, opening: { leeds: 3, york: 2, harrogate: 2 } },
+  { id: "chips", name: "Skin-on chips", category: "Food", pack: "4 × 2.5kg", unit: "case", par: 5, cost: 138.6, supplierId: "brakes", stock: { leeds: 7, york: 5, harrogate: 6 }, opening: { leeds: 6, york: 4, harrogate: 4 } },
   { id: "napkins", name: "Recycled bar napkins", category: "Consumables", pack: "2000 pack", unit: "pack", par: 2, cost: 12.5, supplierId: "booker", stock: { leeds: 3, york: 2, harrogate: 3 }, opening: { leeds: 2, york: 2, harrogate: 2 } },
 ];
 
@@ -265,7 +267,11 @@ export const seedDocuments: CellarDocument[] = documentSeeds.map(([date, deliver
   const lines = productIds.map((productId, lineIndex): DocumentLine => {
     const product = productLookup.get(productId);
     const quantity = quantities[(index + lineIndex) % quantities.length];
-    const unitCost = product ? product.cost * ((index === 3 && productId === "moretti") ? 1.068 : 1) : 19.8;
+    const unitCost = product
+      ? productId === "moretti" && date < "2026-10-26"
+        ? product.cost / 1.068
+        : product.cost
+      : 19.8;
     return {
       id: `${number}-${lineIndex + 1}`,
       description: product?.name ?? "Seasonal tonic syrup",
@@ -349,8 +355,52 @@ export function createInitialState(): CellarState {
     counts: seedCounts,
     transfers: [],
     weeklySales: seedWeeklyProductSales(seededProducts, sites, seededDocuments),
+    demoMetricsVersion: 2,
     users: seedUsers,
     threshold: 5,
+  };
+}
+
+export function upgradeDemoMetrics(state: CellarState): CellarState {
+  if ((state.demoMetricsVersion ?? 0) >= 2) return state;
+
+  const legacyCosts: Record<string, number> = {
+    moretti: 112.8,
+    guinness: 148.5,
+    landlord: 112.4,
+    aspall: 98.75,
+    coke: 18.2,
+    tonic: 21.6,
+    smirnoff: 86.4,
+    hendricks: 28.95,
+    rioja: 47.4,
+    "white-wine": 6.9,
+    crisps: 25.2,
+    milk: 15.6,
+    chips: 28.8,
+    napkins: 12.5,
+  };
+  const products = state.products.map((product) => {
+    const legacyCost = legacyCosts[product.id];
+    const currentSeed = seedProducts.find((seed) => seed.id === product.id);
+    return currentSeed && legacyCost !== undefined && product.cost === legacyCost
+      ? { ...product, cost: currentSeed.cost }
+      : product;
+  });
+  const savedSales = Array.isArray(state.weeklySales) ? state.weeklySales : [];
+  const squareSales = new Map(savedSales
+    .filter((row) => row.salesSource === "square-csv")
+    .map((row) => [`${row.weekStart}:${row.siteId}:${row.productId}`, row]));
+  const sitesForSales = Array.isArray(state.sites) ? state.sites : sites;
+  const documentsForSales = Array.isArray(state.documents) ? state.documents : [];
+  const refreshedSales = seedWeeklyProductSales(products, sitesForSales, documentsForSales)
+    .map((row) => squareSales.get(`${row.weekStart}:${row.siteId}:${row.productId}`) ?? row);
+
+  return {
+    ...state,
+    products,
+    weeklySales: refreshedSales,
+    demoMetricsVersion: 2,
   };
 }
 
@@ -362,11 +412,12 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
 
 export function can(role: Role, action: PermissionAction, overrides?: RolePermissionOverrides): boolean {
   if (role === "Group Admin") return true;
+  if (role === "Bar Supervisor" && action === "view-team") return false;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;
   if (action === "record-wastage") return role !== "Stock Taker";
-  if (role === "Area Manager") return ["approve", "transfer-stock", "view-prices", "view-sites"].includes(action);
-  if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "transfer-stock", "view-prices", "view-sites"].includes(action);
-  if (role === "Stock Taker") return ["stock-take", "view-prices", "view-sites"].includes(action);
+  if (role === "Area Manager") return ["approve", "transfer-stock", "view-prices", "view-sites", "view-team"].includes(action);
+  if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "transfer-stock", "view-prices", "view-sites", "view-team"].includes(action);
+  if (role === "Stock Taker") return ["stock-take", "view-prices", "view-sites", "view-team"].includes(action);
   return ["upload-delivery"].includes(action);
 }

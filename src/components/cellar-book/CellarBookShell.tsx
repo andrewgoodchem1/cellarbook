@@ -105,7 +105,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
 
   const renderNav = (mobile = false) => (
     <nav aria-label="Main navigation" className="space-y-1">
-      {navigation.map(({ href, label, icon: Icon, action }) => {
+      {navigation.filter(({ action }) => action !== "view-team" || canDo("view-team")).map(({ href, label, icon: Icon, action }) => {
         const locked = action ? !canDo(action) : false;
         const active = href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
         return (

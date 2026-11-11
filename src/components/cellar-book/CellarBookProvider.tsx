@@ -10,6 +10,7 @@ import {
   roles,
   sites,
   suppliers,
+  upgradeDemoMetrics,
   type CellarDocument,
   type CellarState,
   type DocumentLine,
@@ -92,19 +93,20 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<{ data: CellarState; role: Role; siteId: string; reviewDrafts: UploadReviewDraft[]; lastSupplierId: string; rolePermissionOverrides: unknown }>;
         if (parsed.data?.documents && parsed.data.products) {
-          const loadedProducts = parsed.data.products;
-          const loadedSites = Array.isArray(parsed.data.sites) ? parsed.data.sites : sites;
+          const restoredData = upgradeDemoMetrics(parsed.data);
+          const loadedProducts = restoredData.products;
+          const loadedSites = Array.isArray(restoredData.sites) ? restoredData.sites : sites;
           setData({
-            ...parsed.data,
+            ...restoredData,
             sites: loadedSites.map((site) => ({
               ...site,
               draughtLines: Array.isArray(site.draughtLines)
                 ? site.draughtLines.filter((line) => loadedProducts.some((product) => product.id === line.productId && product.category === "Draught" && !product.archived))
                 : getDefaultDraughtLines(site.id, loadedProducts),
             })),
-            suppliers: Array.isArray(parsed.data.suppliers) ? parsed.data.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
-            transfers: Array.isArray(parsed.data.transfers) ? parsed.data.transfers : [],
-            weeklySales: Array.isArray(parsed.data.weeklySales) ? parsed.data.weeklySales : createInitialState().weeklySales,
+            suppliers: Array.isArray(restoredData.suppliers) ? restoredData.suppliers : suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
+            transfers: Array.isArray(restoredData.transfers) ? restoredData.transfers : [],
+            weeklySales: Array.isArray(restoredData.weeklySales) ? restoredData.weeklySales : createInitialState().weeklySales,
           });
         }
         if (parsed.role && roles.includes(parsed.role)) setRoleState(parsed.role);

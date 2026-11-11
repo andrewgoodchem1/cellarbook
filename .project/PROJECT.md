@@ -34,3 +34,5 @@ Group Admins can remove staff from the roster with confirmation. Historical stoc
 Product par levels can now be overridden per pub. Catalogue stock indicators, stock-take reorder suggestions, order-list exports and group ledger totals use the selected sites’ effective par targets; blank site overrides continue to use the product’s default par.
 
 Products can be retired from active choices and restored later. Retiring a product keeps its saved details and historical counts, paperwork, transfers, wastage and reports intact, while excluding it from new counts, wastage entries, draught setup, paperwork matching and transfers.
+
+Daily wastage can be logged for several products in one entry with shared pub, date, reason, staff name and notes; each item remains a separate record in trends and filtered exports. Stock variance reports identify the pub for each product row, use period-weighted catalogue costs, and include pub names in CSV exports. Team navigation follows the role’s directory permission.

@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { downloadCsv, money } from "@/lib/cellar-utils";
 import { productYields, salesWeeks } from "@/lib/cellar-sales";
-import type { CellarDocument, Product, StockCategory, StockTransfer, WeeklyProductSale } from "@/lib/cellar-data";
+import type { CellarDocument, Product, Site, StockCategory, StockTransfer, WeeklyProductSale } from "@/lib/cellar-data";
 import { toast } from "sonner";
 
 type ReportTab = "gross-profit" | "variance" | "deliveries";
@@ -37,6 +37,8 @@ interface ProductTotals {
 }
 
 interface VarianceRow extends ProductTotals {
+  siteId: string;
+  siteName: string;
   opening: number;
   deliveries: number;
   credits: number;
@@ -48,6 +50,7 @@ interface VarianceRow extends ProductTotals {
   varianceValue: number;
   variancePct: number | null;
   band: "green" | "amber" | "red";
+  varianceNote: string;
 }
 
 interface CategoryTotals {
@@ -95,6 +98,15 @@ function sumBy<T>(rows: T[], getValue: (row: T) => number) {
   return rows.reduce((total, row) => total + getValue(row), 0);
 }
 
+function cogsForSale(row: WeeklyProductSale, products: Product[]) {
+  const product = products.find((item) => item.id === row.productId);
+  const yieldPerUnit = productYields[row.productId];
+  const catalogueCost = row.catalogueCost ?? product?.cost;
+  return product && yieldPerUnit && catalogueCost !== undefined
+    ? (catalogueCost / yieldPerUnit) * row.unitsSold
+    : 0;
+}
+
 function categoryTotals(rows: WeeklyProductSale[], products: Product[], categoryFilter: string): CategoryTotals[] {
   return categories
     .filter((category) => categoryFilter === "All" || category === categoryFilter)
@@ -102,11 +114,7 @@ function categoryTotals(rows: WeeklyProductSale[], products: Product[], category
       const productIds = new Set(products.filter((product) => product.category === category).map((product) => product.id));
       const categorySales = rows.filter((row) => productIds.has(row.productId));
       const sales = round(sumBy(categorySales, (row) => row.netSales));
-      const cogs = round(sumBy(categorySales, (row) => {
-        const product = products.find((item) => item.id === row.productId);
-        const yieldPerUnit = productYields[row.productId];
-        return product && yieldPerUnit ? (product.cost / yieldPerUnit) * row.unitsSold : 0;
-      }));
+      const cogs = round(sumBy(categorySales, (row) => cogsForSale(row, products)));
       const grossProfit = round(sales - cogs);
       return { category, sales, cogs, grossProfit, gpPercent: sales > 0 ? (grossProfit / sales) * 100 : 0 };
     });
@@ -118,54 +126,67 @@ function productTotals(rows: WeeklyProductSale[], products: Product[], categoryF
     const productRows = rows.filter((row) => row.productId === product.id);
     if (!productRows.length) return [];
     const sales = sumBy(productRows, (row) => row.netSales);
-    const cogs = sumBy(productRows, (row) => {
-      const yieldPerUnit = productYields[row.productId];
-      return yieldPerUnit ? (product.cost / yieldPerUnit) * row.unitsSold : 0;
-    });
+    const cogs = sumBy(productRows, (row) => cogsForSale(row, products));
     return [{ product, sales, cogs, unitsSold: sumBy(productRows, (row) => row.unitsSold) }];
   });
 }
 
-function varianceTotals(rows: WeeklyProductSale[], products: Product[], categoryFilter: string, transfersInPeriod: StockTransfer[], selectedSiteIds: string[], useLiveClosing: boolean): VarianceRow[] {
-  const productRows = productTotals(rows, products, categoryFilter);
-  const weeksByProduct = new Map<string, WeeklyProductSale[]>();
-  for (const row of rows) weeksByProduct.set(row.productId, [...(weeksByProduct.get(row.productId) ?? []), row]);
-
-  return productRows.map((totals) => {
-    const history = [...(weeksByProduct.get(totals.product.id) ?? [])].sort((a, b) => a.weekStart.localeCompare(b.weekStart));
-    const historyBySite = new Map<string, WeeklyProductSale[]>();
-    for (const row of history) historyBySite.set(row.siteId, [...(historyBySite.get(row.siteId) ?? []), row]);
-    const siteHistories = [...historyBySite.values()].map((siteHistory) => siteHistory.sort((a, b) => a.weekStart.localeCompare(b.weekStart)));
-    const opening = sumBy(siteHistories, (siteHistory) => siteHistory[0]?.openingStock ?? 0);
-    const deliveries = sumBy(history, (row) => row.deliveriesIn);
-    const credits = sumBy(history, (row) => row.creditsOut);
-    const recordedTransfers = transfersInPeriod.filter((transfer) => transfer.productId === totals.product.id).reduce((sum, transfer) => sum + (selectedSiteIds.includes(transfer.toSiteId) ? transfer.quantity : 0) - (selectedSiteIds.includes(transfer.fromSiteId) ? transfer.quantity : 0), 0);
-    const transfers = sumBy(history, (row) => row.transfers) + recordedTransfers;
-    const closing = useLiveClosing
-      ? selectedSiteIds.reduce((sum, id) => sum + (totals.product.stock[id] ?? 0), 0)
-      : sumBy(siteHistories, (siteHistory) => siteHistory[siteHistory.length - 1]?.closingStock ?? 0);
-    const actualUsage = Math.max(0, opening + deliveries + credits + transfers - closing);
-    const yieldPerUnit = productYields[totals.product.id] ?? 1;
-    const theoreticalUsage = totals.unitsSold / yieldPerUnit;
-    const varianceUnits = actualUsage - theoreticalUsage;
-    const varianceValue = round(varianceUnits * totals.product.cost);
-    const variancePct = totals.sales > 0 ? (varianceValue / totals.sales) * 100 : null;
-    const band: VarianceRow["band"] = variancePct === null || variancePct < 2 ? "green" : variancePct <= 4 ? "amber" : "red";
-    return {
-      ...totals,
-      opening,
-      deliveries,
-      credits,
-      transfers,
-      closing,
-      actualUsage,
-      theoreticalUsage,
-      varianceUnits,
-      varianceValue,
-      variancePct,
-      band,
-    };
-  }).sort((a, b) => (b.variancePct ?? -Infinity) - (a.variancePct ?? -Infinity));
+function varianceTotals(rows: WeeklyProductSale[], products: Product[], sites: Site[], categoryFilter: string, transfersInPeriod: StockTransfer[], selectedSiteIds: string[], useLiveClosing: boolean): VarianceRow[] {
+  return products
+    .filter((product) => categoryFilter === "All" || product.category === categoryFilter)
+    .flatMap((product) => selectedSiteIds.flatMap((siteId) => {
+      const history = rows
+        .filter((row) => row.productId === product.id && row.siteId === siteId)
+        .sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+      if (!history.length) return [];
+      const siteSales = sumBy(history, (row) => row.netSales);
+      const siteCogs = sumBy(history, (row) => cogsForSale(row, products));
+      const unitsSold = sumBy(history, (row) => row.unitsSold);
+      const opening = history[0]?.openingStock ?? 0;
+      const deliveries = sumBy(history, (row) => row.deliveriesIn);
+      const credits = sumBy(history, (row) => row.creditsOut);
+      const recordedTransfers = transfersInPeriod
+        .filter((transfer) => transfer.productId === product.id)
+        .reduce((sum, transfer) => sum + (transfer.toSiteId === siteId ? transfer.quantity : 0) - (transfer.fromSiteId === siteId ? transfer.quantity : 0), 0);
+      const transfers = sumBy(history, (row) => row.transfers) + recordedTransfers;
+      const closing = useLiveClosing
+        ? product.stock[siteId] ?? 0
+        : history[history.length - 1]?.closingStock ?? 0;
+      const actualUsage = Math.max(0, opening + deliveries + credits + transfers - closing);
+      const yieldPerUnit = productYields[product.id] ?? 1;
+      const theoreticalUsage = unitsSold / yieldPerUnit;
+      const varianceUnits = actualUsage - theoreticalUsage;
+      const averageCatalogueCost = unitsSold > 0
+        ? sumBy(history, (row) => (row.catalogueCost ?? product.cost) * row.unitsSold) / unitsSold
+        : product.cost;
+      const varianceValue = round(varianceUnits * averageCatalogueCost);
+      const variancePct = siteSales > 0 ? (varianceValue / siteSales) * 100 : null;
+      const band: VarianceRow["band"] = variancePct === null || variancePct < 2 ? "green" : variancePct <= 4 ? "amber" : "red";
+      const varianceNote = band === "red"
+        ? `Recorded use was ${numberFormat.format(actualUsage * yieldPerUnit)} servings versus ${numberFormat.format(theoreticalUsage * yieldPerUnit)} theoretical; this suggests pour yield is worth checking.`
+        : "";
+      return [{
+        product,
+        siteId,
+        siteName: sites.find((site) => site.id === siteId)?.name ?? "Selected pub",
+        sales: siteSales,
+        cogs: siteCogs,
+        unitsSold,
+        opening,
+        deliveries,
+        credits,
+        transfers,
+        closing,
+        actualUsage,
+        theoreticalUsage,
+        varianceUnits,
+        varianceValue,
+        variancePct,
+        band,
+        varianceNote,
+      }];
+    }))
+    .sort((a, b) => (b.variancePct ?? -Infinity) - (a.variancePct ?? -Infinity));
 }
 
 function documentLineValue(document: CellarDocument, productId?: string, products?: Product[], categoryFilter = "All") {
@@ -326,7 +347,7 @@ export default function ReportsView() {
   });
   const categoriesSummary = categoryTotals(salesRows, data.products, categoryFilter);
   const productsSummary = productTotals(salesRows, data.products, categoryFilter);
-  const varianceRows = varianceTotals(salesRows, data.products, categoryFilter, transfersInPeriod, siteIds, useLiveClosing);
+  const varianceRows = varianceTotals(salesRows, data.products, data.sites, categoryFilter, transfersInPeriod, siteIds, useLiveClosing);
   const totalSales = round(sumBy(categoriesSummary, (row) => row.sales));
   const totalCogs = round(sumBy(categoriesSummary, (row) => row.cogs));
   const totalGrossProfit = round(sumBy(categoriesSummary, (row) => row.grossProfit));
@@ -334,28 +355,17 @@ export default function ReportsView() {
   const siteComparison = data.sites.filter((site) => siteIds.includes(site.id)).map((site) => {
     const siteRows = salesRows.filter((row) => row.siteId === site.id);
     const sales = sumBy(siteRows, (row) => row.netSales);
-    const cogs = sumBy(siteRows, (row) => {
-      const product = data.products.find((item) => item.id === row.productId);
-      const yieldPerUnit = productYields[row.productId];
-      return product && yieldPerUnit ? (product.cost / yieldPerUnit) * row.unitsSold : 0;
-    });
+    const cogs = sumBy(siteRows, (row) => cogsForSale(row, data.products));
     return { ...site, sales, cogs, grossProfit: sales - cogs, gpPercent: sales > 0 ? ((sales - cogs) / sales) * 100 : 0 };
-  });
-  const perCategoryPerSite = data.sites.flatMap((site) => {
-    if (!siteIds.includes(site.id)) return [];
-    return categoryTotals(salesRows.filter((row) => row.siteId === site.id), data.products, categoryFilter).map((row) => ({ ...row, site }));
   });
   const topProducts = [...productsSummary].sort((a, b) => (b.sales - b.cogs) - (a.sales - a.cogs)).slice(0, 5);
   const lowestMargins = productsSummary.filter((row) => row.sales > 0).sort((a, b) => (a.sales - a.cogs) / a.sales - (b.sales - b.cogs) / b.sales).slice(0, 5);
   const trend = weeks.map((weekStart) => {
     const weekRows = salesRows.filter((row) => row.weekStart === weekStart);
     const sales = sumBy(weekRows, (row) => row.netSales);
-    const cogs = sumBy(weekRows, (row) => {
-      const product = data.products.find((item) => item.id === row.productId);
-      const yieldPerUnit = productYields[row.productId];
-      return product && yieldPerUnit ? (product.cost / yieldPerUnit) * row.unitsSold : 0;
-    });
-    return { weekStart, gpPercent: sales > 0 ? ((sales - cogs) / sales) * 100 : 0 };
+    const cogs = sumBy(weekRows, (row) => cogsForSale(row, data.products));
+    const grossProfit = sales - cogs;
+    return { weekStart, sales, cogs, grossProfit, gpPercent: sales > 0 ? (grossProfit / sales) * 100 : 0 };
   });
   const totalVariance = sumBy(varianceRows, (row) => row.varianceValue);
   const variancePercentOfSales = totalSales > 0 ? (totalVariance / totalSales) * 100 : 0;
@@ -416,24 +426,30 @@ export default function ReportsView() {
     return found.sort((a, b) => b.impact - a.impact);
   }, [data.documents, data.products, data.suppliers, categoryFilter, periodDates?.start, periodEndDate, salesRows, siteIds.join("|")]);
 
-  const weakestCategoryRead = (() => {
-    const populated = categoriesSummary.filter((row) => row.sales > 0);
-    if (populated.length < 2) return "Add more category sales to compare margins across the bar and kitchen.";
-    const weakest = [...populated].sort((a, b) => a.gpPercent - b.gpPercent)[0];
-    const rest = populated.filter((row) => row.category !== weakest.category);
-    const restAverage = sumBy(rest, (row) => row.gpPercent) / rest.length;
-    const points = restAverage - weakest.gpPercent;
-    if (siteId === "group") {
-      const weakestSite = [...perCategoryPerSite]
-        .filter((row) => row.category === weakest.category && row.sales > 0)
-        .sort((a, b) => a.gpPercent - b.gpPercent)[0]?.site;
-      return points > 0
-        ? `${weakest.category} GP is ${percentFormat.format(points)} points below the other categories${weakestSite ? ` — check measures and yield at ${weakestSite.name}` : ""}.`
-        : `${weakest.category} currently leads the group’s category margin; keep checking the stock count against sales.`;
-    }
-    return points > 0
-      ? `${weakest.category} GP is ${percentFormat.format(points)} points below your other categories — review measures, waste and yield.`
-      : `${weakest.category} is currently your strongest category margin; keep checking the stock count against sales.`;
+  const marginRead = (() => {
+    const deviations = productsSummary.flatMap((productRow) => {
+      if (productRow.sales <= 0) return [];
+      const peers = productsSummary.filter((peer) => peer.product.category === productRow.product.category && peer.product.id !== productRow.product.id && peer.sales > 0);
+      const peerSales = sumBy(peers, (peer) => peer.sales);
+      if (!peerSales) return [];
+      const peerCogs = sumBy(peers, (peer) => peer.cogs);
+      const productMargin = ((productRow.sales - productRow.cogs) / productRow.sales) * 100;
+      const peerMargin = ((peerSales - peerCogs) / peerSales) * 100;
+      return [{ productRow, difference: productMargin - peerMargin }];
+    }).sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
+    const largest = deviations[0];
+    if (!largest || Math.abs(largest.difference) < 1) return "Margins are in line with the group this period.";
+
+    const { productRow, difference } = largest;
+    const direction = difference < 0 ? "below" : "above";
+    const points = percentFormat.format(Math.abs(difference));
+    const redVariance = varianceRows
+      .filter((row) => row.product.id === productRow.product.id && row.band === "red")
+      .sort((a, b) => (b.variancePct ?? 0) - (a.variancePct ?? 0))[0];
+
+    return redVariance
+      ? `${productRow.product.name} GP is ${points} points ${direction} other ${productRow.product.category} products; ${redVariance.siteName} stock variance suggests its serving yield is worth checking.`
+      : `${productRow.product.name} GP is ${points} points ${direction} other ${productRow.product.category} products; its selling price and cost are worth checking.`;
   })();
 
   const handleTabChange = (value: string | null) => {
@@ -449,7 +465,7 @@ export default function ReportsView() {
       return;
     }
     if (activeTab === "variance") {
-      downloadCsv("cellarbook-stock-variance.csv", [["Product", "Category", "Opening stock", "Deliveries in", "Credits out", "Transfers", "Closing stock", "Actual usage", "Theoretical usage", "Variance units", "Variance (£)", "Variance % of sales"], ...varianceRows.map((row) => [row.product.name, row.product.category, round(row.opening, 3), round(row.deliveries, 3), round(Math.abs(row.credits), 3), round(row.transfers, 3), round(row.closing, 3), round(row.actualUsage, 3), round(row.theoreticalUsage, 3), round(row.varianceUnits, 3), round(row.varianceValue).toFixed(2), row.variancePct === null ? "No direct sales" : percentFormat.format(row.variancePct)])]);
+      downloadCsv("cellarbook-stock-variance.csv", [["Pub", "Product", "Category", "Opening stock", "Deliveries in", "Credits out", "Transfers", "Closing stock", "Actual usage", "Theoretical usage", "Variance units", "Variance (£)", "Variance % of sales"], ...varianceRows.map((row) => [row.siteName, row.product.name, row.product.category, round(row.opening, 3), round(row.deliveries, 3), round(Math.abs(row.credits), 3), round(row.transfers, 3), round(row.closing, 3), round(row.actualUsage, 3), round(row.theoreticalUsage, 3), round(row.varianceUnits, 3), round(row.varianceValue).toFixed(2), row.variancePct === null ? "No direct sales" : percentFormat.format(row.variancePct)])]);
       return;
     }
     downloadCsv("cellarbook-deliveries-pricing.csv", [["Supplier", "Documents", "Total value (£)", "Credits (£)", "Net value (£)", "Average delivery-to-approval (days)"], ...supplierRows.map((row) => [row.name, row.documents, round(row.totalValue).toFixed(2), round(row.credits).toFixed(2), round(row.netValue).toFixed(2), row.approvalDays === null ? "Not recorded" : round(row.approvalDays, 1)]), [], ["Price increases"], ["Product", "Supplier", "Old unit cost (£)", "New unit cost (£)", "Change %", "Period volume impact (£)"], ...priceMovements.map((row) => [row.product.name, row.supplier, row.oldCost.toFixed(2), row.newCost.toFixed(2), percentFormat.format(row.changePct), round(row.impact).toFixed(2)])]);
@@ -536,7 +552,7 @@ export default function ReportsView() {
             </section>
 
             <Card className="gap-0 py-0"><CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3"><div><CardTitle className="font-heading text-xl">Weekly GP trend</CardTitle><p className="mt-1 text-[10px] text-muted-foreground">Net sales less theoretical COGS, by week</p></div><TrendingUp size={17} className="text-primary" /></CardHeader><CardContent className="p-4"><div className="h-40 w-full"><svg role="img" aria-label="Weekly gross profit percentage trend" viewBox="0 0 640 160" className="h-full w-full"><line x1="18" x2="622" y1="128" y2="128" stroke="var(--border)" strokeWidth="1" /><line x1="18" x2="622" y1="76" y2="76" stroke="var(--border)" strokeWidth="1" strokeDasharray="3 5" /><polyline points={chartPoints} fill="none" stroke="var(--primary)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />{trend.map((item, index) => { const [x, y] = chartPoints.split(" ")[index]?.split(",") ?? ["0", "0"]; return <g key={item.weekStart}><circle cx={x} cy={y} r="4" fill="var(--primary)" /><text x={x} y="151" textAnchor="middle" fill="var(--muted-foreground)" fontSize="9">{item.weekStart.slice(5)}</text><text x={x} y={Number(y) - 9} textAnchor="middle" fill="var(--foreground)" fontSize="9">{percentFormat.format(item.gpPercent)}%</text></g>; })}</svg></div></CardContent></Card>
-            <p className="rounded-sm border-l-2 border-[var(--brass)] bg-accent/25 px-4 py-3 text-xs leading-5 text-foreground">{weakestCategoryRead}</p>
+            <p className="rounded-sm border-l-2 border-[var(--brass)] bg-accent/25 px-4 py-3 text-xs leading-5 text-foreground">{marginRead}</p>
           </> : <p className="rounded-md border border-dashed border-border bg-card p-6 text-sm text-muted-foreground">No product sales are recorded for this selection yet.</p>}
         </TabsContent>
 
@@ -547,8 +563,43 @@ export default function ReportsView() {
             </section>
             <div className="flex flex-wrap gap-2 text-[10px]"><Badge className="border-success/30 bg-success/10 text-success">Green · under 2%</Badge><Badge className="border-warning/30 bg-warning/10 text-warning">Amber · 2–4%</Badge><Badge className="border-destructive/30 bg-destructive/10 text-destructive">Red · over 4%</Badge></div>
             <Card className="gap-0 overflow-hidden py-0"><CardHeader className="border-b border-border px-4 py-3"><CardTitle className="font-heading text-xl">Usage against sales · worst variance first</CardTitle><p className="text-[10px] text-muted-foreground">Actual usage = opening + deliveries + credits out + transfers − closing. Credits are signed stock reductions.</p></CardHeader><CardContent className="p-0">
-              <div className="hidden overflow-x-auto min-[641px]:block"><table className="w-full min-w-[1240px] text-left text-[11px]"><thead className="bg-muted/45 text-[9px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-3">Product</th><th className="px-3 py-3 text-right">Opening</th><th className="px-3 py-3 text-right">Deliveries</th><th className="px-3 py-3 text-right">Credits</th><th className="px-3 py-3 text-right">Transfers</th><th className="px-3 py-3 text-right">Closing</th><th className="px-3 py-3 text-right">Actual use</th><th className="px-3 py-3 text-right">Theoretical</th><th className="px-3 py-3 text-right">Variance</th><th className="px-3 py-3 text-right">Variance £</th><th className="px-3 py-3 text-right">% of sales</th><th className="px-3 py-3">Band</th><th className="px-3 py-3">Stock movements</th></tr></thead><tbody className="divide-y divide-border">{varianceRows.map((row) => <tr key={row.product.id} className={reportBandClass(row.band)}><td className="px-3 py-3"><span className="block font-semibold">{row.product.name}</span><span className="text-[9px] text-muted-foreground">{row.product.category} · {row.product.unit}</span>{row.band === "red" && <span className="mt-1 block max-w-[220px] text-[9px] leading-4 text-destructive">Usage above sales by about {numberFormat.format(Math.max(0, row.varianceUnits * (productYields[row.product.id] ?? 1)))} servings — likely over-pouring, waste or an unrecorded transfer.</span>}</td><td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.opening)}</td><td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.deliveries)}</td><td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(Math.abs(row.credits))}</td><td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.transfers)}</td><td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.closing)}</td><td className="px-3 py-3 text-right font-semibold tabular-nums">{numberFormat.format(row.actualUsage)}</td><td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.theoreticalUsage)}</td><td className={`px-3 py-3 text-right font-semibold tabular-nums ${row.varianceValue > 0 ? "text-destructive" : "text-success"}`}>{row.varianceUnits > 0 ? "+" : ""}{numberFormat.format(row.varianceUnits)} {row.product.unit}</td><td className="px-3 py-3 text-right font-semibold tabular-nums">{money(row.varianceValue)}</td><td className="px-3 py-3 text-right tabular-nums">{row.variancePct === null ? "—" : `${percentFormat.format(row.variancePct)}%`}</td><td className="px-3 py-3"><Badge className={row.band === "red" ? "border-destructive/30 bg-destructive/10 text-destructive" : row.band === "amber" ? "border-warning/30 bg-warning/10 text-warning" : "border-success/30 bg-success/10 text-success"}>{row.band}</Badge></td><td className="px-3 py-3"><Link href={`/ledger?product=${encodeURIComponent(row.product.id)}`} className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">Open trail <FileDown size={12} /></Link></td></tr>)}</tbody></table></div>
-              <div className="divide-y divide-border min-[641px]:hidden">{varianceRows.map((row) => <article key={row.product.id} className={`space-y-3 border-l-2 p-4 ${row.band === "red" ? "border-l-destructive" : row.band === "amber" ? "border-l-warning" : "border-l-success"}`}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{row.product.name}</p><p className="text-[10px] text-muted-foreground">{row.product.category} · {row.product.unit}</p></div><Badge className={row.band === "red" ? "border-destructive/30 bg-destructive/10 text-destructive" : row.band === "amber" ? "border-warning/30 bg-warning/10 text-warning" : "border-success/30 bg-success/10 text-success"}>{row.variancePct === null ? "No sales" : `${percentFormat.format(row.variancePct)}%`}</Badge></div><div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10px]"><span className="text-muted-foreground">Opening → closing</span><span className="text-right tabular-nums">{numberFormat.format(row.opening)} → {numberFormat.format(row.closing)}</span><span className="text-muted-foreground">Deliveries · credits · transfers</span><span className="text-right tabular-nums">{numberFormat.format(row.deliveries)} · {numberFormat.format(Math.abs(row.credits))} · {numberFormat.format(row.transfers)}</span><span className="text-muted-foreground">Actual · theoretical use</span><span className="text-right tabular-nums">{numberFormat.format(row.actualUsage)} · {numberFormat.format(row.theoreticalUsage)}</span><span className="text-muted-foreground">Variance · value</span><span className={`text-right font-semibold tabular-nums ${row.varianceValue > 0 ? "text-destructive" : "text-success"}`}>{numberFormat.format(row.varianceUnits)} {row.product.unit} · {money(row.varianceValue)}</span></div>{row.band === "red" && <p className="text-[10px] leading-4 text-destructive">Usage above sales by about {numberFormat.format(Math.max(0, row.varianceUnits * (productYields[row.product.id] ?? 1)))} servings — likely over-pouring, waste or an unrecorded transfer.</p>}<Link href={`/ledger?product=${encodeURIComponent(row.product.id)}`} className="inline-flex text-[10px] font-semibold text-primary hover:underline">Open this product’s movements →</Link></article>)}</div>
+              <div className="hidden overflow-x-auto min-[641px]:block">
+                <table className="w-full min-w-[1320px] text-left text-[11px]">
+                  <thead className="bg-muted/45 text-[9px] uppercase tracking-wide text-muted-foreground">
+                    <tr><th className="px-3 py-3">Product</th><th className="px-3 py-3">Pub</th><th className="px-3 py-3 text-right">Opening</th><th className="px-3 py-3 text-right">Deliveries</th><th className="px-3 py-3 text-right">Credits</th><th className="px-3 py-3 text-right">Transfers</th><th className="px-3 py-3 text-right">Closing</th><th className="px-3 py-3 text-right">Actual use</th><th className="px-3 py-3 text-right">Theoretical</th><th className="px-3 py-3 text-right">Variance</th><th className="px-3 py-3 text-right">Variance £</th><th className="px-3 py-3 text-right">% of sales</th><th className="px-3 py-3">Band</th><th className="px-3 py-3">Stock movements</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {varianceRows.map((row) => (
+                      <tr key={`${row.siteId}:${row.product.id}`} className={reportBandClass(row.band)}>
+                        <td className="px-3 py-3"><span className="block font-semibold">{row.product.name}</span><span className="text-[9px] text-muted-foreground">{row.product.category} · {row.product.unit}</span>{row.band === "red" && <span className="mt-1 block max-w-[220px] text-[9px] leading-4 text-destructive">{row.varianceNote}</span>}</td>
+                        <td className="px-3 py-3">{row.siteName}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.opening)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.deliveries)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(Math.abs(row.credits))}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.transfers)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.closing)}</td>
+                        <td className="px-3 py-3 text-right font-semibold tabular-nums">{numberFormat.format(row.actualUsage)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{numberFormat.format(row.theoreticalUsage)}</td>
+                        <td className={`px-3 py-3 text-right font-semibold tabular-nums ${row.varianceValue > 0 ? "text-destructive" : "text-success"}`}>{row.varianceUnits > 0 ? "+" : ""}{numberFormat.format(row.varianceUnits)} {row.product.unit}</td>
+                        <td className="px-3 py-3 text-right font-semibold tabular-nums">{money(row.varianceValue)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{row.variancePct === null ? "—" : `${percentFormat.format(row.variancePct)}%`}</td>
+                        <td className="px-3 py-3"><Badge className={row.band === "red" ? "border-destructive/30 bg-destructive/10 text-destructive" : row.band === "amber" ? "border-warning/30 bg-warning/10 text-warning" : "border-success/30 bg-success/10 text-success"}>{row.band}</Badge></td>
+                        <td className="px-3 py-3"><Link href={`/ledger?product=${encodeURIComponent(row.product.id)}`} className="inline-flex items-center gap-1 font-semibold text-primary hover:underline">Open trail <FileDown size={12} /></Link></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="divide-y divide-border min-[641px]:hidden">
+                {varianceRows.map((row) => (
+                  <article key={`${row.siteId}:${row.product.id}`} className={`space-y-3 border-l-2 p-4 ${row.band === "red" ? "border-l-destructive" : row.band === "amber" ? "border-l-warning" : "border-l-success"}`}>
+                    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-xs font-semibold">{row.product.name}</p><p className="text-[10px] text-muted-foreground">{row.siteName} · {row.product.category} · {row.product.unit}</p></div><Badge className={row.band === "red" ? "border-destructive/30 bg-destructive/10 text-destructive" : row.band === "amber" ? "border-warning/30 bg-warning/10 text-warning" : "border-success/30 bg-success/10 text-success"}>{row.variancePct === null ? "No sales" : `${percentFormat.format(row.variancePct)}%`}</Badge></div>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10px]"><span className="text-muted-foreground">Opening → closing</span><span className="text-right tabular-nums">{numberFormat.format(row.opening)} → {numberFormat.format(row.closing)}</span><span className="text-muted-foreground">Deliveries · credits · transfers</span><span className="text-right tabular-nums">{numberFormat.format(row.deliveries)} · {numberFormat.format(Math.abs(row.credits))} · {numberFormat.format(row.transfers)}</span><span className="text-muted-foreground">Actual · theoretical use</span><span className="text-right tabular-nums">{numberFormat.format(row.actualUsage)} · {numberFormat.format(row.theoreticalUsage)}</span><span className="text-muted-foreground">Variance · value</span><span className={`text-right font-semibold tabular-nums ${row.varianceValue > 0 ? "text-destructive" : "text-success"}`}>{numberFormat.format(row.varianceUnits)} {row.product.unit} · {money(row.varianceValue)}</span></div>
+                    {row.band === "red" && <p className="text-[10px] leading-4 text-destructive">{row.varianceNote}</p>}
+                    <Link href={`/ledger?product=${encodeURIComponent(row.product.id)}`} className="inline-flex text-[10px] font-semibold text-primary hover:underline">Open this product’s movements →</Link>
+                  </article>
+                ))}
+              </div>
             </CardContent></Card>
           </> : <p className="rounded-md border border-dashed border-border bg-card p-6 text-sm text-muted-foreground">No product sales are recorded for this selection yet.</p>}
         </TabsContent>
