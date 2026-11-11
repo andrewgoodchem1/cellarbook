@@ -11,6 +11,9 @@ Spirit, wine, and packaged soft-drink products can be counted by each bottle/con
 Group Admins can customize each non-admin role’s action permissions in Settings. Bar Supervisors cannot view the team directory by default; team viewing and team management are separate permissions. Pub managers can be assigned from the active staff roster on existing and newly created pub profiles; removing a staff member clears their manager assignment. Permissions are checked against signed-in staff accounts; there is no role-preview switcher. Suppliers can be removed from active choices and restored later without losing historical paperwork or report references; at least one active supplier must remain"
 ctas:
   - "Open inbox"
+  - "Open CellarBook"
+  - "Continue with Google"
+  - "Use a different email"
 palette:
   - "#faf7f2"
   - "#252b26"

@@ -1,14 +1,15 @@
 import DashboardView from "@/components/cellar-book/DashboardView";
 import CellarBookShell from "@/components/cellar-book/CellarBookShell";
-import { getUser } from "@/lib/auth";
+import GroupSetupView from "@/components/cellar-book/GroupSetupView";
+import SignInView from "@/components/cellar-book/SignInView";
+import { getUser, googleSignInEnabled } from "@/lib/auth";
 import { getCellarMembership, readCellarSnapshot } from "@/lib/cellar-workspace";
-import { redirect } from "next/navigation";
 
 export default async function Home() {
   const currentUser = await getUser();
-  if (!currentUser) redirect("/login?next=%2F");
+  if (!currentUser) return <SignInView nextPath="/" googleEnabled={googleSignInEnabled} />;
   const member = await getCellarMembership(currentUser.id);
-  if (!member) redirect("/setup");
+  if (!member) return <GroupSetupView memberName={currentUser.name} />;
   const snapshot = await readCellarSnapshot(member, currentUser.id);
   return (
     <CellarBookShell snapshot={snapshot}>
