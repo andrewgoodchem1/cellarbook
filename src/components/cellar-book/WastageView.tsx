@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import ProductCategorySelectOptions from "@/components/cellar-book/ProductCategorySelectOptions";
+import ProductCategorySelectOptions, { getProductCategorySelectItems } from "@/components/cellar-book/ProductCategorySelectOptions";
 import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
@@ -566,7 +566,7 @@ export default function WastageView() {
                     <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
                       <div className="min-w-0 space-y-1.5">
                         <Label htmlFor={`wastage-product-${index}`}>Stock item {index + 1}</Label>
-                        <Select value={line.productId || "choose-item"} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
+                        <Select value={line.productId || "choose-item"} items={{ "choose-item": "Choose an item", ...getProductCategorySelectItems(data.products.filter((item) => !item.archived), (item) => `${productLabel(item)} · ${item.category === "Draught" || item.category === "Spirits" ? "ml" : `per ${item.unit}`}`) }} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
                           <SelectTrigger id={`wastage-product-${index}`} className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
                           <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={data.products.filter((item) => !item.archived)} formatOption={(item) => `${productLabel(item)} · ${item.category === "Draught" || item.category === "Spirits" ? "ml" : `per ${item.unit}`}`} /></SelectContent>
                         </Select>

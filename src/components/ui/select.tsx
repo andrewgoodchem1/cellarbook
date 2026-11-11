@@ -19,6 +19,19 @@ function getSelectItemLabel(node: React.ReactNode): string {
   return ""
 }
 
+function getSelectItemLabels(node: React.ReactNode, labels: Record<string, React.ReactNode> = {}) {
+  React.Children.forEach(node, (child) => {
+    if (!React.isValidElement<{ value?: string | number; label?: string; children?: React.ReactNode }>(child)) return
+    if (child.type === SelectItem && (typeof child.props.value === "string" || typeof child.props.value === "number")) {
+      const label = child.props.label ?? getSelectItemLabel(child.props.children)
+      if (label) labels[String(child.props.value)] = label
+      return
+    }
+    getSelectItemLabels(child.props.children, labels)
+  })
+  return labels
+}
+
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>
 ) {
@@ -27,10 +40,14 @@ function Select<Value, Multiple extends boolean | undefined = false>(
     const key = String(value)
     setLabels((current) => current[key] === label ? current : { ...current, [key]: label })
   }, [])
+  const itemLabels = React.useMemo(
+    () => ({ ...labels, ...getSelectItemLabels(props.children) }),
+    [labels, props.children]
+  )
 
   return (
     <SelectLabelContext.Provider value={registerLabel}>
-      <SelectPrimitive.Root {...props} items={props.items ?? labels} />
+      <SelectPrimitive.Root {...props} items={props.items ?? itemLabels} />
     </SelectLabelContext.Provider>
   )
 }
@@ -155,7 +172,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       value={value}
-      label={label}
+      label={itemLabel || label}
       className={cn(
         "relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className

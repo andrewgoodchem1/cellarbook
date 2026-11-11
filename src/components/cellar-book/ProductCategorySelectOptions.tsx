@@ -7,6 +7,13 @@ interface ProductCategorySelectOptionsProps {
   formatOption?: (product: Product) => ReactNode;
 }
 
+export function getProductCategorySelectItems(
+  products: Product[],
+  formatOption: (product: Product) => ReactNode = (product) => `${productLabel(product)} · ${product.pack}`,
+) {
+  return Object.fromEntries(products.map((product) => [product.id, formatOption(product)]));
+}
+
 export default function ProductCategorySelectOptions({
   products,
   formatOption = (product) => `${productLabel(product)} · ${product.pack}`,
