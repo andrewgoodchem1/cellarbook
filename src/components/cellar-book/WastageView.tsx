@@ -12,7 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
 import { downloadWastageReportPdf } from "@/lib/cellar-wastage-report";
-import type { Product } from "@/lib/cellar-data";
+import { downloadCellarCleaningReportPdf } from "@/lib/cellar-cleaning-report";
+import { productUnitLabel, type Product } from "@/lib/cellar-data";
 import { CELLAR_OPERATIONS_STORAGE_KEY, EMPTY_OPERATIONS_STORE, readCellarOperations, type CleaningRecord, type OperationsStore, type WastageReason, type WastageRecord } from "@/lib/cellar-operations";
 import { toast } from "sonner";
 
@@ -140,6 +141,7 @@ export default function WastageView() {
   const visibleWastage = useMemo(() => store.wastage.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= periodFrom && record.date <= today).sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`)), [store.wastage, visibleSiteIds, periodFrom, today]);
   const reportSiteIds = reportSiteId === "all" ? visibleSiteIds : visibleSiteIds.includes(reportSiteId) ? [reportSiteId] : [];
   const reportWastage = useMemo(() => store.wastage.filter((record) => reportSiteIds.includes(record.siteId) && (!reportFrom || record.date >= reportFrom) && (!reportTo || record.date <= reportTo)).sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`)), [store.wastage, reportSiteIds, reportFrom, reportTo]);
+  const reportCleaning = useMemo(() => store.cleaning.filter((record) => reportSiteIds.includes(record.siteId) && (!reportFrom || record.date >= reportFrom) && (!reportTo || record.date <= reportTo)).sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`)), [store.cleaning, reportSiteIds, reportFrom, reportTo]);
   const reportRows = reportWastage.map((record) => {
     const product = data.products.find((item) => item.id === record.productId);
     const quantityLabel = record.unit === "ml" && product
@@ -220,7 +222,7 @@ export default function WastageView() {
         productId: product.id,
         itemName: product.name,
         quantity,
-        unit: measuredByVolume ? "ml" : product.unit,
+        unit: measuredByVolume ? "ml" : productUnitLabel(product),
         reason: wastageForm.reason,
         recordedBy: wastageForm.recordedBy.trim(),
         notes: wastageForm.notes.trim(),
@@ -285,6 +287,16 @@ export default function WastageView() {
   const exportWastagePdf = () => {
     downloadWastageReportPdf({ rows: reportRows, fromDate: reportFrom, toDate: reportTo, scopeName: reportScopeName, showPrices: canDo("view-prices"), estimatedTotal: reportEstimatedTotal });
   };
+  const exportCleaningCsv = () => downloadCsv("cellarbook-line-cleaning-report.csv", [
+    ["Date", "Time", "Pub", "Line", "Draw-off (ml)", "Method / solution", "Cleaned by", "Checked by", "Next due", "Notes"],
+    ...reportCleaning.map((record) => [dateLabel(record.date), record.time, siteName(record.siteId, data.sites), record.lineName, record.amountMl ?? 0, record.method, record.cleanedBy, record.checkedBy, record.nextDueDate ? dateLabel(record.nextDueDate) : "", record.notes]),
+  ]);
+  const exportCleaningPdf = () => downloadCellarCleaningReportPdf({
+    rows: reportCleaning.map((record) => ({ date: record.date, time: record.time, site: siteName(record.siteId, data.sites), line: record.lineName, amountMl: record.amountMl ?? 0, method: record.method, cleanedBy: record.cleanedBy, checkedBy: record.checkedBy, nextDueDate: record.nextDueDate, notes: record.notes })),
+    fromDate: reportFrom,
+    toDate: reportTo,
+    scopeName: reportScopeName,
+  });
 
   return (
     <div className="space-y-5">
@@ -373,6 +385,19 @@ export default function WastageView() {
           <section className="grid gap-3 sm:grid-cols-2">
             <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Lines cleaned {periodLabel}</p><p className="mt-1 font-heading text-3xl tabular-nums">{visibleCleaning.length}</p><p className="mt-1 text-xs text-muted-foreground">A timestamped record for each draught line.</p></article>
             <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Next clean due</p><p className="mt-1 flex items-center gap-2 font-heading text-2xl">{visibleCleaning.find((record) => record.nextDueDate)?.nextDueDate ? displayDate(visibleCleaning.filter((record) => record.nextDueDate).sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate))[0]?.nextDueDate ?? "") : "Not scheduled"}</p><p className="mt-1 text-xs text-muted-foreground">Set a due date when you save a cleaning record.</p></article>
+          </section>
+          <section className="rounded-md border border-border bg-card p-4 sm:p-5">
+            <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a line-cleaning report</h3><p className="mt-1 text-sm text-muted-foreground">Filter by pub and date range, then download cleaning times, draw-off, staff and notes.</p></div>
+              <div className="rounded-sm bg-secondary px-3 py-2 text-sm font-semibold tabular-nums">{reportCleaning.length} {reportCleaning.length === 1 ? "record" : "records"}</div>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-1.5"><Label htmlFor="cleaning-report-from">From</Label><Input id="cleaning-report-from" type="date" value={reportFrom} max={reportTo || undefined} onChange={(event) => setReportFrom(event.target.value)} /></div>
+              <div className="space-y-1.5"><Label htmlFor="cleaning-report-to">To</Label><Input id="cleaning-report-to" type="date" value={reportTo} min={reportFrom || undefined} onChange={(event) => setReportTo(event.target.value)} /></div>
+              <div className="space-y-1.5"><Label htmlFor="cleaning-report-pub">Pub</Label><Select value={reportSiteId} onValueChange={(value) => value && setReportSiteId(value)}><SelectTrigger id="cleaning-report-pub" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All visible pubs</SelectItem>{visibleSiteIds.map((id) => { const site = data.sites.find((item) => item.id === id); return site ? <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem> : null; })}</SelectContent></Select></div>
+              <div className="flex items-end gap-2"><Button variant="outline" className="min-w-0 flex-1 gap-2" onClick={exportCleaningCsv} disabled={!reportCleaning.length || invalidReportRange}><FileSpreadsheet size={15} /> CSV</Button><Button className="min-w-0 flex-1 gap-2" onClick={exportCleaningPdf} disabled={!reportCleaning.length || invalidReportRange}><Download size={15} /> PDF</Button></div>
+            </div>
+            {invalidReportRange && <p className="mt-2 text-xs text-destructive">The end date must be on or after the start date.</p>}
           </section>
           <section className="overflow-hidden rounded-md border border-border bg-card">
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Line-cleaning register</p><h3 className="mt-1 font-heading text-2xl">{visibleCleaning.length} {visibleCleaning.length === 1 ? "record" : "records"}</h3></div>{canRecord && <Button variant="outline" size="sm" className="gap-2" onClick={openCleaningDialog}><Plus size={14} /> Log a clean</Button>}</div>

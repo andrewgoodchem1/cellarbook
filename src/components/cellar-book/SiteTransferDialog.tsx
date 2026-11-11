@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import type { Product, Site } from "@/lib/cellar-data";
+import { productUnitLabel, type Product, type Site } from "@/lib/cellar-data";
 import { toast } from "sonner";
 
 interface SiteTransferDialogProps {
@@ -44,7 +44,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
       toast.error("This transfer couldn’t be saved", { description: "Check the sending pub’s available stock and try again." });
       return;
     }
-    toast.success("Stock transferred", { description: `${amount} ${product.unit} of ${product.name} moved from ${sites.find((site) => site.id === fromSiteId)?.name} to ${sites.find((site) => site.id === toSiteId)?.name}.` });
+    toast.success("Stock transferred", { description: `${amount} ${productUnitLabel(product)} of ${product.name} moved from ${sites.find((site) => site.id === fromSiteId)?.name} to ${sites.find((site) => site.id === toSiteId)?.name}.` });
     onClose();
   };
 
@@ -78,7 +78,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="transfer-quantity">Quantity {product ? `(${product.unit})` : ""}</Label>
+            <Label htmlFor="transfer-quantity">Quantity {product ? `(${productUnitLabel(product)})` : ""}</Label>
             <Input id="transfer-quantity" type="number" min="0.01" step="0.01" max={available} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
           </div>
           <div className="space-y-1.5">
@@ -86,8 +86,8 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
             <Input id="transfer-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </div>
           {product && <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2">
-            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{available} {product.unit}</p></div>
-            <div><p className="text-muted-foreground">Receiving balance after transfer</p><p className="mt-1 font-semibold tabular-nums">{(product.stock[toSiteId] ?? 0) + (Number.isFinite(amount) ? amount : 0)} {product.unit}</p></div>
+            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{available} {productUnitLabel(product)}</p></div>
+            <div><p className="text-muted-foreground">Receiving balance after transfer</p><p className="mt-1 font-semibold tabular-nums">{(product.stock[toSiteId] ?? 0) + (Number.isFinite(amount) ? amount : 0)} {productUnitLabel(product)}</p></div>
           </div>}
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="transfer-notes">Note <span className="font-normal text-muted-foreground">(optional)</span></Label>

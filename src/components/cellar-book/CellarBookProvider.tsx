@@ -7,16 +7,22 @@ import {
   getDefaultDraughtLines,
   normaliseRolePermissionOverrides,
   permissionActions,
+  productUnitLabel,
   roles,
   sites,
+  stockUnitVolumeMl,
   suppliers,
   upgradeDemoMetrics,
+  type CocktailBatchRecord,
+  type CocktailRecipe,
+  type CocktailServeRecord,
   type CellarDocument,
   type CellarState,
   type DocumentLine,
   type DocumentStatus,
   type DocumentType,
   type Product,
+  type RecipeIngredient,
   type PermissionAction,
   type Role,
   type RolePermissionOverrides,
@@ -62,6 +68,9 @@ interface CellarBookContextValue {
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => boolean;
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
+  saveCocktailRecipe: (recipe: CocktailRecipe) => boolean;
+  recordCocktailBatch: (recipeId: string, siteId: string) => boolean;
+  recordCocktailServings: (recipeId: string, siteId: string, servings: number) => boolean;
   setProductArchived: (productId: string, archived: boolean) => boolean;
   setSupplierArchived: (supplierId: string, archived: boolean) => boolean;
   addSite: (site: Site, supplierIds: string[]) => boolean;
@@ -267,7 +276,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     const transfer: StockTransfer = {
       ...input,
       id: crypto.randomUUID(),
-      unit: product.unit,
+      unit: productUnitLabel(product),
       transferredBy: data.users.find((user) => user.role === role)?.name ?? "Demo user",
       notes: input.notes.trim(),
     };
@@ -293,6 +302,74 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   };
   const addProduct = (product: Product) => setData((current) => ({ ...current, products: [...current.products, product] }));
   const updateProduct = (product: Product) => setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
+  const saveCocktailRecipe = (recipe: CocktailRecipe) => {
+    if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
+    setData((current) => ({
+      ...current,
+      cocktailRecipes: current.cocktailRecipes.some((item) => item.id === recipe.id)
+        ? current.cocktailRecipes.map((item) => item.id === recipe.id ? { ...recipe, name: recipe.name.trim() } : item)
+        : [...current.cocktailRecipes, { ...recipe, name: recipe.name.trim() }],
+    }));
+    return true;
+  };
+  const recipeStockChanges = (ingredients: RecipeIngredient[]) => {
+    const changes = new Map<string, number>();
+    for (const ingredient of ingredients) {
+      const product = data.products.find((item) => item.id === ingredient.productId && !item.archived);
+      const volumePerUnit = product ? stockUnitVolumeMl(product) : undefined;
+      if (!product || !volumePerUnit || ingredient.quantityMl <= 0) return null;
+      changes.set(product.id, (changes.get(product.id) ?? 0) + ingredient.quantityMl / volumePerUnit);
+    }
+    return changes;
+  };
+  const canUseRecipeSite = (targetSiteId: string) => {
+    const allowedSiteIds = role === "Site Manager" ? ["york"] : role === "Bar Supervisor" ? ["leeds"] : role === "Area Manager" || role === "Stock Taker" ? ["leeds", "york"] : data.sites.map((site) => site.id);
+    return allowedSiteIds.includes(targetSiteId) && data.sites.some((site) => site.id === targetSiteId);
+  };
+  const recordCocktailBatch = (recipeId: string, targetSiteId: string) => {
+    if (!can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId)) return false;
+    const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
+    const changes = recipe ? recipeStockChanges(recipe.premixIngredients) : null;
+    if (!recipe || !changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
+    const actor = data.users.find((user) => user.role === role)?.name ?? "Demo user";
+    const batch: CocktailBatchRecord = { id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10), siteId: targetSiteId, yieldMl: recipe.premixYieldMl, preparedBy: actor };
+    setData((current) => ({
+      ...current,
+      products: current.products.map((product) => {
+        const quantity = changes.get(product.id);
+        return quantity === undefined ? product : { ...product, stock: { ...product.stock, [targetSiteId]: Number(Math.max(0, product.stock[targetSiteId] - quantity).toFixed(4)) } };
+      }),
+      cocktailRecipes: current.cocktailRecipes.map((item) => item.id !== recipeId ? item : {
+        ...item,
+        premixStockMlBySite: { ...item.premixStockMlBySite, [targetSiteId]: (item.premixStockMlBySite[targetSiteId] ?? 0) + item.premixYieldMl },
+        batches: [batch, ...item.batches],
+      }),
+    }));
+    return true;
+  };
+  const recordCocktailServings = (recipeId: string, targetSiteId: string, servings: number) => {
+    if (!can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId) || !Number.isInteger(servings) || servings <= 0) return false;
+    const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
+    if (!recipe || (recipe.premixStockMlBySite[targetSiteId] ?? 0) < recipe.measureMl * servings) return false;
+    const mixerIngredients = recipe.servingIngredients.map((ingredient) => ({ ...ingredient, quantityMl: ingredient.quantityMl * servings }));
+    const changes = recipeStockChanges(mixerIngredients);
+    if (!changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
+    const actor = data.users.find((user) => user.role === role)?.name ?? "Demo user";
+    const serve: CocktailServeRecord = { id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10), siteId: targetSiteId, servings, servedBy: actor };
+    setData((current) => ({
+      ...current,
+      products: current.products.map((product) => {
+        const quantity = changes.get(product.id);
+        return quantity === undefined ? product : { ...product, stock: { ...product.stock, [targetSiteId]: Number(Math.max(0, product.stock[targetSiteId] - quantity).toFixed(4)) } };
+      }),
+      cocktailRecipes: current.cocktailRecipes.map((item) => item.id !== recipeId ? item : {
+        ...item,
+        premixStockMlBySite: { ...item.premixStockMlBySite, [targetSiteId]: Math.max(0, (item.premixStockMlBySite[targetSiteId] ?? 0) - recipe.measureMl * servings) },
+        serves: [serve, ...item.serves],
+      }),
+    }));
+    return true;
+  };
   const setProductArchived = (productId: string, archived: boolean) => {
     if (!can(role, "edit", rolePermissionOverrides)) return false;
     const target = data.products.find((product) => product.id === productId);
@@ -386,6 +463,11 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
         delete parBySite[id];
         return { ...product, stock, opening, parBySite };
       }),
+      cocktailRecipes: current.cocktailRecipes.map((recipe) => {
+        const premixStockMlBySite = { ...recipe.premixStockMlBySite };
+        delete premixStockMlBySite[id];
+        return { ...recipe, premixStockMlBySite };
+      }),
     }));
     setReviewDraftsState((current) => current.filter((draft) => draft.document.siteId !== id));
     data.documents.filter((document) => document.siteId === id && document.sourcePhotoId).forEach((document) => {
@@ -467,6 +549,9 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
     addStockTransfer,
     addProduct,
     updateProduct,
+    saveCocktailRecipe,
+    recordCocktailBatch,
+    recordCocktailServings,
     setProductArchived,
     setSupplierArchived,
     addSite,

@@ -45,12 +45,74 @@ export interface Product {
   category: StockCategory;
   pack: string;
   unit: string;
+  bottlesPerCase?: number;
+  containerMl?: number;
   par: number;
   parBySite?: Record<string, number>;
   cost: number;
   supplierId: string;
   stock: Record<string, number>;
   opening: Record<string, number>;
+}
+
+export function inferContainerMl(pack: string): number | undefined {
+  const match = pack.match(/(\d+(?:\.\d+)?)\s*(ml|cl|l)\b/i);
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  return amount * (unit === "cl" ? 10 : unit === "l" ? 1000 : 1);
+}
+
+export function inferCaseSize(pack: string): number | undefined {
+  const match = pack.match(/(\d+)\s*(?:×|x)\s*\d+(?:\.\d+)?\s*(?:ml|cl|l)\b/i)
+    ?? pack.match(/(?:×|x)\s*(\d+)\b/i);
+  return match ? Number(match[1]) : undefined;
+}
+
+export function productUnitLabel(product: Product): string {
+  return product.unit === "case" && product.bottlesPerCase ? `case of ${product.bottlesPerCase}` : product.unit;
+}
+
+export function stockUnitVolumeMl(product: Product): number | undefined {
+  if (product.unit === "litre") return 1000;
+  const containerMl = product.containerMl ?? inferContainerMl(product.pack);
+  if (!containerMl) return undefined;
+  if (product.unit !== "case") return containerMl;
+  const caseSize = product.bottlesPerCase ?? inferCaseSize(product.pack);
+  return caseSize ? containerMl * caseSize : undefined;
+}
+
+export interface RecipeIngredient {
+  productId: string;
+  quantityMl: number;
+}
+
+export interface CocktailBatchRecord {
+  id: string;
+  date: string;
+  siteId: string;
+  yieldMl: number;
+  preparedBy: string;
+}
+
+export interface CocktailServeRecord {
+  id: string;
+  date: string;
+  siteId: string;
+  servings: number;
+  servedBy: string;
+}
+
+export interface CocktailRecipe {
+  id: string;
+  name: string;
+  premixYieldMl: number;
+  premixIngredients: RecipeIngredient[];
+  measureMl: number;
+  servingIngredients: RecipeIngredient[];
+  premixStockMlBySite: Record<string, number>;
+  batches: CocktailBatchRecord[];
+  serves: CocktailServeRecord[];
 }
 
 export function parForSite(product: Product, siteId: string): number {
@@ -157,6 +219,7 @@ export interface CellarState {
   suppliers: Supplier[];
   documents: CellarDocument[];
   products: Product[];
+  cocktailRecipes: CocktailRecipe[];
   counts: StockCount[];
   transfers: StockTransfer[];
   weeklySales: WeeklyProductSale[];
@@ -221,12 +284,12 @@ export const seedProducts: Product[] = [
   { id: "guinness", name: "Guinness Draught", category: "Draught", pack: "11 gallon keg", unit: "keg", par: 6, cost: 160.99, supplierId: "greene-king", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 6, york: 4, harrogate: 5 } },
   { id: "landlord", name: "Timothy Taylor Landlord", category: "Draught", pack: "9 gallon cask", unit: "cask", par: 5, cost: 126.68, supplierId: "greene-king", stock: { leeds: 6, york: 8, harrogate: 4 }, opening: { leeds: 5, york: 6, harrogate: 5 } },
   { id: "aspall", name: "Aspall Cyder", category: "Draught", pack: "30L keg", unit: "keg", par: 4, cost: 98.67, supplierId: "greene-king", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
-  { id: "coke", name: "Coca-Cola", category: "Soft Drinks", pack: "24 × 330ml", unit: "case", par: 10, cost: 24.34, supplierId: "carlsberg", stock: { leeds: 14, york: 11, harrogate: 12 }, opening: { leeds: 12, york: 10, harrogate: 10 } },
-  { id: "tonic", name: "Fever-Tree Tonic", category: "Soft Drinks", pack: "24 × 200ml", unit: "case", par: 6, cost: 24.19, supplierId: "carlsberg", stock: { leeds: 7, york: 5, harrogate: 8 }, opening: { leeds: 5, york: 4, harrogate: 6 } },
-  { id: "smirnoff", name: "Smirnoff Vodka", category: "Spirits", pack: "70cl × 6", unit: "case", par: 4, cost: 86.4, supplierId: "matthew-clark", stock: { leeds: 5, york: 3, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
-  { id: "hendricks", name: "Hendrick’s Gin", category: "Spirits", pack: "70cl bottle", unit: "bottle", par: 6, cost: 28.95, supplierId: "matthew-clark", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 7, york: 4, harrogate: 6 } },
-  { id: "rioja", name: "Campo Viejo Rioja", category: "Wine", pack: "75cl × 6", unit: "case", par: 4, cost: 46.98, supplierId: "matthew-clark", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
-  { id: "white-wine", name: "House White", category: "Wine", pack: "75cl bottle", unit: "bottle", par: 12, cost: 6.48, supplierId: "matthew-clark", stock: { leeds: 17, york: 13, harrogate: 15 }, opening: { leeds: 14, york: 12, harrogate: 12 } },
+  { id: "coke", name: "Coca-Cola", category: "Soft Drinks", pack: "24 × 330ml", unit: "case", bottlesPerCase: 24, containerMl: 330, par: 10, cost: 24.34, supplierId: "carlsberg", stock: { leeds: 14, york: 11, harrogate: 12 }, opening: { leeds: 12, york: 10, harrogate: 10 } },
+  { id: "tonic", name: "Fever-Tree Tonic", category: "Soft Drinks", pack: "24 × 200ml", unit: "case", bottlesPerCase: 24, containerMl: 200, par: 6, cost: 24.19, supplierId: "carlsberg", stock: { leeds: 7, york: 5, harrogate: 8 }, opening: { leeds: 5, york: 4, harrogate: 6 } },
+  { id: "smirnoff", name: "Smirnoff Vodka", category: "Spirits", pack: "70cl × 6", unit: "case", bottlesPerCase: 6, containerMl: 700, par: 4, cost: 86.4, supplierId: "matthew-clark", stock: { leeds: 5, york: 3, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
+  { id: "hendricks", name: "Hendrick’s Gin", category: "Spirits", pack: "70cl bottle", unit: "bottle", containerMl: 700, par: 6, cost: 28.95, supplierId: "matthew-clark", stock: { leeds: 8, york: 5, harrogate: 7 }, opening: { leeds: 7, york: 4, harrogate: 6 } },
+  { id: "rioja", name: "Campo Viejo Rioja", category: "Wine", pack: "75cl × 6", unit: "case", bottlesPerCase: 6, containerMl: 750, par: 4, cost: 46.98, supplierId: "matthew-clark", stock: { leeds: 5, york: 4, harrogate: 4 }, opening: { leeds: 4, york: 3, harrogate: 3 } },
+  { id: "white-wine", name: "House White", category: "Wine", pack: "75cl bottle", unit: "bottle", containerMl: 750, par: 12, cost: 6.48, supplierId: "matthew-clark", stock: { leeds: 17, york: 13, harrogate: 15 }, opening: { leeds: 14, york: 12, harrogate: 12 } },
   { id: "crisps", name: "Pub crisps variety", category: "Food", pack: "48 × 25g", unit: "case", par: 3, cost: 28.73, supplierId: "booker", stock: { leeds: 4, york: 3, harrogate: 2 }, opening: { leeds: 3, york: 2, harrogate: 3 } },
   { id: "milk", name: "Whole milk", category: "Food", pack: "12 × 1L", unit: "case", par: 3, cost: 10.58, supplierId: "paynes", stock: { leeds: 4, york: 2, harrogate: 3 }, opening: { leeds: 3, york: 2, harrogate: 2 } },
   { id: "chips", name: "Skin-on chips", category: "Food", pack: "4 × 2.5kg", unit: "case", par: 5, cost: 138.6, supplierId: "brakes", stock: { leeds: 7, york: 5, harrogate: 6 }, opening: { leeds: 6, york: 4, harrogate: 4 } },
@@ -352,6 +415,7 @@ export function createInitialState(): CellarState {
     suppliers: suppliers.map((supplier) => ({ ...supplier, sites: [...supplier.sites], categories: [...supplier.categories] })),
     documents: seededDocuments,
     products: seededProducts,
+    cocktailRecipes: [],
     counts: seedCounts,
     transfers: [],
     weeklySales: seedWeeklyProductSales(seededProducts, sites, seededDocuments),
@@ -362,7 +426,9 @@ export function createInitialState(): CellarState {
 }
 
 export function upgradeDemoMetrics(state: CellarState): CellarState {
-  if ((state.demoMetricsVersion ?? 0) >= 2) return state;
+  if ((state.demoMetricsVersion ?? 0) >= 2) {
+    return { ...state, cocktailRecipes: Array.isArray(state.cocktailRecipes) ? state.cocktailRecipes : [] };
+  }
 
   const legacyCosts: Record<string, number> = {
     moretti: 112.8,
@@ -399,6 +465,7 @@ export function upgradeDemoMetrics(state: CellarState): CellarState {
   return {
     ...state,
     products,
+    cocktailRecipes: Array.isArray(state.cocktailRecipes) ? state.cocktailRecipes : [],
     weeklySales: refreshedSales,
     demoMetricsVersion: 2,
   };

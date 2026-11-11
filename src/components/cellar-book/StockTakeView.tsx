@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { parForSite, type StockCategory, type StockCount } from "@/lib/cellar-data";
+import { parForSite, productUnitLabel, type StockCategory, type StockCount } from "@/lib/cellar-data";
 import { dateLabel, downloadCsv, money, siteName as getSeedSiteName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -99,7 +99,7 @@ export default function StockTakeView() {
         onHand,
         par,
         suggestedOrder,
-        product.unit,
+        productUnitLabel(product),
       ]),
     ]);
   };
@@ -135,10 +135,10 @@ export default function StockTakeView() {
                 <span className="min-w-0"><span className="block truncate text-xs font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · par {par}</span></span>
                 <span className="text-right text-xs tabular-nums sm:text-center"><span className="block text-[9px] text-muted-foreground sm:hidden">Expected</span>{expected}</span>
                 <div className="min-w-0"><span className="mb-1 block text-right text-[9px] text-muted-foreground sm:hidden">Counted</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="0.1" value={counted} aria-label={`Counted quantity for ${product.name}`} onChange={(event) => changeQuantity(product.id, Number(event.target.value))} className="h-8 px-2 text-right text-xs tabular-nums sm:text-center" /> : <span className="block text-right text-xs font-semibold tabular-nums sm:text-center">{counted}</span>}</div>
-                <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}`}>{variance > 0 ? "+" : ""}{variance} <span className="font-normal">{product.unit}</span></span>
+                <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}`}>{variance > 0 ? "+" : ""}{variance} <span className="font-normal">{productUnitLabel(product)}</span></span>
                 <span className={`hidden text-right text-xs tabular-nums sm:block ${impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}`}>{money(impact)}</span>
-                <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${suggestedOrder > 0 ? "text-warning" : "text-muted-foreground"}`}><span className="mb-1 block text-[9px] font-normal text-muted-foreground">To order</span>{suggestedOrder > 0 ? `${suggestedOrder} ${product.unit}` : "—"}</span>
-                <div className="col-span-full -mt-1 flex flex-wrap justify-end gap-x-4 gap-y-1 text-[10px] sm:hidden"><span className={variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}>Variance {variance > 0 ? "+" : ""}{variance} {product.unit}</span><span className={impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}>Value {money(impact)}</span><span className={suggestedOrder > 0 ? "font-semibold text-warning" : "text-muted-foreground"}>To order {suggestedOrder} {product.unit}</span></div>
+                <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${suggestedOrder > 0 ? "text-warning" : "text-muted-foreground"}`}><span className="mb-1 block text-[9px] font-normal text-muted-foreground">To order</span>{suggestedOrder > 0 ? `${suggestedOrder} ${productUnitLabel(product)}` : "—"}</span>
+                <div className="col-span-full -mt-1 flex flex-wrap justify-end gap-x-4 gap-y-1 text-[10px] sm:hidden"><span className={variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}>Variance {variance > 0 ? "+" : ""}{variance} {productUnitLabel(product)}</span><span className={impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}>Value {money(impact)}</span><span className={suggestedOrder > 0 ? "font-semibold text-warning" : "text-muted-foreground"}>To order {suggestedOrder} {productUnitLabel(product)}</span></div>
               </div>;
             })}</div>)}
           </div>

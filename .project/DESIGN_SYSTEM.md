@@ -28,3 +28,6 @@ CellarBook: a working pub stock ledger on warm paper, with a bottle-green rail, 
 
 ## Voice & tone
 Plain, precise hospitality language. Keep stock actions explicit, label scanned figures as needing review, and never imply email or shared team storage is connected.
+
+## Operational workflows
+Recipe cards separate batch ingredients from per-serve mixers; stock actions use measured ml and the product’s bottle or case volume. Keep case counts explicit wherever a product quantity is shown.
