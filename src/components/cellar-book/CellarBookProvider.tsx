@@ -85,6 +85,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
       }
     } catch {
       window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem("cellarbook-operations-v1");
     }
     setReady(true);
   }, []);
@@ -246,6 +247,7 @@ export function CellarBookProvider({ children }: { children: React.ReactNode }) 
   const setThreshold = (threshold: number) => setData((current) => ({ ...current, threshold }));
   const resetDemo = () => {
     window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem("cellarbook-operations-v1");
     setData(createInitialState());
     setRoleState("Group Admin");
     setSiteState(DEFAULT_SITE);

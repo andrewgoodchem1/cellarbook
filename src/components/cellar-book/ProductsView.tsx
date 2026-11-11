@@ -13,7 +13,7 @@ import type { Product, StockCategory } from "@/lib/cellar-data";
 import { downloadCsv, money, siteName, supplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
-const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables"];
+const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables", "Cocktail mixes"];
 const draughtPackSizes = ["30L keg", "50L keg", "11 gallon keg", "9 gallon cask", "18 gallon cask"];
 
 export default function ProductsView() {

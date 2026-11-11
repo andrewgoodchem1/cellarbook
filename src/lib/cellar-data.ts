@@ -7,7 +7,7 @@ export type Role =
 
 export type DocumentType = "Delivery note" | "Credit note" | "Invoice";
 export type DocumentStatus = "Uploaded" | "Scanning" | "Needs review" | "Approved" | "Disputed";
-export type StockCategory = "Draught" | "Spirits" | "Wine" | "Soft Drinks" | "Food" | "Consumables";
+export type StockCategory = "Draught" | "Spirits" | "Wine" | "Soft Drinks" | "Food" | "Consumables" | "Cocktail mixes";
 
 export interface Site {
   id: string;
