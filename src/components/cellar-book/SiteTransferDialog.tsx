@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { productUnitLabel, type Product, type Site } from "@/lib/cellar-data";
+import { productLabel, productUnitLabel, type Product, type Site } from "@/lib/cellar-data";
 import { toast } from "sonner";
 
 interface SiteTransferDialogProps {
@@ -44,7 +44,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
       toast.error("This transfer couldn’t be saved", { description: "Check the sending pub’s available stock and try again." });
       return;
     }
-    toast.success("Stock transferred", { description: `${amount} ${productUnitLabel(product)} of ${product.name} moved from ${sites.find((site) => site.id === fromSiteId)?.name} to ${sites.find((site) => site.id === toSiteId)?.name}.` });
+    toast.success("Stock transferred", { description: `${amount} ${productUnitLabel(product)} of ${productLabel(product)} moved from ${sites.find((site) => site.id === fromSiteId)?.name} to ${sites.find((site) => site.id === toSiteId)?.name}.` });
     onClose();
   };
 
@@ -74,7 +74,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
             <Label htmlFor="transfer-product">Product</Label>
             <Select value={productId || "choose-product"} onValueChange={(value) => { if (value) { setProductId(value === "choose-product" ? "" : value); setQuantity(""); } }}>
               <SelectTrigger id="transfer-product" className="w-full"><SelectValue placeholder="Choose a product" /></SelectTrigger>
-              <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem>{products.map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {item.category}</SelectItem>)}</SelectContent>
+              <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem>{products.map((item) => <SelectItem key={item.id} value={item.id}>{productLabel(item)} · {item.category}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">

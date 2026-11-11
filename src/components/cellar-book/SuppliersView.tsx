@@ -10,13 +10,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import type { StockCategory, Supplier } from "@/lib/cellar-data";
+import { productLabel, stockCategories, type StockCategory, type Supplier } from "@/lib/cellar-data";
 import { dateLabel, money } from "@/lib/cellar-utils";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
 import Link from "next/link";
 import { toast } from "sonner";
 
-const supplierCategories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables", "Cocktail mixes"];
+const supplierCategories = stockCategories;
 
 export default function SuppliersView() {
   const { data, role, siteId, canDo, addSupplier, setSupplierArchived, allowedSiteIds } = useCellarBook();
@@ -124,7 +124,7 @@ export default function SuppliersView() {
             const product = data.products.find((item) => item.id === productId);
             if (!product) return null;
             const prices = stats.docs.flatMap((document) => document.lines.filter((line) => line.productId === productId).map((line) => ({ date: document.date, price: line.unitCost, number: document.number }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
-            return <div key={productId} className="rounded-md border border-border p-3"><div className="flex items-center justify-between gap-2"><span className="truncate text-xs font-semibold">{product.name}</span><span className="shrink-0 text-[10px] text-muted-foreground">Current {money(product.cost)}</span></div><div className="mt-2 grid grid-cols-3 gap-2">{prices.length ? prices.map((entry) => <span key={`${entry.number}-${entry.date}`} className="rounded-sm bg-muted/50 p-2"><span className="block truncate text-[9px] text-muted-foreground">{dateLabel(entry.date)}</span><strong className="mt-1 block text-xs tabular-nums">{money(entry.price)}</strong></span>) : <span className="col-span-3 text-[10px] text-muted-foreground">No historical prices recorded.</span>}</div></div>;
+            return <div key={productId} className="rounded-md border border-border p-3"><div className="flex items-center justify-between gap-2"><span className="truncate text-xs font-semibold">{productLabel(product)}</span><span className="shrink-0 text-[10px] text-muted-foreground">Current {money(product.cost)}</span></div><div className="mt-2 grid grid-cols-3 gap-2">{prices.length ? prices.map((entry) => <span key={`${entry.number}-${entry.date}`} className="rounded-sm bg-muted/50 p-2"><span className="block truncate text-[9px] text-muted-foreground">{dateLabel(entry.date)}</span><strong className="mt-1 block text-xs tabular-nums">{money(entry.price)}</strong></span>) : <span className="col-span-3 text-[10px] text-muted-foreground">No historical prices recorded.</span>}</div></div>;
           }) : <p className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">Matched product prices will appear here as paperwork is reviewed.</p>}</div>}
           {canManageSuppliers && <div className="flex justify-end border-t border-border pt-3"><Button variant="destructive" size="sm" onClick={() => setSupplierToArchive(selectedSupplier)}>Remove supplier</Button></div>}
         </>;

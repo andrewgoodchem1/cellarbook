@@ -9,7 +9,10 @@ export type Role =
 
 export type DocumentType = "Delivery note" | "Credit note" | "Invoice";
 export type DocumentStatus = "Uploaded" | "Scanning" | "Needs review" | "Approved" | "Disputed";
-export type StockCategory = "Draught" | "Spirits" | "Wine" | "Soft Drinks" | "Food" | "Consumables" | "Cocktail mixes";
+export type StockCategory = "Draught" | "Bottled Beer" | "Cider" | "Alcopops" | "Spirits" | "Wine" | "Soft Drinks" | "Food" | "Consumables" | "Cocktail mixes";
+
+export const stockCategories: StockCategory[] = ["Draught", "Bottled Beer", "Cider", "Alcopops", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables", "Cocktail mixes"];
+export const bottledDrinkCategories: StockCategory[] = ["Bottled Beer", "Cider", "Alcopops"];
 
 export interface SiteDraughtLine {
   productId: string;
@@ -41,6 +44,7 @@ export interface Supplier {
 export interface Product {
   id: string;
   name: string;
+  flavour?: string;
   archived?: boolean;
   category: StockCategory;
   pack: string;
@@ -53,6 +57,11 @@ export interface Product {
   supplierId: string;
   stock: Record<string, number>;
   opening: Record<string, number>;
+}
+
+export function productLabel(product: Pick<Product, "name" | "flavour">): string {
+  const flavour = product.flavour?.trim();
+  return flavour ? `${product.name} · ${flavour}` : product.name;
 }
 
 export function inferContainerMl(pack: string): number | undefined {

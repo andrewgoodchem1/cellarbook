@@ -11,12 +11,13 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { inferCaseSize, inferContainerMl, parForSite, productUnitLabel, type Product, type StockCategory } from "@/lib/cellar-data";
+import { bottledDrinkCategories, inferCaseSize, inferContainerMl, parForSite, productLabel, productUnitLabel, stockCategories, type Product, type StockCategory } from "@/lib/cellar-data";
 import { downloadCsv, money, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
-const categories: StockCategory[] = ["Draught", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables", "Cocktail mixes"];
+const categories = stockCategories;
 const draughtPackSizes = ["30L keg", "50L keg", "11 gallon keg", "9 gallon cask", "18 gallon cask"];
+const bottleCountCategories: StockCategory[] = [...bottledDrinkCategories, "Spirits", "Wine"];
 
 function packForCaseSize(pack: string, size: string) {
   const leadingCount = pack.match(/^(\s*)\d+\s*[×x](\s*.+)$/i);
@@ -38,23 +39,23 @@ export default function ProductsView() {
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
-  const [form, setForm] = useState({ name: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
+  const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
   const canEdit = role === "Group Admin" && canDo("edit");
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
   const activeProducts = useMemo(() => data.products.filter((product) => !product.archived), [data.products]);
   const archivedProducts = data.products.filter((product) => product.archived);
-  const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${product.name} ${product.pack} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
+  const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
 
   const archiveProduct = () => {
     if (!productToArchive) return;
-    if (setProductArchived(productToArchive.id, true)) toast.success(`${productToArchive.name} removed from active products.`, { description: "Past counts, paperwork and reports are unchanged." });
+    if (setProductArchived(productToArchive.id, true)) toast.success(`${productLabel(productToArchive)} removed from active products.`, { description: "Past counts, paperwork and reports are unchanged." });
     else toast.error("Couldn’t remove this product.");
     setProductToArchive(null);
   };
 
   const restoreProduct = (product: Product) => {
-    if (setProductArchived(product.id, false)) toast.success(`${product.name} restored to active products.`);
+    if (setProductArchived(product.id, false)) toast.success(`${productLabel(product)} restored to active products.`);
     else toast.error("Couldn’t restore this product.");
   };
 
@@ -64,19 +65,19 @@ export default function ProductsView() {
       return;
     }
     setEditingProduct(null);
-    setForm({ name: "", category: "Draught", pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
+    setForm({ name: "", flavour: "", category: "Draught", pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
   };
 
   const openEdit = (product: Product) => {
     setEditingProduct(product);
-    setForm({ name: product.name, category: product.category, pack: product.pack, unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit, caseSize: String(product.bottlesPerCase ?? inferCaseSize(product.pack) ?? 6), containerMl: String(product.containerMl ?? inferContainerMl(product.pack) ?? ""), par: String(product.par), sitePars: Object.fromEntries(sites.map((site) => [site.id, product.parBySite?.[site.id] === undefined ? "" : String(product.parBySite[site.id])])), cost: String(product.cost), supplierId: product.supplierId });
+    setForm({ name: product.name, flavour: product.flavour ?? "", category: product.category, pack: product.pack, unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit, caseSize: String(product.bottlesPerCase ?? inferCaseSize(product.pack) ?? 6), containerMl: String(product.containerMl ?? inferContainerMl(product.pack) ?? ""), par: String(product.par), sitePars: Object.fromEntries(sites.map((site) => [site.id, product.parBySite?.[site.id] === undefined ? "" : String(product.parBySite[site.id])])), cost: String(product.cost), supplierId: product.supplierId });
     setProductDialogOpen(true);
   };
 
   const saveProduct = () => {
     const hasInvalidSitePar = Object.values(form.sitePars).some((value) => value.trim() !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0));
-    const tracksLiquidVolume = ["Spirits", "Wine"].includes(form.category) || (form.category === "Soft Drinks" && form.unit !== "litre");
+    const tracksLiquidVolume = bottleCountCategories.includes(form.category) || (form.category === "Soft Drinks" && form.unit !== "litre");
     const invalidContainer = tracksLiquidVolume && (!Number.isFinite(Number(form.containerMl)) || Number(form.containerMl) <= 0);
     const invalidCaseSize = tracksLiquidVolume && form.unit === "case" && ![6, 12, 15, 24].includes(Number(form.caseSize));
     if (!form.name.trim() || !form.pack.trim() || !suppliers.some((supplier) => supplier.id === form.supplierId) || invalidContainer || invalidCaseSize || !Number.isFinite(Number(form.par)) || Number(form.par) < 0 || !Number.isFinite(Number(form.cost)) || Number(form.cost) < 0 || hasInvalidSitePar) {
@@ -84,13 +85,14 @@ export default function ProductsView() {
       return;
     }
     const { sitePars, caseSize, containerMl, ...productFields } = form;
+    const flavour = form.flavour.trim() || undefined;
     const parBySite = Object.fromEntries(Object.entries(sitePars).flatMap(([id, value]) => value.trim() === "" ? [] : [[id, Number(value)]]));
     const packDetails = tracksLiquidVolume ? {
       bottlesPerCase: form.unit === "case" ? Number(caseSize) : undefined,
       containerMl: Number(containerMl),
     } : {};
     if (editingProduct) {
-      if (!updateProduct({ ...editingProduct, ...productFields, ...packDetails, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost) })) {
+      if (!updateProduct({ ...editingProduct, ...productFields, ...packDetails, name: form.name.trim(), flavour, pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost) })) {
         toast.error("Product changes weren’t saved", { description: "Only a Group Admin can manage the product catalogue." });
         return;
       }
@@ -98,7 +100,7 @@ export default function ProductsView() {
     } else {
       const id = crypto.randomUUID();
       const stock = Object.fromEntries(sites.map((site) => [site.id, 0]));
-      if (!addProduct({ id, ...productFields, ...packDetails, name: form.name.trim(), pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } })) {
+      if (!addProduct({ id, ...productFields, ...packDetails, name: form.name.trim(), flavour, pack: form.pack.trim(), par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } })) {
         toast.error("Product wasn’t added", { description: "Check the supplier and your catalogue access, then try again." });
         return;
       }
@@ -111,7 +113,7 @@ export default function ProductsView() {
     const values = activeSiteIds.map((id) => parForSite(product, id));
     return values.length > 0 && values.every((value) => value === values[0]) ? String(values[0]) : values.length > 0 ? "Varies" : String(product.par);
   };
-  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Category", "Pack", "Unit", "Default par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"], ...products.map((product) => [product.name, product.category, product.pack, productUnitLabel(product), product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.flatMap((id) => [product.stock[id] ?? 0, parForSite(product, id)]), supplierName(product.supplierId)])]);
+  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Flavour / variation", "Category", "Pack", "Unit", "Default par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"], ...products.map((product) => [product.name, product.flavour ?? "", product.category, product.pack, productUnitLabel(product), product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.flatMap((id) => [product.stock[id] ?? 0, parForSite(product, id)]), supplierName(product.supplierId)])]);
 
   return (
     <div className="space-y-5">
@@ -163,14 +165,14 @@ export default function ProductsView() {
             <TableBody>
               {products.map((product) => (
                 <TableRow key={product.id}>
-                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{product.name}</span><span className="block truncate text-[10px] text-muted-foreground">{product.category}</span></TableCell>
+                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.category}</span></TableCell>
                   <TableCell>{product.category}</TableCell>
                   <TableCell><span className="block text-xs">{product.pack}</span><span className="text-[10px] text-muted-foreground">per {productUnitLabel(product)}</span></TableCell>
                   <TableCell className="text-right tabular-nums">{parLabel(product)}</TableCell>
                   {showPrices && <TableCell className="text-right font-semibold tabular-nums">{money(product.cost)}</TableCell>}
                   {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</TableCell>)}
                   <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
-                  {canEdit && <TableCell><div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${product.name}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div></TableCell>}
+                  {canEdit && <TableCell><div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div></TableCell>}
                 </TableRow>
               ))}
             </TableBody>
@@ -183,8 +185,8 @@ export default function ProductsView() {
               <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><PackagePlus size={16} /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{product.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {product.pack}</p></div>
-                  {canEdit && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${product.name}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${product.name}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
+                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {product.pack}</p></div>
+                  {canEdit && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong><span> / {parForSite(product, id)} par</span></span>)}
@@ -199,7 +201,7 @@ export default function ProductsView() {
         <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId)} · low stock highlights when on hand falls below par</div>
       </section>
 
-      {canEdit && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{archivedProducts.length}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{product.name}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{product.category} · {product.pack} · per {productUnitLabel(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}
+      {canEdit && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{archivedProducts.length}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{product.category} · {product.pack} · per {productUnitLabel(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}
 
       <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
         <DialogContent className="max-w-lg">
@@ -209,7 +211,8 @@ export default function ProductsView() {
             <DialogDescription>Set a pack size and par level so the stock taker counts the right unit.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-name">Product name</Label><Input id="product-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. House pale ale" /></div>
+        <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-name">Product name</Label><Input id="product-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. House pale ale" /></div>
+        <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-flavour">Flavour or variation <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="product-flavour" value={form.flavour} onChange={(event) => setForm({ ...form, flavour: event.target.value })} placeholder="e.g. Berry, Lime, Alcohol-free" maxLength={80} /><p className="text-xs leading-5 text-muted-foreground">Add the same product again with another flavour to count each one separately.</p></div>
             <div className="space-y-1.5">
               <Label htmlFor="product-category">Category</Label>
               <Select value={form.category} onValueChange={(value) => {
@@ -218,8 +221,8 @@ export default function ProductsView() {
                 setForm((current) => ({
                   ...current,
                   category: nextCategory,
-                  unit: ["Spirits", "Wine"].includes(nextCategory) && !["Spirits", "Wine"].includes(current.category)
-                    ? "bottle"
+                  unit: bottleCountCategories.includes(nextCategory) && !bottleCountCategories.includes(current.category)
+                    ? ["Spirits", "Wine"].includes(nextCategory) ? "bottle" : "case"
                     : nextCategory === "Soft Drinks" && current.category !== "Soft Drinks"
                       ? "case"
                       : current.unit,
@@ -246,18 +249,18 @@ export default function ProductsView() {
                 <Input id="product-pack" value={form.pack} onChange={(event) => {
                   const pack = event.target.value;
                   setForm((current) => ({ ...current, pack, containerMl: inferContainerMl(pack) ? String(inferContainerMl(pack)) : current.containerMl, caseSize: inferCaseSize(pack) ? String(inferCaseSize(pack)) : current.caseSize }));
-                }} placeholder={form.category === "Soft Drinks" && form.unit === "litre" ? "e.g. 10L bag-in-box" : form.category === "Spirits" || form.category === "Wine" ? "e.g. 70cl bottle" : "e.g. 24 × 330ml"} />
+                }} placeholder={form.category === "Soft Drinks" && form.unit === "litre" ? "e.g. 10L bag-in-box" : ["Spirits", "Wine"].includes(form.category) ? "e.g. 70cl bottle" : "e.g. 24 × 330ml"} />
               )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="product-unit">Stock count unit</Label>
-              {form.category === "Spirits" || form.category === "Wine" ? (
+              {bottleCountCategories.includes(form.category) ? (
                 <>
                   <Select value={form.unit === "case" ? "case" : "bottle"} onValueChange={(value) => value && setForm((current) => ({ ...current, unit: value }))}>
                     <SelectTrigger id="product-unit" className="w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent><SelectItem value="bottle">Each bottle</SelectItem><SelectItem value="case">Case</SelectItem></SelectContent>
+                    <SelectContent><SelectItem value="bottle">Each bottle or can</SelectItem><SelectItem value="case">Case</SelectItem></SelectContent>
                   </Select>
-                  {form.unit === "case" && <div className="space-y-1.5"><Label htmlFor="product-case-size">Bottles per case</Label><Select value={form.caseSize} onValueChange={(value) => value && setForm((current) => ({ ...current, caseSize: value, pack: packForCaseSize(current.pack, value) }))}><SelectTrigger id="product-case-size" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>Case of {size}</SelectItem>)}</SelectContent></Select></div>}
+                  {form.unit === "case" && <div className="space-y-1.5"><Label htmlFor="product-case-size">Containers per case</Label><Select value={form.caseSize} onValueChange={(value) => value && setForm((current) => ({ ...current, caseSize: value, pack: packForCaseSize(current.pack, value) }))}><SelectTrigger id="product-case-size" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>Case of {size}</SelectItem>)}</SelectContent></Select></div>}
                 </>
               ) : form.category === "Soft Drinks" ? (
                 <>
@@ -272,7 +275,7 @@ export default function ProductsView() {
                 <Input id="product-unit" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} placeholder="case, keg, bottle…" />
               )}
             </div>
-            {(["Spirits", "Wine"].includes(form.category) || (form.category === "Soft Drinks" && form.unit === "case")) && <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-container-volume">Bottle / container volume (ml)</Label><Input id="product-container-volume" type="number" min="1" step="1" value={form.containerMl} onChange={(event) => setForm({ ...form, containerMl: event.target.value })} placeholder="e.g. 700" /><p className="text-xs leading-5 text-muted-foreground">Used to convert cocktail recipe measures back to stock units.</p></div>}
+            {(bottleCountCategories.includes(form.category) || (form.category === "Soft Drinks" && form.unit === "case")) && <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-container-volume">Bottle / container volume (ml)</Label><Input id="product-container-volume" type="number" min="1" step="1" value={form.containerMl} onChange={(event) => setForm({ ...form, containerMl: event.target.value })} placeholder="e.g. 330" /><p className="text-xs leading-5 text-muted-foreground">Used to calculate the contents of each bottle or can.</p></div>}
             <div className="space-y-1.5"><Label htmlFor="product-par">Default par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>
             <div className="space-y-2 sm:col-span-2"><div><p className="text-sm font-medium">Par by pub</p><p className="text-xs leading-5 text-muted-foreground">Set each target in {form.unit}. Leave a field blank to use the default par.</p></div><div className="grid gap-2 sm:grid-cols-2">{sites.map((site) => <div key={site.id} className="flex items-center justify-between gap-3 rounded-sm border border-border bg-muted/20 px-3 py-2"><Label htmlFor={`product-par-${site.id}`} className="min-w-0 truncate text-xs">{site.name}</Label><Input id={`product-par-${site.id}`} type="number" min="0" step="1" inputMode="numeric" aria-label={`${site.name} par level`} placeholder={`Default · ${form.par}`} value={form.sitePars[site.id] ?? ""} onChange={(event) => setForm((current) => ({ ...current, sitePars: { ...current.sitePars, [site.id]: event.target.value } }))} className="h-8 w-24 shrink-0 text-right tabular-nums" /></div>)}</div></div>
             {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">Current cost (£)</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
@@ -281,7 +284,7 @@ export default function ProductsView() {
           <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct} disabled={!suppliers.length}><Plus size={15} /> Save product</Button></DialogFooter>
         </DialogContent>
       </Dialog>
-      <AlertDialog open={Boolean(productToArchive)} onOpenChange={(open) => { if (!open) setProductToArchive(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remove {productToArchive?.name} from active products?</AlertDialogTitle><AlertDialogDescription>This hides the product from new stock entries and draught setup. Existing counts, supplier paperwork, stock history and reports stay unchanged. You can restore the product later.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep product</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={archiveProduct}>Remove product</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+      <AlertDialog open={Boolean(productToArchive)} onOpenChange={(open) => { if (!open) setProductToArchive(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remove {productToArchive ? productLabel(productToArchive) : "this product"} from active products?</AlertDialogTitle><AlertDialogDescription>This hides the product from new stock entries and draught setup. Existing counts, supplier paperwork, stock history and reports stay unchanged. You can restore the product later.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep product</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={archiveProduct}>Remove product</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </div>
   );
 }

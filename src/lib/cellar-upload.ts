@@ -1,4 +1,4 @@
-import type { CellarDocument, DocumentLine, DocumentType, Product, Supplier, UploadReviewDraft } from "@/lib/cellar-data";
+import { productLabel, type CellarDocument, type DocumentLine, type DocumentType, type Product, type Supplier, type UploadReviewDraft } from "@/lib/cellar-data";
 
 export interface ExtractedSupplierLine {
   description: string;
@@ -39,7 +39,8 @@ function createExtractedLines(extraction: SupplierDocumentExtraction, products: 
   const direction = type === "Credit note" ? -1 : 1;
   return extraction.lines.map((line, index) => {
     const normalizedDescription = normalizeProductName(line.description);
-    const match = products.find((product) => normalizeProductName(product.name) === normalizedDescription);
+    const matches = products.filter((product) => normalizeProductName(productLabel(product)) === normalizedDescription);
+    const match = matches.length === 1 ? matches[0] : undefined;
     const quantity = Math.abs(line.quantity ?? 0) * direction;
     const unitCost = Math.abs(line.unitCost ?? 0);
     const sourceLineTotal = line.lineTotal ?? (line.quantity !== null && line.unitCost !== null ? line.quantity * line.unitCost : 0);

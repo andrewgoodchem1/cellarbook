@@ -12,7 +12,7 @@ import ProductPicker from "@/components/cellar-book/ProductPicker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import type { CellarDocument, DocumentLine, DocumentType, Site, Supplier, UploadReviewDraft } from "@/lib/cellar-data";
+import { productLabel, type CellarDocument, type DocumentLine, type DocumentType, type Site, type Supplier, type UploadReviewDraft } from "@/lib/cellar-data";
 import { money } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -64,7 +64,7 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, a
         ...patch,
         credit: isCredit,
         quantity,
-        ...(chosen ? { description: chosen.name, pack: chosen.pack, unitCost: chosen.cost } : {}),
+        ...(chosen ? { description: productLabel(chosen), pack: chosen.pack, unitCost: chosen.cost } : {}),
       };
       next.lineTotal = Number((next.quantity * next.unitCost).toFixed(2));
       return next;

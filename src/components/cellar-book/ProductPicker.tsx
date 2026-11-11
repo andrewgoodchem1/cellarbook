@@ -5,7 +5,7 @@ import { Check, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import type { Product } from "@/lib/cellar-data";
+import { productLabel, type Product } from "@/lib/cellar-data";
 
 interface ProductPickerProps {
   products: Product[];
@@ -20,7 +20,7 @@ export default function ProductPicker({ products, productId, onSelect }: Product
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={<Button type="button" variant="outline" aria-label="Match product" aria-expanded={open} className={`h-9 w-full min-w-0 justify-between gap-2 px-2 text-left text-xs ${selected ? "" : "border-warning/40 text-warning"}`} />}>
-        <span className="min-w-0 flex-1 truncate">{selected?.name ?? "Match product"}{selected?.archived ? <span className="text-muted-foreground"> · removed</span> : null}</span><ChevronsUpDown size={13} className="shrink-0 opacity-60" />
+        <span className="min-w-0 flex-1 truncate">{selected ? productLabel(selected) : "Match product"}{selected?.archived ? <span className="text-muted-foreground"> · removed</span> : null}</span><ChevronsUpDown size={13} className="shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[min(20rem,calc(100vw-3rem))] p-0">
         <Command>
@@ -31,8 +31,8 @@ export default function ProductPicker({ products, productId, onSelect }: Product
               <CommandItem value="unmatched free text" onSelect={() => { onSelect(null); setOpen(false); }}>
                 <span className="min-w-0 flex-1 truncate">Leave unmatched</span>{!productId && <Check size={14} className="shrink-0" />}
               </CommandItem>
-              {products.map((product) => <CommandItem key={product.id} value={`${product.name} ${product.pack}`} onSelect={() => { onSelect(product.id); setOpen(false); }}>
-                <span className="min-w-0 flex-1 truncate">{product.name}<span className="ml-1 text-muted-foreground">· {product.pack}{product.archived ? " · removed" : ""}</span></span>{productId === product.id && <Check size={14} className="shrink-0" />}
+              {products.map((product) => <CommandItem key={product.id} value={`${productLabel(product)} ${product.pack}`} onSelect={() => { onSelect(product.id); setOpen(false); }}>
+                <span className="min-w-0 flex-1 truncate">{productLabel(product)}<span className="ml-1 text-muted-foreground">· {product.pack}{product.archived ? " · removed" : ""}</span></span>{productId === product.id && <Check size={14} className="shrink-0" />}
               </CommandItem>)}
             </CommandGroup>
           </CommandList>

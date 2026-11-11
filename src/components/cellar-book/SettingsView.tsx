@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { roles, type PermissionAction } from "@/lib/cellar-data";
+import { productLabel, roles, type PermissionAction } from "@/lib/cellar-data";
 import { downloadCsv, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
 
 const permissions: Array<{ action: PermissionAction; label: string }> = [
@@ -34,7 +34,7 @@ export default function SettingsView() {
   const supplierName = (id: string) => getSupplierName(id, data.suppliers);
   const canUploadDocuments = canDo("upload-any") || canDo("upload-delivery");
   const exportAll = () => downloadCsv("cellarbook-documents.csv", [["Date", "Type", "Supplier", "Document number", "Site", "Status", "Total"], ...data.documents.map((document) => [document.date, document.type, supplierName(document.supplierId), document.number, siteName(document.siteId), document.status, document.total.toFixed(2)])]);
-  const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Site", "Product", "Category", "Pack", "Opening", "On hand", "Current cost", "Stock value"], ...data.products.flatMap((product) => data.sites.map((site) => [site.name, product.name, product.category, product.pack, product.opening[site.id] ?? 0, product.stock[site.id] ?? 0, product.cost.toFixed(2), ((product.stock[site.id] ?? 0) * product.cost).toFixed(2)]))]);
+  const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Site", "Product", "Category", "Pack", "Opening", "On hand", "Current cost", "Stock value"], ...data.products.flatMap((product) => data.sites.map((site) => [site.name, productLabel(product), product.category, product.pack, product.opening[site.id] ?? 0, product.stock[site.id] ?? 0, product.cost.toFixed(2), ((product.stock[site.id] ?? 0) * product.cost).toFixed(2)]))]);
 
   return (
     <div className="space-y-5">

@@ -13,7 +13,7 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
 import { downloadWastageReportPdf } from "@/lib/cellar-wastage-report";
 import { downloadCellarCleaningReportPdf } from "@/lib/cellar-cleaning-report";
-import { productUnitLabel, type Product } from "@/lib/cellar-data";
+import { productLabel, productUnitLabel, type Product } from "@/lib/cellar-data";
 import type { CleaningRecord, WastageReason, WastageRecord } from "@/lib/cellar-operations";
 import { toast } from "sonner";
 
@@ -211,7 +211,7 @@ export default function WastageView() {
         date: wastageForm.date,
         siteId: chosenSiteId,
         productId: product.id,
-        itemName: product.name,
+        itemName: productLabel(product),
         quantity,
         unit: measuredByVolume ? "ml" : productUnitLabel(product),
         reason: wastageForm.reason,

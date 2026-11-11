@@ -11,7 +11,7 @@ import CellarStatus from "@/components/cellar-book/CellarStatus";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { CellarDocument, DocumentLine } from "@/lib/cellar-data";
+import { productLabel, type CellarDocument, type DocumentLine } from "@/lib/cellar-data";
 import { dateLabel, downloadCsv, money, supplierName as getSupplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
@@ -63,7 +63,7 @@ export default function DocumentDetailView() {
     const nextLines = draft.lines.map((line) => {
       if (line.id !== lineId) return line;
       const product = patch.productId ? data.products.find((item) => item.id === patch.productId) : undefined;
-      const next = { ...line, ...patch, ...(product ? { description: product.name, pack: product.pack, unitCost: product.cost } : {}) };
+      const next = { ...line, ...patch, ...(product ? { description: productLabel(product), pack: product.pack, unitCost: product.cost } : {}) };
       next.lineTotal = Number((next.quantity * next.unitCost).toFixed(2));
       return next;
     });

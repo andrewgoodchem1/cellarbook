@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
+import { productLabel } from "@/lib/cellar-data";
 import type { CellarDocument, Product, Site, StockCount, StockTransfer, Supplier } from "@/lib/cellar-data";
 import type { CleaningRecord, WastageRecord } from "@/lib/cellar-operations";
 
@@ -66,7 +67,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
   const contentWidth = pageWidth - pageMargin * 2;
   const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.name]));
   const siteNames = new Map(sites.map((site) => [site.id, site.name]));
-  const productNames = new Map(products.map((product) => [product.id, product.name]));
+  const productNames = new Map(products.map((product) => [product.id, productLabel(product)]));
   let photosIncluded = 0;
   let photosMissing = 0;
 

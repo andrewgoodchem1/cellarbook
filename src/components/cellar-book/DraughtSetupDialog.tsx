@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import type { Site, SiteDraughtLine } from "@/lib/cellar-data";
+import { productLabel, type Site, type SiteDraughtLine } from "@/lib/cellar-data";
 
 interface DraughtSetupDialogProps {
   site: Site;
@@ -62,9 +62,9 @@ export default function DraughtSetupDialog({ site, onClose }: DraughtSetupDialog
               const selected = cleaningPints[product.id] !== undefined;
               return (
                 <div key={product.id} className="flex min-w-0 items-center gap-3 rounded-md border border-border px-3 py-2.5">
-                  <Checkbox checked={selected} onCheckedChange={(checked) => toggleProduct(product.id, checked === true)} aria-label={`Sell ${product.name} on draught at ${site.name}`} />
+                  <Checkbox checked={selected} onCheckedChange={(checked) => toggleProduct(product.id, checked === true)} aria-label={`Sell ${productLabel(product)} on draught at ${site.name}`} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{product.name}</p>
+                    <p className="truncate text-sm font-medium">{productLabel(product)}</p>
                     <p className="truncate text-xs text-muted-foreground">{product.pack}</p>
                   </div>
                   {selected && <div className="w-24 shrink-0 space-y-1"><Label htmlFor={`clean-pints-${product.id}`} className="text-[10px]">Pints drawn off</Label><Input id={`clean-pints-${product.id}`} type="number" min="0.1" step="0.1" value={cleaningPints[product.id]} onChange={(event) => setCleaningPints((current) => ({ ...current, [product.id]: event.target.value }))} /></div>}
