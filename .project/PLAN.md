@@ -23,3 +23,5 @@ CellarBook currently focuses on pub operations rather than customer accounts. Ad
 - Changing plans, prices, or subscription packaging.
 - Public marketing pages or sales materials.
 - A staff-operated support ticketing system.
+
+<!-- Built by the platform on 2026-11-11. -->

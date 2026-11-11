@@ -2,13 +2,19 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, BookOpen, ClipboardCheck, Droplets, FileText, Users, Building2 } from "lucide-react";
+import { ArrowUpRight, BookOpen, ClipboardCheck, Droplets, FileText, Users, Building2, Mail } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 
 type UsagePeriod = "month" | "all";
+
+interface AccountDashboardViewProps {
+  today: string;
+  isOwner: boolean;
+  feedbackHref: string | null;
+}
 
 function isInPeriod(date: string, period: UsagePeriod, today: string) {
   if (period === "all") return true;
@@ -48,7 +54,7 @@ const helpResources = [
   },
 ];
 
-export default function AccountDashboardView({ today, isOwner }: { today: string; isOwner: boolean }) {
+export default function AccountDashboardView({ today, isOwner, feedbackHref }: AccountDashboardViewProps) {
   const { data, operations, groupName, role } = useCellarBook();
   const [period, setPeriod] = useState<UsagePeriod>("month");
   const metrics = useMemo(() => {
@@ -129,6 +135,24 @@ export default function AccountDashboardView({ today, isOwner }: { today: string
               </CardContent>
             </Card>
           ))}
+        </div>
+        <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <Mail size={18} className="mt-0.5 shrink-0 text-primary" />
+            <div>
+              <p className="text-sm font-semibold">Have feedback?</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {feedbackHref ? "Send a note straight to the CellarBook team." : "The feedback email hasn’t been set up yet."}
+              </p>
+            </div>
+          </div>
+          {feedbackHref ? (
+            <Button nativeButton={false} variant="outline" render={<a href={feedbackHref} />}>
+              Send feedback<ArrowUpRight size={15} />
+            </Button>
+          ) : (
+            <Button type="button" variant="outline" disabled>Send feedback</Button>
+          )}
         </div>
       </section>
 
