@@ -86,6 +86,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const allowedSites = sites.filter((site) => allowedSiteIds.includes(site.id));
   const visibleSiteIds = allowedSites.map((site) => site.id);
   const siteOptions = role === "Group Admin" ? [{ id: "group", name: "All sites", town: "Group" }, ...sites] : allowedSites;
+  const selectedSite = siteOptions.find((site) => site.id === siteId);
 
   const handleSiteChange = (value: string | null) => {
     if (!value) return;
@@ -140,7 +141,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
     <Select value={siteId} onValueChange={handleSiteChange}>
       <SelectTrigger aria-label="Select pub site" className="h-9 w-full border-transparent bg-transparent px-2 text-sidebar-foreground hover:bg-sidebar-accent focus-visible:ring-sidebar-ring">
         <Building2 size={15} />
-        <SelectValue />
+        <span className="min-w-0 flex-1 truncate text-left">{selectedSite ? `${selectedSite.name}${selectedSite.town !== "Group" ? ` · ${selectedSite.town}` : ""}` : "Select pub site"}</span>
       </SelectTrigger>
       <SelectContent align="start">
         {siteOptions.map((site) => <SelectItem value={site.id} key={site.id}>{site.name}{site.town !== "Group" ? ` · ${site.town}` : ""}</SelectItem>)}
