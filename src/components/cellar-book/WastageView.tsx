@@ -97,6 +97,12 @@ function volumeEquivalent(category: Product["category"], millilitres: number) {
   return "";
 }
 
+function wastageQuantityLabel(quantity: number, unit: string, product: Product | undefined) {
+  return unit === "ml" && product
+    ? `${compactNumber(quantity)} ml · ${volumeEquivalent(product.category, quantity)}`
+    : `${compactNumber(quantity, 2)} ${unit}`;
+}
+
 export default function WastageView() {
   const { data, siteId, role, canDo, ready: cellarReady, allowedSiteIds, operations: store, setOperations: setStore } = useCellarBook();
   const [view, setView] = useState<View>("wastage");
@@ -131,6 +137,30 @@ export default function WastageView() {
   const selectedSite = visibleSites.find((site) => site.id === siteId);
   const periodFrom = today ? periodStart(period, today) : "";
   const visibleWastage = useMemo(() => store.wastage.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= periodFrom && record.date <= today).sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`)), [store.wastage, visibleSiteIds, periodFrom, today]);
+  const monthlyWastageGroups = useMemo(() => {
+    const groups = new Map<string, { siteId: string; productId: string; itemName: string; unit: string; quantity: number; records: WastageRecord[]; estimatedValue: number }>();
+    for (const record of visibleWastage) {
+      const key = JSON.stringify([record.siteId, record.productId, record.unit]);
+      const existing = groups.get(key);
+      const product = data.products.find((item) => item.id === record.productId);
+      if (existing) {
+        existing.quantity += record.quantity;
+        existing.records.push(record);
+        existing.estimatedValue += wastageValue(record, product);
+      } else {
+        groups.set(key, {
+          siteId: record.siteId,
+          productId: record.productId,
+          itemName: record.itemName,
+          unit: record.unit,
+          quantity: record.quantity,
+          records: [record],
+          estimatedValue: wastageValue(record, product),
+        });
+      }
+    }
+    return [...groups.entries()].map(([key, group]) => ({ key, ...group }));
+  }, [data.products, visibleWastage]);
   const reportSiteIds = reportSiteId === "all" ? visibleSiteIds : visibleSiteIds.includes(reportSiteId) ? [reportSiteId] : [];
   const reportWastage = useMemo(() => store.wastage.filter((record) => reportSiteIds.includes(record.siteId) && (!reportFrom || record.date >= reportFrom) && (!reportTo || record.date <= reportTo)).sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`)), [store.wastage, reportSiteIds, reportFrom, reportTo]);
   const reportCleaning = useMemo(() => store.cleaning.filter((record) => reportSiteIds.includes(record.siteId) && (!reportFrom || record.date >= reportFrom) && (!reportTo || record.date <= reportTo)).sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`)), [store.cleaning, reportSiteIds, reportFrom, reportTo]);
@@ -362,13 +392,17 @@ export default function WastageView() {
             </div> : <div className="px-4 py-8 text-center sm:px-5"><p className="text-sm font-semibold">No wastage logged in these eight weeks</p><p className="mt-1 text-xs text-muted-foreground">Record losses as they happen and the weekly trend will build here.</p></div>}
           </section>
           <section className="overflow-hidden rounded-md border border-border bg-card">
-            <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Wastage register</p><h3 className="mt-1 font-heading text-2xl">{visibleWastage.length} {visibleWastage.length === 1 ? "entry" : "entries"}</h3></div>{canRecord && <Button variant="outline" size="sm" className="gap-2" onClick={() => setWastageOpen(true)}><Plus size={14} /> Add entry</Button>}</div>
-            {visibleWastage.length ? <div className="divide-y divide-border">{visibleWastage.map((record) => {
+            <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Wastage register</p><h3 className="mt-1 font-heading text-2xl">{period === "month" ? <>{monthlyWastageGroups.length} {monthlyWastageGroups.length === 1 ? "stock item" : "stock items"} · {visibleWastage.length} {visibleWastage.length === 1 ? "entry" : "entries"}</> : <>{visibleWastage.length} {visibleWastage.length === 1 ? "entry" : "entries"}</>}</h3></div>{canRecord && <Button variant="outline" size="sm" className="gap-2" onClick={() => setWastageOpen(true)}><Plus size={14} /> Add entry</Button>}</div>
+            {period === "month" && visibleWastage.length > 0 && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground sm:px-5">Repeated stock items are combined within each pub. Expand an item to see each saved entry; downloads remain itemized.</p>}
+            {visibleWastage.length ? period === "month" ? <div className="divide-y divide-border">{monthlyWastageGroups.map((group) => {
+              const product = data.products.find((item) => item.id === group.productId);
+              const newestDate = group.records[0]?.date ?? "";
+              const oldestDate = group.records[group.records.length - 1]?.date ?? "";
+              const reasonsForGroup = [...new Set(group.records.map((record) => record.reason))].join(", ");
+              return <article key={group.key} className="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:px-5"><div className="min-w-0"><p className="truncate text-sm font-semibold">{group.itemName}</p><p className="mt-1 text-xs text-muted-foreground">{siteName(group.siteId, data.sites)} · {group.records.length} {group.records.length === 1 ? "entry" : "entries"} · {oldestDate === newestDate ? displayDate(newestDate) : `${displayDate(oldestDate)}–${displayDate(newestDate)}`}</p><p className="mt-1 text-xs text-muted-foreground">Reasons: {reasonsForGroup}</p><details className="mt-3 text-sm"><summary className="cursor-pointer font-medium text-primary">View individual entries</summary><div className="mt-2 divide-y divide-border rounded-sm border border-border">{group.records.map((record) => <div key={record.id} className="grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start"><div className="min-w-0"><p className="text-xs font-medium">{displayDate(record.date)} · {record.reason} · {record.recordedBy}</p>{record.notes && <p className="mt-1 break-words text-xs text-muted-foreground">{record.notes}</p>}</div><p className="text-xs font-semibold tabular-nums sm:text-right">{wastageQuantityLabel(record.quantity, record.unit, product)}</p></div>)}</div></details></div><div className="sm:text-right"><p className="text-sm font-semibold tabular-nums">{wastageQuantityLabel(group.quantity, group.unit, product)}</p>{canDo("view-prices") && <p className="mt-1 text-xs text-muted-foreground">{money(group.estimatedValue)} estimated</p>}</div></article>;
+            })}</div> : <div className="divide-y divide-border">{visibleWastage.map((record) => {
               const product = data.products.find((item) => item.id === record.productId);
-              const amount = record.unit === "ml" && product
-                ? `${compactNumber(record.quantity)} ml · ${volumeEquivalent(product.category, record.quantity)}`
-                : `${record.quantity} ${record.unit}`;
-              return <article key={record.id} className="grid gap-2 px-4 py-4 sm:grid-cols-[1fr_auto] sm:items-center sm:px-5"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-semibold">{record.itemName}</p><span className="rounded-sm bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground">{record.reason}</span></div><p className="mt-1 text-xs text-muted-foreground">{siteName(record.siteId, data.sites)} · {displayDate(record.date)} · {record.recordedBy}</p>{record.notes && <p className="mt-2 text-sm text-muted-foreground">{record.notes}</p>}</div><p className="text-sm font-semibold tabular-nums sm:text-right">{amount}</p></article>;
+              return <article key={record.id} className="grid gap-2 px-4 py-4 sm:grid-cols-[1fr_auto] sm:items-center sm:px-5"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-semibold">{record.itemName}</p><span className="rounded-sm bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground">{record.reason}</span></div><p className="mt-1 text-xs text-muted-foreground">{siteName(record.siteId, data.sites)} · {displayDate(record.date)} · {record.recordedBy}</p>{record.notes && <p className="mt-2 text-sm text-muted-foreground">{record.notes}</p>}</div><p className="text-sm font-semibold tabular-nums sm:text-right">{wastageQuantityLabel(record.quantity, record.unit, product)}</p></article>;
             })}</div> : <div className="grid min-h-52 place-items-center px-5 py-8 text-center"><div className="max-w-sm"><span className="mx-auto grid size-10 place-items-center rounded-full bg-muted text-muted-foreground"><AlertTriangle size={18} /></span><p className="mt-3 font-heading text-2xl">No wastage recorded {periodLabel}</p><p className="mt-1 text-sm leading-6 text-muted-foreground">When something is spilled, expired or written off, add it here to keep the pub’s stock picture honest.</p>{canRecord && <Button className="mt-4 gap-2" onClick={() => setWastageOpen(true)}><Plus size={15} /> Record wastage</Button>}</div></div>}
           </section>
         </>
