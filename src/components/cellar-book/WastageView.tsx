@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import ProductCategorySelectOptions from "@/components/cellar-book/ProductCategorySelectOptions";
 import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
@@ -436,7 +437,7 @@ export default function WastageView() {
                         <Label htmlFor={`wastage-product-${index}`}>Stock item {index + 1}</Label>
                         <Select value={line.productId || "choose-item"} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
                           <SelectTrigger id={`wastage-product-${index}`} className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
-                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem>{data.products.filter((item) => !item.archived).map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {item.category === "Draught" || item.category === "Spirits" ? item.category : `per ${item.unit}`}</SelectItem>)}</SelectContent>
+                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={data.products.filter((item) => !item.archived)} formatOption={(item) => `${productLabel(item)} · ${item.category === "Draught" || item.category === "Spirits" ? "ml" : `per ${item.unit}`}`} /></SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1.5">
