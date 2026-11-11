@@ -82,7 +82,7 @@ Radii: `sm` calc(var(--radius) * 0.6), `md` calc(var(--radius) * 0.8), `lg` 0.62
 
 ## Do's and Don'ts
 
-- Voice: Plain, precise hospitality language. Keep stock actions explicit, explain demo-only extraction, and never imply an email or OCR service is connected when it is not.
+- Voice: Plain, precise hospitality language. Keep stock actions explicit, label scanned figures as needing review, and never imply email or shared team storage is connected.
 
 - Do load faces through Fontsource, not `next/font/google`.
 - Don't introduce a colour or radius that isn't a token above.
