@@ -99,7 +99,7 @@ export interface StockCount {
   date: string;
   siteId: string;
   takenBy: string;
-  type: "Full" | "Spot";
+  type: "Full" | "Spot" | "Order check";
   status: "In progress" | "Complete";
   quantities: Record<string, number>;
   expected: Record<string, number>;
