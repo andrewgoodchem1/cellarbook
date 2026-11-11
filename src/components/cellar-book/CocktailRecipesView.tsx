@@ -61,7 +61,7 @@ export default function CocktailRecipesView() {
   const canRecord = canDo("record-wastage");
   const recipes = data.cocktailRecipes ?? [];
   const measuredProducts = useMemo(
-    () => data.products.filter((product) => !product.archived && stockUnitVolumeMl(product) !== undefined),
+    () => data.products.filter((product) => !product.archived && !product.recipeId && stockUnitVolumeMl(product) !== undefined),
     [data.products],
   );
   const premixYield = premixLines.reduce((total, line) => total + (Number(line.quantityMl) || 0), 0);

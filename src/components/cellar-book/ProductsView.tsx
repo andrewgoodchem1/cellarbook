@@ -115,7 +115,16 @@ export default function ProductsView() {
     const values = activeSiteIds.map((id) => parForSite(product, id));
     return values.length > 0 && values.every((value) => value === values[0]) ? String(values[0]) : values.length > 0 ? "Varies" : String(product.par);
   };
-  const exportProducts = () => downloadCsv("cellarbook-products.csv", [["Product", "Flavour / variation", "Category", "Pack", "Unit", "Default par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"], ...products.map((product) => [product.name, product.flavour ?? "", product.category, product.pack, productUnitLabel(product), product.par, ...(showPrices ? [product.cost.toFixed(2)] : []), ...activeSiteIds.flatMap((id) => [product.stock[id] ?? 0, parForSite(product, id)]), supplierName(product.supplierId)])]);
+  const exportProducts = () => {
+    const headers: (string | number)[] = ["Product", "Flavour / variation", "Category", "Pack", "Unit", "Default par", ...(showPrices ? ["Current cost"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"];
+    const rows = products.map((product) => {
+      const row: (string | number)[] = [product.name, product.flavour ?? "", product.category, product.pack, productUnitLabel(product), product.recipeId ? "" : product.par, ...(showPrices ? [product.cost.toFixed(2)] : [])];
+      activeSiteIds.forEach((id) => row.push(...(product.recipeId ? ["", ""] : [product.stock[id] ?? 0, parForSite(product, id)])));
+      row.push(supplierName(product.supplierId));
+      return row;
+    });
+    downloadCsv("cellarbook-products.csv", [headers, ...rows]);
+  };
 
   return (
     <div className="space-y-5">
@@ -168,14 +177,14 @@ export default function ProductsView() {
             <TableBody>
               {products.map((product) => (
                 <TableRow key={product.id}>
-                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.category}</span></TableCell>
+                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.recipeId ? "Cocktail recipe · wastage tracking" : product.category}</span></TableCell>
                   <TableCell>{product.category}</TableCell>
                   <TableCell><span className="block text-xs">{product.pack}</span><span className="text-[10px] text-muted-foreground">per {productUnitLabel(product)}</span></TableCell>
-                  <TableCell className="text-right tabular-nums">{parLabel(product)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{product.recipeId ? "—" : parLabel(product)}</TableCell>
                   {showPrices && <TableCell className="text-right font-semibold tabular-nums">{money(product.cost)}</TableCell>}
-                  {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</TableCell>)}
+                  {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${!product.recipeId && (product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.recipeId ? "—" : product.stock[id] ?? 0}</TableCell>)}
                   <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
-                  {canEdit && <TableCell><div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div></TableCell>}
+                  {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>
@@ -189,13 +198,14 @@ export default function ProductsView() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0"><p className="truncate text-sm font-semibold">{productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {product.pack}</p></div>
-                  {canEdit && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
+                  {canEdit && !product.recipeId && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong><span> / {parForSite(product, id)} par</span></span>)}
+                  {!product.recipeId && activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong><span> / {parForSite(product, id)} par</span></span>)}
+                  {product.recipeId && <span className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">Available in wastage records · edited with its recipe</span>}
                   {showPrices && <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">{money(product.cost)} / {productUnitLabel(product)}</span>}
                 </div>
-                <p className="mt-2 truncate text-[10px] text-muted-foreground">Supplier · {supplierName(product.supplierId)}</p>
+                <p className="mt-2 truncate text-[10px] text-muted-foreground">{product.recipeId ? "House-made recipe" : `Supplier · ${supplierName(product.supplierId)}`}</p>
               </div>
             </article>
           ))}
@@ -206,7 +216,7 @@ export default function ProductsView() {
 
       {canEdit && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{archivedProducts.length}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{product.category} · {product.pack} · per {productUnitLabel(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}
 
-      <BulkPasteProductsDialog open={bulkPasteOpen} suppliers={suppliers} products={activeProducts} sites={sites} showPrices={showPrices} onOpenChange={setBulkPasteOpen} onAddProduct={addProduct} />
+      <BulkPasteProductsDialog open={bulkPasteOpen} suppliers={suppliers} products={activeProducts.filter((product) => !product.recipeId)} sites={sites} showPrices={showPrices} onOpenChange={setBulkPasteOpen} onAddProduct={addProduct} />
       <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>

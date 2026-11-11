@@ -285,7 +285,7 @@ function parseSquareSales(text: string, data: ReturnType<typeof useCellarBook>["
     throw new Error("Choose one pub in the site selector, or include a Location column in the Square CSV.");
   }
   const aggregate = new Map<string, { weekStart: string; siteId: string; productId: string; unitsSold: number; netSales: number }>();
-  const catalog = new Map(data.products.map((product) => [normalizeHeader(productLabel(product)), product]));
+  const catalog = new Map(data.products.filter((product) => !product.recipeId).map((product) => [normalizeHeader(productLabel(product)), product]));
   for (const cells of rows.slice(1)) {
     const isoDate = squareDateToIso(cells[dateIndex] ?? "");
     const weekStart = isoDate ? mondayForDate(isoDate) : "";

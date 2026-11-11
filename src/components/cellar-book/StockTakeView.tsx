@@ -26,7 +26,7 @@ export default function StockTakeView() {
   const canTake = canDo("stock-take");
   const visibleCounts = data.counts.filter((count) => allowedSiteIds.includes(count.siteId));
   const selectedCount = visibleCounts.find((count) => count.id === activeId) ?? visibleCounts[0];
-  const countProducts = selectedCount ? data.products.filter((product) => selectedCount.quantities[product.id] !== undefined) : [];
+  const countProducts = selectedCount ? data.products.filter((product) => !product.recipeId && selectedCount.quantities[product.id] !== undefined) : [];
   const orderLines = selectedCount ? countProducts.flatMap((product) => {
     const onHand = selectedCount.quantities[product.id] ?? 0;
     const par = parForSite(product, selectedCount.siteId);
@@ -42,7 +42,7 @@ export default function StockTakeView() {
   }, [selectedCount, countProducts]);
 
   const startCount = () => {
-    const chosen = data.products.filter((product) => !product.archived && (countType !== "Spot" || product.category === countCategory));
+    const chosen = data.products.filter((product) => !product.archived && !product.recipeId && (countType !== "Spot" || product.category === countCategory));
     const quantities = Object.fromEntries(chosen.map((product) => [product.id, product.stock[countSite] ?? 0]));
     const next: StockCount = {
       id: `count-${Date.now()}`,
@@ -113,7 +113,7 @@ export default function StockTakeView() {
 
       {!selectedCount ? <div className="grid min-h-72 place-items-center rounded-md border border-dashed border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><ClipboardCheck size={20} /></span><h2 className="mt-3 font-heading text-2xl">No counts yet</h2><p className="mt-1 text-sm text-muted-foreground">Start a full count or check a single product category.</p><Button className="mt-4 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> Start the first count</Button></div></div> : <>
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Counted lines</p><p className="mt-2 font-heading text-3xl tabular-nums">{countProducts.length}<span className="ml-1 text-sm text-muted-foreground">/ {data.products.length}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>
+          <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Counted lines</p><p className="mt-2 font-heading text-3xl tabular-nums">{countProducts.length}<span className="ml-1 text-sm text-muted-foreground">/ {data.products.filter((product) => !product.recipeId).length}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Variance</p><p className={`mt-2 font-heading text-3xl tabular-nums ${result.varianceUnits < 0 ? "text-warning" : result.varianceUnits > 0 ? "text-success" : ""}`}>{result.varianceUnits > 0 ? "+" : ""}{result.varianceUnits} <span className="text-sm">units</span></p><p className="mt-1 text-[10px] text-muted-foreground">Net difference from expected</p></article>
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Value impact</p><p className="mt-2 font-heading text-3xl tabular-nums">{money(result.value)}</p><p className="mt-1 text-[10px] text-muted-foreground">At latest catalogue cost</p></article>
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Lines to investigate</p><p className="mt-2 font-heading text-3xl tabular-nums">{countProducts.length - result.accurate}</p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.status === "Complete" ? "Reported variances" : "Current count variances"}</p></article>

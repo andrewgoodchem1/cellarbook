@@ -6,6 +6,7 @@ import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCella
 import {
   can,
   getDefaultDraughtLines,
+  IN_HOUSE_SUPPLIER_ID,
   permissionActions,
   productUnitLabel,
   stockUnitVolumeMl,
@@ -35,6 +36,31 @@ import type { CellarSnapshot } from "@/lib/cellar-workspace";
 import { EMPTY_OPERATIONS_STORE, type OperationsStore } from "@/lib/cellar-operations";
 
 const DEFAULT_SITE = "group";
+
+function recipeProduct(recipe: CocktailRecipe, products: Product[], canSeePrices: boolean): Product {
+  const linkedProduct = products.find((product) => product.recipeId === recipe.id);
+  const batchCost = canSeePrices
+    ? recipe.premixIngredients.reduce((total, ingredient) => {
+        const product = products.find((item) => item.id === ingredient.productId && !item.recipeId);
+        const volumePerUnit = product ? stockUnitVolumeMl(product) : undefined;
+        return total + (product && volumePerUnit ? product.cost * ingredient.quantityMl / volumePerUnit : 0);
+      }, 0)
+    : linkedProduct?.cost ?? 0;
+  return {
+    id: linkedProduct?.id ?? `cocktail-recipe-${recipe.id}`,
+    recipeId: recipe.id,
+    name: recipe.name.trim(),
+    category: "Cocktail mixes",
+    pack: `${recipe.premixYieldMl} ml premix`,
+    unit: "ml",
+    containerMl: 1,
+    par: 0,
+    cost: Number(batchCost.toFixed(4)),
+    supplierId: IN_HOUSE_SUPPLIER_ID,
+    stock: {},
+    opening: {},
+  };
+}
 
 interface CellarBookContextValue {
   data: CellarState;
@@ -314,12 +340,20 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   };
   const saveCocktailRecipe = (recipe: CocktailRecipe) => {
     if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
-    setData((current) => ({
-      ...current,
-      cocktailRecipes: current.cocktailRecipes.some((item) => item.id === recipe.id)
-        ? current.cocktailRecipes.map((item) => item.id === recipe.id ? { ...recipe, name: recipe.name.trim() } : item)
-        : [...current.cocktailRecipes, { ...recipe, name: recipe.name.trim() }],
-    }));
+    const savedRecipe = { ...recipe, name: recipe.name.trim() };
+    setData((current) => {
+      const linkedProduct = recipeProduct(savedRecipe, current.products, can(role, "view-prices", rolePermissionOverrides));
+      const hasLinkedProduct = current.products.some((item) => item.recipeId === savedRecipe.id);
+      return {
+        ...current,
+        cocktailRecipes: current.cocktailRecipes.some((item) => item.id === savedRecipe.id)
+          ? current.cocktailRecipes.map((item) => item.id === savedRecipe.id ? savedRecipe : item)
+          : [...current.cocktailRecipes, savedRecipe],
+        products: hasLinkedProduct
+          ? current.products.map((item) => item.recipeId === savedRecipe.id ? linkedProduct : item)
+          : [...current.products, linkedProduct],
+      };
+    });
     return true;
   };
   const recipeStockChanges = (ingredients: RecipeIngredient[]) => {
@@ -518,8 +552,14 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       }),
     }));
   };
+  const viewData = useMemo(() => {
+    const recipeProducts = data.cocktailRecipes
+      .filter((recipe) => !data.products.some((product) => product.recipeId === recipe.id))
+      .map((recipe) => recipeProduct(recipe, data.products, can(role, "view-prices", rolePermissionOverrides)));
+    return recipeProducts.length ? { ...data, products: [...data.products, ...recipeProducts] } : data;
+  }, [data, role, rolePermissionOverrides]);
   const value = useMemo<CellarBookContextValue>(() => ({
-    data,
+    data: viewData,
     role,
     siteId,
     allowedSiteIds,
@@ -568,7 +608,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

@@ -1,4 +1,4 @@
-import type { CellarDocument, DocumentStatus, Product, Site, Supplier } from "@/lib/cellar-data";
+import { IN_HOUSE_SUPPLIER_ID, type CellarDocument, type DocumentStatus, type Product, type Site, type Supplier } from "@/lib/cellar-data";
 
 export const currency = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2 });
 
@@ -14,6 +14,7 @@ export function dateLabel(value: string) {
 }
 
 export function supplierName(id: string, availableSuppliers: Supplier[] = []) {
+  if (id === IN_HOUSE_SUPPLIER_ID) return "House-made";
   return availableSuppliers.find((supplier) => supplier.id === id)?.name ?? "Unknown supplier";
 }
 

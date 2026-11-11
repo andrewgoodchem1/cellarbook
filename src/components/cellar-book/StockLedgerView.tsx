@@ -27,13 +27,13 @@ export default function StockLedgerView() {
   const [transferOpen, setTransferOpen] = useState(false);
   useEffect(() => {
     const productId = new URLSearchParams(window.location.search).get("product");
-    if (productId) setSelectedProduct(data.products.find((product) => product.id === productId) ?? null);
+    if (productId) setSelectedProduct(data.products.find((product) => product.id === productId && !product.recipeId) ?? null);
   }, [data.products]);
   const showPrices = canDo("view-prices");
   const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
   const transferSites = sites.filter((site) => allowedSiteIds.includes(site.id));
   const filteredProducts = useMemo(() => data.products.filter((product) => {
-    return (category === "all" || product.category === category) && `${productLabel(product)} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
+    return !product.recipeId && (category === "all" || product.category === category) && `${productLabel(product)} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
   }), [data.products, category, query]);
   const selectedMovements = selectedProduct ? data.documents.flatMap((document) => {
     if (!activeSiteIds.includes(document.siteId) || document.status !== "Approved" || document.type === "Invoice") return [];
@@ -123,7 +123,7 @@ export default function StockLedgerView() {
           </>}
         </DialogContent>
       </Dialog>
-      {transferOpen && <SiteTransferDialog sites={transferSites} products={data.products.filter((product) => !product.archived)} defaultFromSiteId={activeSiteIds.find((id) => transferSites.some((site) => site.id === id)) ?? transferSites[0]?.id ?? ""} onClose={() => setTransferOpen(false)} />}
+      {transferOpen && <SiteTransferDialog sites={transferSites} products={data.products.filter((product) => !product.archived && !product.recipeId)} defaultFromSiteId={activeSiteIds.find((id) => transferSites.some((site) => site.id === id)) ?? transferSites[0]?.id ?? ""} onClose={() => setTransferOpen(false)} />}
     </div>
   );
 }

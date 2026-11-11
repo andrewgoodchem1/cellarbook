@@ -13,6 +13,7 @@ export type StockCategory = "Draught" | "Bottled Beer" | "Cider" | "Alcopops" | 
 
 export const stockCategories: StockCategory[] = ["Draught", "Bottled Beer", "Cider", "Alcopops", "Spirits", "Wine", "Soft Drinks", "Food", "Consumables", "Cocktail mixes"];
 export const bottledDrinkCategories: StockCategory[] = ["Bottled Beer", "Cider", "Alcopops"];
+export const IN_HOUSE_SUPPLIER_ID = "__house-made__";
 
 export interface SiteDraughtLine {
   productId: string;
@@ -43,6 +44,7 @@ export interface Supplier {
 
 export interface Product {
   id: string;
+  recipeId?: string;
   name: string;
   flavour?: string;
   archived?: boolean;

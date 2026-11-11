@@ -98,9 +98,10 @@ function volumeEquivalent(category: Product["category"], millilitres: number) {
 }
 
 function wastageQuantityLabel(quantity: number, unit: string, product: Product | undefined) {
-  return unit === "ml" && product
-    ? `${compactNumber(quantity)} ml · ${volumeEquivalent(product.category, quantity)}`
-    : `${compactNumber(quantity, 2)} ${unit}`;
+  if (unit === "ml" && product && product.category !== "Cocktail mixes") {
+    return `${compactNumber(quantity)} ml · ${volumeEquivalent(product.category, quantity)}`;
+  }
+  return `${compactNumber(quantity, 2)} ${unit}`;
 }
 
 export default function WastageView() {
