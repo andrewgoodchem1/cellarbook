@@ -217,7 +217,7 @@ export default function WastageView() {
   };
 
   const openCleaningDialog = () => {
-    const selectedSiteId = cleaningForm.siteId || (siteId !== "group" ? siteId : "");
+    const selectedSiteId = siteId !== "group" ? siteId : cleaningForm.siteId;
     setCleaningForm((current) => ({ ...current, siteId: selectedSiteId, linePints: linePintsForSite(selectedSiteId) }));
     setCleaningOpen(true);
   };
