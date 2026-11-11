@@ -1,8 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Archive, ArchiveRestore, Download, PackagePlus, Pencil, Plus, Search } from "lucide-react";
+import { Archive, ArchiveRestore, ClipboardPaste, Download, PackagePlus, Pencil, Plus, Search } from "lucide-react";
 import Link from "next/link";
+import BulkPasteProductsDialog from "@/components/cellar-book/BulkPasteProductsDialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -37,6 +38,7 @@ export default function ProductsView() {
   const [category, setCategory] = useState("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
   const [productDialogOpen, setProductDialogOpen] = useState(false);
+  const [bulkPasteOpen, setBulkPasteOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
   const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
@@ -123,8 +125,9 @@ export default function ProductsView() {
           <p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">A shared list of pack sizes, suppliers and par levels keeps supplier paperwork matched to the right stock unit.</p>
           {canEdit && !suppliers.length && <p className="mt-2 text-xs text-warning">Add an active supplier before adding products.</p>}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="h-9 gap-2" onClick={exportProducts}><Download size={15} /> Export CSV</Button>
+          {canEdit && suppliers.length > 0 && <Button variant="outline" className="h-9 gap-2" onClick={() => setBulkPasteOpen(true)}><ClipboardPaste size={15} /> Paste items</Button>}
           {canEdit && !suppliers.length && <Button nativeButton={false} render={<Link href="/suppliers" />} className="h-9 gap-2"><Plus size={15} /> Add supplier</Button>}
           {canEdit && suppliers.length > 0 && <Button className="h-9 gap-2" onClick={openNew}><PackagePlus size={15} /> Add product</Button>}
         </div>
@@ -203,6 +206,7 @@ export default function ProductsView() {
 
       {canEdit && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{archivedProducts.length}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{product.category} · {product.pack} · per {productUnitLabel(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}
 
+      <BulkPasteProductsDialog open={bulkPasteOpen} suppliers={suppliers} products={activeProducts} sites={sites} showPrices={showPrices} onOpenChange={setBulkPasteOpen} onAddProduct={addProduct} />
       <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
