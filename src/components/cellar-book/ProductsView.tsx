@@ -45,12 +45,12 @@ function productPackagingSummary(product: Product) {
 export default function ProductsView() {
   const { data, siteId, role, canDo, addProduct, updateProduct, setProductArchived, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
-  const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
   const siteName = (id: string) => getSiteName(id, sites);
   const supplierName = (id: string) => getSupplierName(id, data.suppliers);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
+  const [pubFilter, setPubFilter] = useState(siteId === "group" ? "all" : siteId);
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [bulkPasteOpen, setBulkPasteOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -59,9 +59,23 @@ export default function ProductsView() {
   const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
   const canEdit = role === "Group Admin" && canDo("edit");
-  const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
-  const activeProducts = useMemo(() => data.products.filter((product) => !product.archived), [data.products]);
-  const archivedProducts = data.products.filter((product) => product.archived);
+  const activeSiteIds = useMemo(() => pubFilter === "all"
+    ? allowedSiteIds
+    : allowedSiteIds.includes(pubFilter)
+      ? [pubFilter]
+      : siteId === "group" ? allowedSiteIds : [siteId], [allowedSiteIds, pubFilter, siteId]);
+  const suppliers = useMemo(() => data.suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id))), [data.suppliers, activeSiteIds]);
+  const activeProducts = useMemo(() => data.products.filter((product) => {
+    if (product.archived) return false;
+    if (product.recipeId) return true;
+    const supplier = data.suppliers.find((item) => item.id === product.supplierId);
+    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
+  }), [data.products, data.suppliers, activeSiteIds]);
+  const archivedProducts = useMemo(() => data.products.filter((product) => {
+    if (!product.archived || product.recipeId) return false;
+    const supplier = data.suppliers.find((item) => item.id === product.supplierId);
+    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
+  }), [data.products, data.suppliers, activeSiteIds]);
   const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
   const formFromProduct = (product: Product) => ({
     name: product.name,
@@ -178,7 +192,7 @@ export default function ProductsView() {
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Product catalogue</p>
-          <p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Container volumes, case quantities, suppliers and par levels keep product matching and stock counts clear.</p>
+          <p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Filter stock items by pub; each pub sees products from its assigned suppliers.</p>
           {canEdit && !suppliers.length && <p className="mt-2 text-xs text-warning">Add an active supplier before adding products.</p>}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -195,11 +209,15 @@ export default function ProductsView() {
             <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Stock catalogue</p>
             <h3 className="mt-1 font-heading text-[22px]">{products.length} products</h3>
           </div>
-          <div className="grid gap-2 sm:grid-cols-[minmax(190px,1fr)_150px_170px]">
+          <div className={`grid gap-2 ${allowedSiteIds.length > 1 ? "sm:grid-cols-[minmax(190px,1fr)_150px_150px_170px]" : "sm:grid-cols-[minmax(190px,1fr)_150px_170px]"}`}>
             <div className="relative">
               <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
               <Input aria-label="Search products" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products…" className="h-9 pl-9" />
             </div>
+            {allowedSiteIds.length > 1 && <Select value={pubFilter} onValueChange={(value) => { setPubFilter(value ?? "all"); setSupplierFilter("all"); }}>
+              <SelectTrigger aria-label="Filter products by pub" className="h-9"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All pubs</SelectItem>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent>
+            </Select>}
             <Select value={category} onValueChange={(value) => setCategory(value ?? "all")}>
               <SelectTrigger aria-label="Filter product category" className="h-9"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>

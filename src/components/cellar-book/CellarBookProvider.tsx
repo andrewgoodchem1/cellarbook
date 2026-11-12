@@ -97,6 +97,7 @@ interface CellarBookContextValue {
   completeCount: (count: StockCount) => void;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => boolean;
   addSupplier: (supplier: Supplier) => boolean;
+  updateSupplier: (supplier: Supplier) => boolean;
   addProduct: (product: Product) => boolean;
   updateProduct: (product: Product) => boolean;
   saveCocktailRecipe: (recipe: CocktailRecipe) => boolean;
@@ -326,6 +327,24 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       sites: current.sites.map((site) => ({ ...site, suppliers: site.suppliers + (supplier.sites.includes(site.id) ? 1 : 0) })),
     }));
     setLastSupplierState(supplier.id);
+    return true;
+  };
+  const updateSupplier = (supplier: Supplier) => {
+    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !supplier.name.trim() || !supplier.sites.length || !supplier.categories.length) return false;
+    if (!data.suppliers.some((item) => item.id === supplier.id) || data.suppliers.some((item) => item.id !== supplier.id && item.name.trim().toLowerCase() === supplier.name.trim().toLowerCase())) return false;
+    const siteIds = [...new Set(supplier.sites.filter((id) => allowedSiteIds.includes(id)))];
+    if (siteIds.length !== supplier.sites.length) return false;
+    setData((current) => {
+      const suppliers = current.suppliers.map((item) => item.id === supplier.id ? { ...supplier, name: supplier.name.trim(), sites: siteIds } : item);
+      return {
+        ...current,
+        suppliers,
+        sites: current.sites.map((site) => ({
+          ...site,
+          suppliers: suppliers.filter((item) => !item.archived && item.sites.includes(site.id)).length,
+        })),
+      };
+    });
     return true;
   };
   const addProduct = (product: Product) => {
@@ -610,6 +629,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     completeCount,
     addStockTransfer,
     addSupplier,
+    updateSupplier,
     addProduct,
     updateProduct,
     saveCocktailRecipe,

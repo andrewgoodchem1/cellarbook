@@ -19,21 +19,27 @@ import { toast } from "sonner";
 const supplierCategories = stockCategories;
 
 export default function SuppliersView() {
-  const { data, role, siteId, canDo, addSupplier, setSupplierArchived, allowedSiteIds } = useCellarBook();
+  const { data, role, siteId, canDo, addSupplier, updateSupplier, setSupplierArchived, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers;
   const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? "Unknown pub";
   const [query, setQuery] = useState("");
   const [supplierDialogOpen, setSupplierDialogOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [supplierName, setSupplierName] = useState("");
   const [supplierAccount, setSupplierAccount] = useState("");
   const [supplierCategoryChoices, setSupplierCategoryChoices] = useState<StockCategory[]>(["Draught"]);
   const [supplierSiteChoices, setSupplierSiteChoices] = useState<string[]>(allowedSiteIds);
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
   const [supplierToArchive, setSupplierToArchive] = useState<Supplier | null>(null);
+  const [pubFilter, setPubFilter] = useState(siteId === "group" ? "all" : siteId);
   const showPrices = canDo("view-prices");
   const canManageSuppliers = role === "Group Admin" && canDo("edit");
-  const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
+  const activeSiteIds = useMemo(() => pubFilter === "all"
+    ? allowedSiteIds
+    : allowedSiteIds.includes(pubFilter)
+      ? [pubFilter]
+      : siteId === "group" ? allowedSiteIds : [siteId], [allowedSiteIds, pubFilter, siteId]);
   const accounts = useMemo(() => suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id)) && supplier.name.toLowerCase().includes(query.trim().toLowerCase())), [suppliers, activeSiteIds, query]);
   const archivedSuppliers = suppliers.filter((supplier) => supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id)));
 
@@ -53,6 +59,25 @@ export default function SuppliersView() {
     else toast.error("Couldn’t restore this supplier.");
   };
 
+  const openAddSupplier = () => {
+    setEditingSupplier(null);
+    setSupplierName("");
+    setSupplierAccount("");
+    setSupplierCategoryChoices(["Draught"]);
+    setSupplierSiteChoices(activeSiteIds);
+    setSupplierDialogOpen(true);
+  };
+
+  const editSupplier = (supplier: Supplier) => {
+    setEditingSupplier(supplier);
+    setSupplierName(supplier.name);
+    setSupplierAccount(supplier.accountNumber === "—" ? "" : supplier.accountNumber);
+    setSupplierCategoryChoices(supplier.categories);
+    setSupplierSiteChoices(supplier.sites.filter((id) => allowedSiteIds.includes(id)));
+    setSelectedSupplier(null);
+    setSupplierDialogOpen(true);
+  };
+
   const saveSupplier = () => {
     const name = supplierName.trim();
     const siteIds = supplierSiteChoices.filter((id) => allowedSiteIds.includes(id));
@@ -61,24 +86,24 @@ export default function SuppliersView() {
       return;
     }
     const supplier: Supplier = {
-      id: crypto.randomUUID(),
+      ...(editingSupplier ?? { id: crypto.randomUUID(), spend: 0, lastDelivery: "" }),
       name,
       accountNumber: supplierAccount.trim() || "—",
       categories: supplierCategoryChoices,
       sites: siteIds,
-      spend: 0,
-      lastDelivery: "",
     };
-    if (!addSupplier(supplier)) {
-      toast.error("Supplier wasn’t added", { description: "A supplier with that name may already exist. Check removed suppliers and restore it if needed." });
+    const saved = editingSupplier ? updateSupplier(supplier) : addSupplier(supplier);
+    if (!saved) {
+      toast.error(editingSupplier ? "Supplier changes weren’t saved" : "Supplier wasn’t added", { description: "A supplier with that name may already exist, or its pub assignments may need checking." });
       return;
     }
     setSupplierDialogOpen(false);
+    setEditingSupplier(null);
     setSupplierName("");
     setSupplierAccount("");
     setSupplierCategoryChoices(["Draught"]);
     setSupplierSiteChoices(allowedSiteIds);
-    toast.success(`${name} added to the supplier book.`);
+    toast.success(editingSupplier ? `${name} pub assignments updated.` : `${name} added to the supplier book.`);
   };
 
   const statsFor = (supplier: Supplier) => {
@@ -96,7 +121,14 @@ export default function SuppliersView() {
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Your supplier book</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">See who supplies each pub, when the last delivery arrived and where costs or catalogue matches need a closer look.</p></div><div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row"><div className="relative w-full sm:w-[240px]"><Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search suppliers" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a supplier…" className="h-9 pl-9" /></div>{canManageSuppliers && <Button className="h-9 shrink-0 gap-2" onClick={() => setSupplierDialogOpen(true)}><Plus size={15} /> Add supplier</Button>}</div></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Your supplier book</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">See who supplies each pub, when the last delivery arrived and where costs or catalogue matches need a closer look.</p></div>
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <div className="relative w-full sm:w-[240px]"><Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search suppliers" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a supplier…" className="h-9 pl-9" /></div>
+          {canManageSuppliers && <Button className="h-9 shrink-0 gap-2" onClick={openAddSupplier}><Plus size={15} /> Add supplier</Button>}
+        </div>
+      </section>
+      {allowedSiteIds.length > 1 && <div className="flex justify-end"><Select value={pubFilter} onValueChange={(value) => setPubFilter(value ?? "all")}><SelectTrigger aria-label="Filter suppliers by pub" className="h-9 w-full sm:w-52"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All pubs</SelectItem>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>}
       <section className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         {accounts.map((supplier) => {
           const stats = statsFor(supplier);
@@ -126,10 +158,21 @@ export default function SuppliersView() {
             const prices = stats.docs.flatMap((document) => document.lines.filter((line) => line.productId === productId).map((line) => ({ date: document.date, price: line.unitCost, number: document.number }))).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
             return <div key={productId} className="rounded-md border border-border p-3"><div className="flex items-center justify-between gap-2"><span className="truncate text-xs font-semibold">{productLabel(product)}</span><span className="shrink-0 text-[10px] text-muted-foreground">Current {money(product.cost)}</span></div><div className="mt-2 grid grid-cols-3 gap-2">{prices.length ? prices.map((entry) => <span key={`${entry.number}-${entry.date}`} className="rounded-sm bg-muted/50 p-2"><span className="block truncate text-[9px] text-muted-foreground">{dateLabel(entry.date)}</span><strong className="mt-1 block text-xs tabular-nums">{money(entry.price)}</strong></span>) : <span className="col-span-3 text-[10px] text-muted-foreground">No historical prices recorded.</span>}</div></div>;
           }) : <p className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">Matched product prices will appear here as paperwork is reviewed.</p>}</div>}
-          {canManageSuppliers && <div className="flex justify-end border-t border-border pt-3"><Button variant="destructive" size="sm" onClick={() => setSupplierToArchive(selectedSupplier)}>Remove supplier</Button></div>}
+          {canManageSuppliers && <div className="flex justify-end gap-2 border-t border-border pt-3"><Button variant="outline" size="sm" onClick={() => editSupplier(selectedSupplier)}>Edit supplier</Button><Button variant="destructive" size="sm" onClick={() => setSupplierToArchive(selectedSupplier)}>Remove supplier</Button></div>}
         </>;
       })()}</DialogContent></Dialog>
-      <Dialog open={supplierDialogOpen} onOpenChange={setSupplierDialogOpen}><DialogContent className="max-w-lg"><DialogHeader><DialogTitle className="font-heading text-2xl">Add a supplier</DialogTitle><DialogDescription>Keep supplier accounts attached to the pubs they serve. Past paperwork remains available if you remove one later.</DialogDescription></DialogHeader><div className="mt-4 space-y-4"><div className="space-y-1.5"><Label htmlFor="supplier-name">Supplier name</Label><Input id="supplier-name" value={supplierName} onChange={(event) => setSupplierName(event.target.value)} placeholder="e.g. Local drinks wholesaler" maxLength={120} /></div><div className="space-y-1.5"><Label htmlFor="supplier-account">Account number <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="supplier-account" value={supplierAccount} onChange={(event) => setSupplierAccount(event.target.value)} placeholder="Supplier account reference" maxLength={100} /></div><div><p className="mb-2 text-sm font-medium">Categories supplied</p><div className="grid gap-2 sm:grid-cols-2">{supplierCategories.map((category) => <label key={category} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-xs"><Checkbox checked={supplierCategoryChoices.includes(category)} onCheckedChange={(checked) => setSupplierCategoryChoices((current) => checked === true ? [...new Set([...current, category])] : current.filter((item) => item !== category))} /><span>{category}</span></label>)}</div></div><div><p className="mb-2 text-sm font-medium">Assigned pubs</p>{allowedSiteIds.length ? <div className="grid gap-2 sm:grid-cols-2">{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <label key={site.id} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-xs"><Checkbox checked={supplierSiteChoices.includes(site.id)} onCheckedChange={(checked) => setSupplierSiteChoices((current) => checked === true ? [...new Set([...current, site.id])] : current.filter((id) => id !== site.id))} /><span className="min-w-0 truncate">{site.name} · {site.town}</span></label>)}</div> : <p className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground">Add a pub before setting up suppliers.</p>}</div></div><DialogFooter className="mt-5"><Button variant="outline" onClick={() => setSupplierDialogOpen(false)}>Cancel</Button><Button onClick={saveSupplier} disabled={!allowedSiteIds.length} className="gap-2"><Plus size={15} /> Save supplier</Button></DialogFooter></DialogContent></Dialog>
+      <Dialog open={supplierDialogOpen} onOpenChange={(open) => { setSupplierDialogOpen(open); if (!open) setEditingSupplier(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle className="font-heading text-2xl">{editingSupplier ? "Edit supplier" : "Add a supplier"}</DialogTitle><DialogDescription>Choose the pubs this supplier serves. Shared suppliers and their products will appear at each selected pub.</DialogDescription></DialogHeader>
+          <div className="mt-4 space-y-4">
+            <div className="space-y-1.5"><Label htmlFor="supplier-name">Supplier name</Label><Input id="supplier-name" value={supplierName} onChange={(event) => setSupplierName(event.target.value)} placeholder="e.g. Local drinks wholesaler" maxLength={120} /></div>
+            <div className="space-y-1.5"><Label htmlFor="supplier-account">Account number <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="supplier-account" value={supplierAccount} onChange={(event) => setSupplierAccount(event.target.value)} placeholder="Supplier account reference" maxLength={100} /></div>
+            <div><p className="mb-2 text-sm font-medium">Categories supplied</p><div className="grid gap-2 sm:grid-cols-2">{supplierCategories.map((category) => <label key={category} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-xs"><Checkbox checked={supplierCategoryChoices.includes(category)} onCheckedChange={(checked) => setSupplierCategoryChoices((current) => checked === true ? [...new Set([...current, category])] : current.filter((item) => item !== category))} /><span>{category}</span></label>)}</div></div>
+            <div><p className="mb-2 text-sm font-medium">Assigned pubs</p>{allowedSiteIds.length ? <div className="grid gap-2 sm:grid-cols-2">{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <label key={site.id} className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-xs"><Checkbox checked={supplierSiteChoices.includes(site.id)} onCheckedChange={(checked) => setSupplierSiteChoices((current) => checked === true ? [...new Set([...current, site.id])] : current.filter((id) => id !== site.id))} /><span className="min-w-0 truncate">{site.name} · {site.town}</span></label>)}</div> : <p className="rounded-md border border-dashed border-border p-3 text-xs text-muted-foreground">Add a pub before setting up suppliers.</p>}</div>
+          </div>
+          <DialogFooter className="mt-5"><Button variant="outline" onClick={() => setSupplierDialogOpen(false)}>Cancel</Button><Button onClick={saveSupplier} disabled={!allowedSiteIds.length} className="gap-2"><Plus size={15} /> {editingSupplier ? "Save changes" : "Save supplier"}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <AlertDialog open={Boolean(supplierToArchive)} onOpenChange={(open) => { if (!open) setSupplierToArchive(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remove {supplierToArchive?.name} from active suppliers?</AlertDialogTitle><AlertDialogDescription>This hides the supplier from future supplier choices at every pub. Existing paperwork, reports and product history remain available, and you can restore the supplier later. Keep at least one active supplier in your book.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep supplier</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={archiveSupplier}>Remove supplier</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </div>
   );
