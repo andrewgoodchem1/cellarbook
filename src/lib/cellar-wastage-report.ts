@@ -102,7 +102,7 @@ export function downloadWastageReportPdf(options: WastageReportOptions) {
   drawTableHead();
 
   rows.forEach((row) => {
-    const values = [`${row.dateRange}\n${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`, row.siteName, row.itemName, row.quantityLabel, ...(showPrices ? [formatMoney(row.estimatedValue)] : []), ""];
+    const values = [`${row.dateRange}\n${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`, row.siteName, row.itemName, row.quantityLabel, ...(showPrices ? [formatMoney(row.estimatedValue)] : [])];
     const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width - 8).slice(0, 3));
     const rowHeight = Math.max(29, ...wrapped.map((lines) => lines.length * 8 + 10));
     if (y + rowHeight > pageHeight - 40) {
