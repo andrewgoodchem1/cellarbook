@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Archive, ArchiveRestore, ClipboardPaste, Download, PackagePlus, Pencil, Plus, Search } from "lucide-react";
+import { Archive, ArchiveRestore, ClipboardPaste, Copy, Download, PackagePlus, Pencil, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import BulkPasteProductsDialog from "@/components/cellar-book/BulkPasteProductsDialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -40,6 +40,7 @@ export default function ProductsView() {
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [bulkPasteOpen, setBulkPasteOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [copyingProduct, setCopyingProduct] = useState(false);
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
   const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
@@ -48,6 +49,19 @@ export default function ProductsView() {
   const activeProducts = useMemo(() => data.products.filter((product) => !product.archived), [data.products]);
   const archivedProducts = data.products.filter((product) => product.archived);
   const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
+  const formFromProduct = (product: Product) => ({
+    name: product.name,
+    flavour: product.flavour ?? "",
+    category: product.category,
+    pack: product.pack,
+    unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit,
+    caseSize: String(product.bottlesPerCase ?? inferCaseSize(product.pack) ?? 6),
+    containerMl: String(product.containerMl ?? inferContainerMl(product.pack) ?? ""),
+    par: String(product.par),
+    sitePars: Object.fromEntries(sites.map((site) => [site.id, product.parBySite?.[site.id] === undefined ? "" : String(product.parBySite[site.id])])),
+    cost: String(product.cost),
+    supplierId: product.supplierId,
+  });
 
   const archiveProduct = () => {
     if (!productToArchive) return;
@@ -67,13 +81,22 @@ export default function ProductsView() {
       return;
     }
     setEditingProduct(null);
+    setCopyingProduct(false);
     setForm({ name: "", flavour: "", category: "Draught", pack: "", unit: "case", caseSize: "6", containerMl: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
   };
 
   const openEdit = (product: Product) => {
+    setCopyingProduct(false);
     setEditingProduct(product);
-    setForm({ name: product.name, flavour: product.flavour ?? "", category: product.category, pack: product.pack, unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit, caseSize: String(product.bottlesPerCase ?? inferCaseSize(product.pack) ?? 6), containerMl: String(product.containerMl ?? inferContainerMl(product.pack) ?? ""), par: String(product.par), sitePars: Object.fromEntries(sites.map((site) => [site.id, product.parBySite?.[site.id] === undefined ? "" : String(product.parBySite[site.id])])), cost: String(product.cost), supplierId: product.supplierId });
+    setForm(formFromProduct(product));
+    setProductDialogOpen(true);
+  };
+
+  const openCopy = (product: Product) => {
+    setEditingProduct(null);
+    setCopyingProduct(true);
+    setForm(formFromProduct(product));
     setProductDialogOpen(true);
   };
 
@@ -106,9 +129,10 @@ export default function ProductsView() {
         toast.error("Product wasn’t added", { description: "Check the supplier and your catalogue access, then try again." });
         return;
       }
-      toast.success("Product added to the catalogue", { description: "It’s ready to match against incoming supplier lines." });
+      toast.success(copyingProduct ? "Product copied to the catalogue" : "Product added to the catalogue", { description: copyingProduct ? "The new item starts with zero stock and keeps its own flavour, pack size and cost." : "It’s ready to match against incoming supplier lines." });
     }
     setProductDialogOpen(false);
+    setCopyingProduct(false);
   };
 
   const parLabel = (product: Product) => {
@@ -184,7 +208,7 @@ export default function ProductsView() {
                   {showPrices && <TableCell className="text-right font-semibold tabular-nums">{money(product.cost)}</TableCell>}
                   {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${!product.recipeId && (product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.recipeId ? "—" : product.stock[id] ?? 0}</TableCell>)}
                   <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
-                  {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}</TableCell>}
+                  {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>
@@ -198,7 +222,7 @@ export default function ProductsView() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0"><p className="truncate text-sm font-semibold">{productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {product.pack}</p></div>
-                  {canEdit && !product.recipeId && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
+                  {canEdit && !product.recipeId && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {!product.recipeId && activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong><span> / {parForSite(product, id)} par</span></span>)}
@@ -221,8 +245,8 @@ export default function ProductsView() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><PackagePlus size={14} /> Catalogue</div>
-            <DialogTitle className="font-heading text-2xl">{editingProduct ? "Edit product" : "Add a product"}</DialogTitle>
-            <DialogDescription>Set a pack size and par level so the stock taker counts the right unit.</DialogDescription>
+            <DialogTitle className="font-heading text-2xl">{editingProduct ? "Edit product" : copyingProduct ? "Copy product" : "Add a product"}</DialogTitle>
+            <DialogDescription>{copyingProduct ? "Change the flavour or other details, then save this as a separate stock item." : "Set a pack size and par level so the stock taker counts the right unit."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-name">Product name</Label><Input id="product-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. House pale ale" /></div>
@@ -295,7 +319,7 @@ export default function ProductsView() {
             {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">Current cost (£)</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
             <div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{data.suppliers.filter((supplier) => !supplier.archived || supplier.id === form.supplierId).map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}{supplier.archived ? " · removed" : ""}</SelectItem>)}</SelectContent></Select></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct} disabled={!suppliers.length}><Plus size={15} /> Save product</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct} disabled={!suppliers.length}>{copyingProduct ? <Copy size={15} /> : <Plus size={15} />}{editingProduct ? "Save changes" : copyingProduct ? "Add copy" : "Save product"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <AlertDialog open={Boolean(productToArchive)} onOpenChange={(open) => { if (!open) setProductToArchive(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remove {productToArchive ? productLabel(productToArchive) : "this product"} from active products?</AlertDialogTitle><AlertDialogDescription>This hides the product from new stock entries and draught setup. Existing counts, supplier paperwork, stock history and reports stay unchanged. You can restore the product later.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep product</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={archiveProduct}>Remove product</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
