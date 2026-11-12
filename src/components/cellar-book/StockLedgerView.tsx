@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { parForSite, productLabel, stockCategories, type Product } from "@/lib/cellar-data";
+import { parForSite, productLabel, stockCategories, type Product, type StockTransfer } from "@/lib/cellar-data";
 import { dateLabel, downloadCsv, money, supplierName as getSupplierName } from "@/lib/cellar-utils";
+import { downloadStockTransferSheet } from "@/lib/cellar-transfer-sheet";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
 import SiteTransferDialog from "@/components/cellar-book/SiteTransferDialog";
 
@@ -46,6 +47,23 @@ export default function StockLedgerView() {
     }];
   }).sort((a, b) => b.document.date.localeCompare(a.document.date)) : [];
   const selectedTransfers = selectedProduct ? data.transfers.filter((transfer) => transfer.productId === selectedProduct.id && (activeSiteIds.includes(transfer.fromSiteId) || activeSiteIds.includes(transfer.toSiteId))).sort((a, b) => b.date.localeCompare(a.date)) : [];
+  const downloadTransferSheet = (transfer: StockTransfer) => {
+    const product = data.products.find((item) => item.id === transfer.productId);
+    downloadStockTransferSheet({
+      reference: transfer.id,
+      date: transfer.date,
+      fromSite: siteName(transfer.fromSiteId),
+      fromLocation: transfer.fromLocation ?? "Pub stock",
+      toSite: siteName(transfer.toSiteId),
+      toLocation: transfer.toLocation ?? "Pub stock",
+      product: product ? productLabel(product) : "Removed product",
+      pack: product?.pack ?? "",
+      quantity: transfer.quantity,
+      unit: transfer.unit,
+      transferredBy: transfer.transferredBy,
+      notes: transfer.notes,
+    });
+  };
 
   const metrics = (product: Product) => {
     const opening = activeSiteIds.reduce((sum, id) => sum + (product.opening[id] ?? 0), 0);
@@ -67,7 +85,7 @@ export default function StockLedgerView() {
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex flex-wrap gap-2">{canDo("transfer-stock") && transferSites.length > 1 && <Button variant="outline" className="h-9 gap-2" onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} /> Transfer stock</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex flex-wrap gap-2">{canDo("transfer-stock") && transferSites.length > 0 && <Button variant="outline" className="h-9 gap-2" onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} /> Transfer stock</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
 
       <section className="grid gap-3 sm:grid-cols-3">
         <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Products on ledger</p><p className="mt-2 font-heading text-3xl tabular-nums">{data.products.length}</p><p className="mt-1 text-[10px] text-muted-foreground">Across {activeSiteIds.length} {activeSiteIds.length === 1 ? "site" : "sites"}</p></article>
@@ -110,8 +128,8 @@ export default function StockLedgerView() {
       </section>
 
       <section className="overflow-hidden rounded-md border border-border bg-card">
-        <div className="border-b border-border px-4 py-4 sm:px-5"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Movement history</p><h3 className="mt-1 font-heading text-[22px]">Recent site transfers</h3></div>
-        {recentTransfers.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">No site transfers recorded yet.</p> : <div className="divide-y divide-border">{recentTransfers.map((transfer) => <article key={transfer.id} className="flex min-w-0 items-start gap-3 px-4 py-3 sm:px-5"><span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-sm bg-accent/45 text-primary"><ArrowRightLeft size={15} /></span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{transfer.fromSiteId === transfer.toSiteId ? "Invalid transfer" : `${siteName(transfer.fromSiteId)} → ${siteName(transfer.toSiteId)}`}</p><p className="mt-1 truncate text-xs">{data.products.find((product) => product.id === transfer.productId)?.name ?? "Removed product"} · {transfer.quantity} {transfer.unit}</p><p className="mt-1 truncate text-[10px] text-muted-foreground">{dateLabel(transfer.date)} · moved by {transfer.transferredBy}{transfer.notes ? ` · ${transfer.notes}` : ""}</p></div></article>)}</div>}
+        <div className="border-b border-border px-4 py-4 sm:px-5"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Movement history</p><h3 className="mt-1 font-heading text-[22px]">Recent stock transfers</h3></div>
+        {recentTransfers.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">No stock transfers recorded yet.</p> : <div className="divide-y divide-border">{recentTransfers.map((transfer) => <article key={transfer.id} className="flex min-w-0 items-start gap-3 px-4 py-3 sm:px-5"><span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-sm bg-accent/45 text-primary"><ArrowRightLeft size={15} /></span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{siteName(transfer.fromSiteId)} · {transfer.fromLocation ?? "Pub stock"} → {siteName(transfer.toSiteId)} · {transfer.toLocation ?? "Pub stock"}</p><p className="mt-1 truncate text-xs">{data.products.find((product) => product.id === transfer.productId)?.name ?? "Removed product"} · {transfer.quantity} {transfer.unit}</p><p className="mt-1 truncate text-[10px] text-muted-foreground">{dateLabel(transfer.date)} · moved by {transfer.transferredBy}{transfer.notes ? ` · ${transfer.notes}` : ""}</p></div><Button variant="outline" className="h-8 shrink-0 gap-1.5 px-2 text-xs" aria-label="Download stock transfer sheet" onClick={() => downloadTransferSheet(transfer)}><Download size={13} /> Sheet</Button></article>)}</div>}
       </section>
 
       <Dialog open={Boolean(selectedProduct)} onOpenChange={(open) => { if (!open) setSelectedProduct(null); }}>
@@ -119,7 +137,7 @@ export default function StockLedgerView() {
           {selectedProduct && <><DialogHeader><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><Boxes size={14} /> Product trail</div><DialogTitle className="font-heading text-2xl">{productLabel(selectedProduct)}</DialogTitle><DialogDescription>{selectedProduct.pack} · {supplierName(selectedProduct.supplierId)} · {siteId === "group" ? `${activeSiteIds.length} selected sites` : siteName(siteId)}</DialogDescription></DialogHeader>
             <div className="grid grid-cols-3 gap-2 rounded-md bg-muted/45 p-3 text-xs"><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">On hand</span><p className="mt-1 font-heading text-xl tabular-nums">{activeSiteIds.reduce((sum, id) => sum + (selectedProduct.stock[id] ?? 0), 0)} <span className="font-sans text-xs">{selectedProduct.unit}</span></p></div><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">Par level</span><p className="mt-1 font-heading text-xl tabular-nums">{activeSiteIds.reduce((sum, id) => sum + parForSite(selectedProduct, id), 0)}</p></div><div><span className="text-[9px] uppercase tracking-wide text-muted-foreground">Current cost</span><p className="mt-1 font-heading text-xl tabular-nums">{showPrices ? money(selectedProduct.cost) : "•••"}</p></div></div>
             <div className="space-y-2"><p className="text-xs font-semibold">Source documents</p>{selectedMovements.length === 0 ? <p className="rounded-md border border-dashed border-border p-5 text-center text-xs text-muted-foreground">No matching documents in the selected period.</p> : selectedMovements.map(({ document, quantity, value }) => <Link key={document.id} href={`/documents/${document.id}`} onClick={() => setSelectedProduct(null)} className="flex min-w-0 items-center gap-3 rounded-md border border-border p-3 hover:bg-muted/45"><span className={`grid size-8 shrink-0 place-items-center rounded-sm ${document.type === "Credit note" ? "bg-warning/10 text-warning" : "bg-success/10 text-success"}`}>{document.type === "Credit note" ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{supplierName(document.supplierId)} · {document.number}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{dateLabel(document.date)} · {siteName(document.siteId)} · {quantity} units</span></span><span className="hidden shrink-0 sm:block"><CellarStatus status={document.status} /></span>{showPrices && <span className="shrink-0 text-xs font-semibold tabular-nums">{money(value)}</span>}</Link>)}</div>
-            <div className="space-y-2"><p className="text-xs font-semibold">Site transfers</p>{selectedTransfers.length === 0 ? <p className="rounded-md border border-dashed border-border p-5 text-center text-xs text-muted-foreground">No transfers recorded for this product.</p> : selectedTransfers.map((transfer) => <div key={transfer.id} className="flex min-w-0 items-center gap-3 rounded-md border border-border p-3"><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-accent/45 text-primary"><ArrowRightLeft size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{siteName(transfer.fromSiteId)} → {siteName(transfer.toSiteId)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{dateLabel(transfer.date)} · {transfer.quantity} {transfer.unit} · moved by {transfer.transferredBy}{transfer.notes ? ` · ${transfer.notes}` : ""}</span></span></div>)}</div>
+            <div className="space-y-2"><p className="text-xs font-semibold">Stock transfers</p>{selectedTransfers.length === 0 ? <p className="rounded-md border border-dashed border-border p-5 text-center text-xs text-muted-foreground">No transfers recorded for this product.</p> : selectedTransfers.map((transfer) => <div key={transfer.id} className="flex min-w-0 items-center gap-3 rounded-md border border-border p-3"><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-accent/45 text-primary"><ArrowRightLeft size={15} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{siteName(transfer.fromSiteId)} · {transfer.fromLocation ?? "Pub stock"} → {siteName(transfer.toSiteId)} · {transfer.toLocation ?? "Pub stock"}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{dateLabel(transfer.date)} · {transfer.quantity} {transfer.unit} · moved by {transfer.transferredBy}{transfer.notes ? ` · ${transfer.notes}` : ""}</span></span><Button variant="outline" className="h-8 shrink-0 gap-1.5 px-2 text-xs" aria-label="Download stock transfer sheet" onClick={() => downloadTransferSheet(transfer)}><Download size={13} /> Sheet</Button></div>)}</div>
           </>}
         </DialogContent>
       </Dialog>

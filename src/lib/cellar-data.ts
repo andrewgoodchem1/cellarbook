@@ -234,7 +234,9 @@ export interface StockTransfer {
   id: string;
   date: string;
   fromSiteId: string;
+  fromLocation?: string;
   toSiteId: string;
+  toLocation?: string;
   productId: string;
   quantity: number;
   unit: string;
