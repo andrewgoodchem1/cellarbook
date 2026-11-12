@@ -127,7 +127,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
                 toast.error(`${label} is locked for ${role}`, { description: "Ask a Group Admin if you need access to this area." });
               } else if (mobile) setMobileOpen(false);
             }}
-            className={`group flex min-h-10 items-center gap-3 rounded-md px-3 text-sm transition-colors ${active && !locked ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold" : "text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"} ${locked ? "cursor-not-allowed opacity-45" : ""}`}
+            className={`group flex min-h-10 items-center gap-3 rounded-md px-3 text-sm ${active && !locked ? "bg-sidebar-accent text-sidebar-accent-foreground font-semibold" : "text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"} ${locked ? "cursor-not-allowed opacity-45" : ""}`}
           >
             <Icon size={17} strokeWidth={1.7} />
             <span className="min-w-0 flex-1 truncate">{label}</span>
