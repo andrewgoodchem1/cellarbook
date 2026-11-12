@@ -27,6 +27,8 @@ interface ParsedRow {
   flavour: string;
   category: string;
   pack: string;
+  containerMl: string;
+  containersPerCase: string;
   unit: string;
   par: string;
   cost: string;
@@ -63,12 +65,12 @@ function splitDelimitedRow(row: string, separator: string): string[] {
 }
 
 function categoryDefaults(category: StockCategory) {
-  if (category === "Draught") return { pack: "30L keg", unit: "keg" };
-  if (bottleCountCategories.includes(category) || category === "Soft Drinks") return { pack: "24 × 330ml", unit: "case" };
-  return { pack: "each", unit: "each" };
+  if (category === "Draught") return { pack: "30L keg", containerMl: "", containersPerCase: "", unit: "keg" };
+  if (bottleCountCategories.includes(category) || category === "Soft Drinks") return { pack: "", containerMl: "330", containersPerCase: "24", unit: "case" };
+  return { pack: "each", containerMl: "", containersPerCase: "", unit: "each" };
 }
 
-function parseRows(text: string, defaults: { category: StockCategory; pack: string; unit: string; par: string; cost: string }, showPrices: boolean): ParsedRow[] {
+function parseRows(text: string, defaults: { category: StockCategory; pack: string; containerMl: string; containersPerCase: string; unit: string; par: string; cost: string }, showPrices: boolean): ParsedRow[] {
   const lines = text.split(/\r?\n/).map((value, index) => ({ value, line: index + 1 })).filter(({ value }) => value.trim());
   if (!lines.length) return [];
   const separator = lines[0].value.includes("\t") ? "\t" : ",";
@@ -87,6 +89,8 @@ function parseRows(text: string, defaults: { category: StockCategory; pack: stri
     flavour: getCell(cells, ["flavour", "flavor", "variation"], 1),
     category: getCell(cells, ["category", "type"], 2) || defaults.category,
     pack: getCell(cells, ["pack", "pack size", "size"], 3) || defaults.pack,
+    containerMl: hasHeader ? getCell(cells, ["container volume ml", "container volume", "bottle volume ml", "bottle volume", "volume ml"], -1) : defaults.containerMl,
+    containersPerCase: hasHeader ? getCell(cells, ["containers per case", "container per case", "bottles per case", "case quantity", "case count"], -1) : defaults.containersPerCase,
     unit: getCell(cells, ["unit", "count unit"], 4) || defaults.unit,
     par: getCell(cells, ["par", "target", "par level"], 5) || defaults.par,
     cost: showPrices ? getCell(cells, ["cost", "price", "current cost"], 6) || defaults.cost : "0",
@@ -101,13 +105,16 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
   const [text, setText] = useState("");
   const [defaultCategory, setDefaultCategory] = useState<StockCategory>("Draught");
   const [defaultPack, setDefaultPack] = useState("30L keg");
+  const [defaultContainerMl, setDefaultContainerMl] = useState("");
+  const [defaultContainersPerCase, setDefaultContainersPerCase] = useState("");
   const [defaultUnit, setDefaultUnit] = useState("keg");
   const [defaultPar, setDefaultPar] = useState("1");
   const [defaultCost, setDefaultCost] = useState("0");
   const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? "");
+  const defaultUsesContainers = bottleCountCategories.includes(defaultCategory) || (defaultCategory === "Soft Drinks" && defaultUnit !== "litre");
 
   const reviewedRows = useMemo<ReviewedRow[]>(() => {
-    const rows = parseRows(text, { category: defaultCategory, pack: defaultPack, unit: defaultUnit, par: defaultPar, cost: defaultCost }, showPrices);
+    const rows = parseRows(text, { category: defaultCategory, pack: defaultPack, containerMl: defaultContainerMl, containersPerCase: defaultContainersPerCase, unit: defaultUnit, par: defaultPar, cost: defaultCost }, showPrices);
     const seen = new Set(products.map(identity));
     return rows.map((row) => {
       const category = stockCategories.find((item) => item.toLowerCase() === row.category.trim().toLowerCase());
@@ -115,22 +122,22 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
       const cost = Number(row.cost);
       if (!row.name.trim()) return { ...row, issue: "Add a product name." };
       if (!category) return { ...row, issue: "Choose a category from the catalogue list." };
-      if (!row.pack.trim()) return { ...row, issue: "Add a pack size." };
       if (!suppliers.some((supplier) => supplier.id === supplierId && !supplier.archived)) return { ...row, issue: "Choose an active supplier." };
       if (!Number.isFinite(par) || par < 0) return { ...row, issue: "Par must be zero or more." };
       if (!Number.isFinite(cost) || cost < 0) return { ...row, issue: "Cost must be zero or more." };
       const unit = row.unit.trim() || "each";
       const tracksLiquidVolume = bottleCountCategories.includes(category) || (category === "Soft Drinks" && unit !== "litre");
-      const containerMl = tracksLiquidVolume ? inferContainerMl(row.pack) : undefined;
-      const bottlesPerCase = tracksLiquidVolume && unit === "case" ? inferCaseSize(row.pack) : undefined;
-      if (tracksLiquidVolume && (!containerMl || containerMl <= 0)) return { ...row, issue: "Pack size needs a bottle or can volume, such as 24 × 330ml." };
-      if (tracksLiquidVolume && unit === "case" && (!bottlesPerCase || ![6, 12, 15, 24].includes(bottlesPerCase))) return { ...row, issue: "Case pack must contain 6, 12, 15 or 24 containers." };
+      const containerMl = tracksLiquidVolume ? Number(row.containerMl) || inferContainerMl(row.pack) : undefined;
+      const bottlesPerCase = tracksLiquidVolume ? Number(row.containersPerCase) || inferCaseSize(row.pack) : undefined;
+      if (!tracksLiquidVolume && !row.pack.trim()) return { ...row, issue: "Add a pack or format." };
+      if (tracksLiquidVolume && (!containerMl || !Number.isInteger(containerMl) || containerMl <= 0)) return { ...row, issue: "Add a valid bottle or container volume in ml, or use a legacy Pack column." };
+      if (tracksLiquidVolume && (!bottlesPerCase || ![6, 12, 15, 24].includes(bottlesPerCase))) return { ...row, issue: "Containers per case must be 6, 12, 15 or 24." };
       const product: Product = {
         id: "",
         name: row.name.trim(),
         flavour: row.flavour.trim() || undefined,
         category,
-        pack: row.pack.trim(),
+        pack: tracksLiquidVolume ? `${bottlesPerCase} × ${containerMl}ml` : row.pack.trim(),
         unit,
         bottlesPerCase,
         containerMl,
@@ -146,7 +153,7 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
       seen.add(productIdentity);
       return { ...row, product };
     });
-  }, [text, defaultCategory, defaultPack, defaultUnit, defaultPar, defaultCost, showPrices, suppliers, supplierId, sites, products]);
+  }, [text, defaultCategory, defaultPack, defaultContainerMl, defaultContainersPerCase, defaultUnit, defaultPar, defaultCost, showPrices, suppliers, supplierId, sites, products]);
 
   const readyRows = reviewedRows.filter((row): row is ReviewedRow & { product: Product } => Boolean(row.product));
   const issueCount = reviewedRows.filter((row) => Boolean(row.issue)).length;
@@ -157,6 +164,8 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
       setText("");
       setDefaultCategory("Draught");
       setDefaultPack("30L keg");
+      setDefaultContainerMl("");
+      setDefaultContainersPerCase("");
       setDefaultUnit("keg");
       setDefaultPar("1");
       setDefaultCost("0");
@@ -185,6 +194,8 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
     const nextDefaults = categoryDefaults(nextCategory);
     setDefaultCategory(nextCategory);
     setDefaultPack(nextDefaults.pack);
+    setDefaultContainerMl(nextDefaults.containerMl);
+    setDefaultContainersPerCase(nextDefaults.containersPerCase);
     setDefaultUnit(nextDefaults.unit);
   };
 
@@ -213,9 +224,13 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="bulk-product-pack">Default pack size</Label>
-              <Input id="bulk-product-pack" value={defaultPack} onChange={(event) => setDefaultPack(event.target.value)} placeholder="e.g. 24 × 330ml" />
+              <Label htmlFor="bulk-product-pack">Default legacy pack / format</Label>
+              <Input id="bulk-product-pack" value={defaultPack} onChange={(event) => setDefaultPack(event.target.value)} placeholder="For older imports or draught formats" />
             </div>
+            {defaultUsesContainers && <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5"><Label htmlFor="bulk-product-container-volume">Default container volume (ml)</Label><Input id="bulk-product-container-volume" type="number" min="1" step="1" value={defaultContainerMl} onChange={(event) => setDefaultContainerMl(event.target.value)} placeholder="e.g. 330" /></div>
+              <div className="space-y-1.5"><Label htmlFor="bulk-product-case-quantity">Default containers per case</Label><Select value={defaultContainersPerCase || "unset"} onValueChange={(value) => value && setDefaultContainersPerCase(value === "unset" ? "" : value)}><SelectTrigger id="bulk-product-case-quantity" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unset">Choose containers</SelectItem>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>{size} containers</SelectItem>)}</SelectContent></Select></div>
+            </div>}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label htmlFor="bulk-product-unit">Count unit</Label><Input id="bulk-product-unit" value={defaultUnit} onChange={(event) => setDefaultUnit(event.target.value)} placeholder="case, keg, each" /></div>
               <div className="space-y-1.5"><Label htmlFor="bulk-product-par">Default par</Label><Input id="bulk-product-par" type="number" min="0" value={defaultPar} onChange={(event) => setDefaultPar(event.target.value)} /></div>
@@ -224,7 +239,7 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="bulk-product-list">Items to paste</Label>
-            <Textarea id="bulk-product-list" value={text} onChange={(event) => setText(event.target.value)} placeholder={'One name per line\n\nOr paste spreadsheet rows with these columns:\nProduct, Flavour, Category, Pack, Unit, Par' + (showPrices ? ", Cost" : "")} className="min-h-36 font-mono text-xs leading-5" />
+            <Textarea id="bulk-product-list" value={text} onChange={(event) => setText(event.target.value)} placeholder={'One name per line\n\nOr paste spreadsheet rows with these columns:\nProduct, Flavour, Category, Container volume (ml), Containers per case, Unit, Par' + (showPrices ? ", Cost" : "") + '\n\nLegacy Pack columns are still accepted.'} className="min-h-36 font-mono text-xs leading-5" />
             <p className="text-xs leading-5 text-muted-foreground">For spreadsheet rows, include a header row. Tabs from copied spreadsheets and comma-separated rows are both supported.</p>
           </div>
           {text.trim() && <section aria-live="polite" className="rounded-md border border-border bg-muted/20">
@@ -236,7 +251,7 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
               {reviewedRows.map((row) => <li key={`${row.line}-${row.name}`} className="flex min-w-0 items-start justify-between gap-3 px-3 py-2 text-sm">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{row.name || `Row ${row.line}`}{row.flavour.trim() ? <span className="font-normal text-muted-foreground"> · {row.flavour.trim()}</span> : null}</p>
-                  <p className="truncate text-xs text-muted-foreground">{row.category} · {row.pack || "No pack size"} · {row.unit || defaultUnit}</p>
+                  <p className="truncate text-xs text-muted-foreground">{row.category} · {row.containerMl || row.containersPerCase ? `${row.containerMl || "?"} ml · ${row.containersPerCase || "?"} per case` : row.pack || "No packaging details"} · {row.unit || defaultUnit}</p>
                 </div>
                 <span className={row.issue ? "shrink-0 text-xs text-destructive" : row.duplicate ? "shrink-0 text-xs text-muted-foreground" : "shrink-0 text-xs text-primary"}>{row.issue ?? (row.duplicate ? "Already listed" : "Ready")}</span>
               </li>)}

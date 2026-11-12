@@ -8,19 +8,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { parForSite, productLabel, productUnitLabel, stockCategories, suggestedOrderQuantity, type StockCategory, type StockCount } from "@/lib/cellar-data";
+import { bottledDrinkCategories, inferCaseSize, inferContainerMl, parForSite, productLabel, productUnitLabel, stockCategories, suggestedOrderQuantity, type StockCategory, type StockCount } from "@/lib/cellar-data";
 import { dateLabel, downloadCsv, money } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 const categories = stockCategories;
 
-function caseBottleBreakdown(quantity: number, caseSize: number) {
-  const bottles = Math.max(0, Math.round(quantity * caseSize));
+function caseBottleBreakdown(quantity: number, caseSize: number, unit: string) {
+  const bottles = Math.max(0, Math.round(quantity * (unit === "case" ? caseSize : 1)));
   return { cases: Math.floor(bottles / caseSize), bottles: bottles % caseSize };
 }
 
-function caseBottleQuantity(cases: number, bottles: number, caseSize: number) {
-  return (Math.max(0, Math.round(cases)) * caseSize + Math.max(0, Math.round(bottles))) / caseSize;
+function caseBottleQuantity(cases: number, bottles: number, caseSize: number, unit: string) {
+  const containers = Math.max(0, Math.round(cases)) * caseSize + Math.max(0, Math.round(bottles));
+  return unit === "case" ? containers / caseSize : containers;
 }
 
 export default function StockTakeView() {
@@ -139,13 +140,16 @@ export default function StockTakeView() {
               const impact = variance * product.cost;
               const par = parForSite(product, selectedCount.siteId);
               const suggestedOrder = suggestedOrderQuantity(product, counted, par);
-              const caseSize = product.unit === "case" ? product.bottlesPerCase : undefined;
-              const caseBreakdown = caseSize && caseSize > 0 ? caseBottleBreakdown(counted, caseSize) : null;
-              const updateCaseCount = (cases: number, bottles: number) => caseSize && changeQuantity(product.id, caseBottleQuantity(cases, bottles, caseSize));
+              const isContainerProduct = bottledDrinkCategories.includes(product.category) || product.category === "Spirits" || product.category === "Wine" || (product.category === "Soft Drinks" && product.unit !== "litre");
+              const containerMl = isContainerProduct ? product.containerMl ?? inferContainerMl(product.pack) : undefined;
+              const caseSize = containerMl ? product.bottlesPerCase ?? inferCaseSize(product.pack) : undefined;
+              const caseBreakdown = caseSize && caseSize > 0 ? caseBottleBreakdown(counted, caseSize, product.unit) : null;
+              const updateCaseCount = (cases: number, bottles: number) => caseSize && changeQuantity(product.id, caseBottleQuantity(cases, bottles, caseSize, product.unit));
+              const packagingDescription = containerMl ? `${containerMl} ml per container${caseSize ? ` · ${caseSize} per case` : ""}` : product.pack;
               return <div key={product.id} className="grid grid-cols-[minmax(0,1fr)_50px_112px] items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_72px_112px_110px_108px_100px] sm:px-5">
-                <span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.pack} · par {par}</span></span>
+                <span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{packagingDescription} · par {par} {productUnitLabel(product)}</span></span>
                 <span className="text-right text-xs tabular-nums sm:text-center"><span className="block text-[9px] text-muted-foreground sm:hidden">Expected</span>{expected}</span>
-                <div className="min-w-0"><span className="mb-1 block text-right text-[9px] text-muted-foreground sm:hidden">Counted</span>{caseBreakdown && caseSize ? <><div className="grid grid-cols-2 gap-1"><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Cases</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="1" value={caseBreakdown.cases} aria-label={`Counted cases for ${productLabel(product)}`} onChange={(event) => updateCaseCount(Number(event.target.value), caseBreakdown.bottles)} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{caseBreakdown.cases}</span>}</label><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Bottles</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="1" value={caseBreakdown.bottles} aria-label={`Counted bottles for ${productLabel(product)}`} onChange={(event) => updateCaseCount(caseBreakdown.cases, Number(event.target.value))} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{caseBreakdown.bottles}</span>}</label></div><span className="mt-1 block text-right text-[9px] tabular-nums text-muted-foreground">{Number(counted.toFixed(3))} cases total</span></> : selectedCount.status === "In progress" ? <Input type="number" min="0" step="0.1" value={counted} aria-label={`Counted quantity for ${productLabel(product)}`} onChange={(event) => changeQuantity(product.id, Number(event.target.value))} className="h-8 px-2 text-right text-xs tabular-nums sm:text-center" /> : <span className="block text-right text-xs font-semibold tabular-nums sm:text-center">{counted}</span>}</div>
+                <div className="min-w-0"><span className="mb-1 block text-right text-[9px] text-muted-foreground sm:hidden">Counted</span>{caseBreakdown && caseSize ? <><div className="grid grid-cols-2 gap-1"><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Cases</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="1" value={caseBreakdown.cases} aria-label={`Counted cases for ${productLabel(product)}`} onChange={(event) => updateCaseCount(Number(event.target.value), caseBreakdown.bottles)} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{caseBreakdown.cases}</span>}</label><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Loose</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="1" value={caseBreakdown.bottles} aria-label={`Counted loose containers for ${productLabel(product)}`} onChange={(event) => updateCaseCount(caseBreakdown.cases, Number(event.target.value))} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{caseBreakdown.bottles}</span>}</label></div><span className="mt-1 block text-right text-[9px] tabular-nums text-muted-foreground">{caseBreakdown.cases * caseSize + caseBreakdown.bottles} containers total</span></> : selectedCount.status === "In progress" ? <Input type="number" min="0" step="0.1" value={counted} aria-label={`Counted quantity for ${productLabel(product)}`} onChange={(event) => changeQuantity(product.id, Number(event.target.value))} className="h-8 px-2 text-right text-xs tabular-nums sm:text-center" /> : <span className="block text-right text-xs font-semibold tabular-nums sm:text-center">{counted}</span>}</div>
                 <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}`}>{variance > 0 ? "+" : ""}{variance} <span className="font-normal">{productUnitLabel(product)}</span></span>
                 <span className={`hidden text-right text-xs tabular-nums sm:block ${impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}`}>{money(impact)}</span>
                 <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${suggestedOrder > 0 ? "text-warning" : "text-muted-foreground"}`}><span className="mb-1 block text-[9px] font-normal text-muted-foreground">To order</span>{suggestedOrder > 0 ? `${suggestedOrder} ${productUnitLabel(product)}` : "—"}</span>
