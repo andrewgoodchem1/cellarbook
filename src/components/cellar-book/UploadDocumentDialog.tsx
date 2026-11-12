@@ -38,10 +38,30 @@ interface UploadDocumentDialogProps {
 const documentTypes: DocumentType[] = ["Delivery note", "Credit note", "Invoice"];
 const maxDocumentBytes = 8 * 1024 * 1024;
 const supportedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+const supportedDocumentTypes = new Set([...supportedImageTypes, "application/pdf"]);
+const inferredDocumentTypes: Record<string, string> = {
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  pdf: "application/pdf",
+  png: "image/png",
+  webp: "image/webp",
+};
+
+function documentMimeType(file: File): string {
+  if (file.type) return file.type;
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return inferredDocumentTypes[extension] ?? "";
+}
 
 async function prepareDocumentFile(file: File): Promise<File> {
-  if (supportedImageTypes.has(file.type) || file.type === "application/pdf") return file;
-  if (!file.type.startsWith("image/")) return file;
+  const contentType = documentMimeType(file);
+  if (supportedDocumentTypes.has(contentType)) {
+    return file.type === contentType ? file : new File([file], file.name, { type: contentType });
+  }
+  if (!contentType.startsWith("image/")) return file;
 
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
@@ -75,6 +95,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const [dragOver, setDragOver] = useState(false);
   const [scanning, setScanning] = useState(false);
   const previewUrls = useRef<string[]>([]);
+  const preparedFiles = useRef(new Map<string, File>());
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const canUpload = canDo("upload-any") || canDo("upload-delivery");
@@ -104,7 +125,10 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
       toast.error("Finish this batch first", { description: "Retry, review, or clear the selected paperwork before adding more." });
       return;
     }
-    const unsupported = nextFiles.find((file) => !file.type.startsWith("image/") && file.type !== "application/pdf");
+    const unsupported = nextFiles.find((file) => {
+      const contentType = documentMimeType(file);
+      return !contentType.startsWith("image/") && contentType !== "application/pdf";
+    });
     if (unsupported) {
       toast.error("Choose an image or PDF", { description: `${unsupported.name} isn’t a supported document type.` });
       return;
@@ -115,7 +139,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
       return;
     }
     const selected = nextFiles.map((file, index): SelectedFile => {
-      const preview = supportedImageTypes.has(file.type) ? URL.createObjectURL(file) : null;
+      const preview = supportedImageTypes.has(documentMimeType(file)) ? URL.createObjectURL(file) : null;
       if (preview) previewUrls.current.push(preview);
       return { id: `${Date.now()}-${index}-${file.name}`, file, preview };
     });
@@ -140,6 +164,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
       URL.revokeObjectURL(selected.preview);
       previewUrls.current = previewUrls.current.filter((url) => url !== selected.preview);
     }
+    preparedFiles.current.delete(selected.id);
     setFiles((current) => current.filter((file) => file.id !== selected.id));
     setScanCards((current) => current.filter((card) => card.id !== selected.id));
     setExtractedDrafts((current) => {
@@ -152,6 +177,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const clearFiles = () => {
     previewUrls.current.forEach((url) => URL.revokeObjectURL(url));
     previewUrls.current = [];
+    preparedFiles.current.clear();
     setFiles([]);
     setScanCards([]);
     setExtractedDrafts({});
@@ -173,8 +199,10 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
         const photoId = draft.document.sourcePhotoId;
         const selected = photoId ? files.find((item) => item.id === photoId) : undefined;
         if (!photoId || !selected) return preparedDraft;
-        const upload = await startCellarPhotoUpload({ filename: selected.file.name, contentType: selected.file.type, size: selected.file.size, siteId: draft.document.siteId, documentType: draft.document.type });
-        const response = await fetch(upload.uploadUrl, { method: "PUT", headers: { "Content-Type": selected.file.type }, body: selected.file });
+        const photo = preparedFiles.current.get(photoId) ?? selected.file;
+        if (!supportedImageTypes.has(photo.type)) throw new Error("This photo format can’t be shared.");
+        const upload = await startCellarPhotoUpload({ filename: photo.name, contentType: photo.type, size: photo.size, siteId: draft.document.siteId, documentType: draft.document.type });
+        const response = await fetch(upload.uploadUrl, { method: "PUT", headers: { "Content-Type": photo.type }, body: photo });
         if (!response.ok) throw new Error("The photo upload did not finish.");
         preparedDraft.document.sourcePhotoId = upload.publicUrl;
         return preparedDraft;
@@ -208,6 +236,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
       setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Scanning", progress: 10, error: undefined } : card));
       try {
         const readableFile = await prepareDocumentFile(selected.file);
+        preparedFiles.current.set(selected.id, readableFile);
         const formData = new FormData();
         formData.append("file", readableFile);
         formData.append("documentType", type);
@@ -226,7 +255,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           sequence: files.indexOf(selected),
           extraction: result.extraction,
         });
-        if (selected.file.type.startsWith("image/")) draft.document.sourcePhotoId = selected.id;
+        if (readableFile.type.startsWith("image/")) draft.document.sourcePhotoId = selected.id;
         completedDrafts.push(draft);
         completedIds.add(selected.id);
         setExtractedDrafts((current) => ({ ...current, [selected.id]: draft }));
