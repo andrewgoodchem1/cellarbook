@@ -47,7 +47,7 @@ export const {
 /**
  * Start "Continue with Google" — in a POPUP.
  *
- *   <button onClick={() => signInWithGoogle().then(() => router.refresh())}>
+ *   <button onClick={() => signInWithGoogle().then((completed) => completed && router.refresh())}>
  *     Continue with Google
  *   </button>
  *
@@ -61,8 +61,8 @@ export const {
  * popup blocker kills it. When a blocker kills it anyway, we fall back to a
  * full-page redirect, which works when the app is NOT framed.
  *
- * After this resolves, refresh whatever renders the signed-in state (e.g.
- * `router.refresh()`, or `useSession`'s refetch) — the session cookie is now set.
+ * The result is `true` only after sign-in completes. It is `false` when the popup
+ * is blocked or closed, so callers can leave the sign-in form in place.
  *
  * Only render the button when Google sign-in is actually configured: import
  * `googleSignInEnabled` from `@/lib/auth` in a SERVER component (the credentials
@@ -77,13 +77,13 @@ export const {
  * that silently does nothing.
  *
  *   try {
- *     await signInWithGoogle();
- *     router.refresh();
+ *     const completed = await signInWithGoogle();
+ *     if (completed) router.refresh();
  *   } catch (e) {
  *     setError(e instanceof Error ? e.message : "Sign-in failed. Please try again.");
  *   }
  */
-export async function signInWithGoogle(after: string = "/"): Promise<void> {
+export async function signInWithGoogle(after: string = "/"): Promise<boolean> {
   // Open the popup to a page on THIS app's origin that starts the flow itself.
   // Running the whole flow inside the popup keeps it entirely first-party: the
   // state cookie Better Auth sets when starting and checks at the callback are
@@ -98,11 +98,11 @@ export async function signInWithGoogle(after: string = "/"): Promise<void> {
   // framed; a framed app must allow popups for this button.
   if (!popup) {
     window.location.href = start;
-    return;
+    return false;
   }
 
-  await new Promise<void>((resolve, reject) => {
-    const done = (error?: string | null) => {
+  return new Promise<boolean>((resolve, reject) => {
+    const done = (error?: string | null, completed = false) => {
       clearInterval(timer);
       window.removeEventListener("message", onMessage);
       try {
@@ -121,15 +121,14 @@ export async function signInWithGoogle(after: string = "/"): Promise<void> {
         reject(new Error(message));
         return;
       }
-      resolve();
+      resolve(completed);
     };
     const onMessage = (e: MessageEvent) => {
       if (e.origin === window.location.origin && e.data?.type === "imagine-oauth-complete") {
-        done(e.data.error);
+        done(e.data.error, !e.data.error);
       }
     };
-    // Also resolve if the user simply closes the popup. A cancel is not a failure —
-    // the caller refetches the session, finds nothing, and leaves the form as it was.
+    // Closing the popup is a cancel, not a successful sign-in.
     const timer = window.setInterval(() => {
       if (popup.closed) done();
     }, 500);

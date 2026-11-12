@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowRight, Beer, LockKeyhole, Mail } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,7 +10,6 @@ import { Label } from "@/components/ui/label";
 import { sendVerificationEmail, signIn, signUp, signInWithGoogle } from "@/lib/auth-client";
 
 export default function SignInView({ nextPath, googleEnabled }: { nextPath: string; googleEnabled: boolean }) {
-  const router = useRouter();
   const [creatingAccount, setCreatingAccount] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -39,8 +37,7 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
         setVerificationNotice(`Check your inbox and spam folder for a confirmation link to ${email.trim()}. If it hasn’t arrived, request another one below.`);
         return;
       }
-      router.push(nextPath);
-      router.refresh();
+      window.location.replace(nextPath);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "We couldn’t sign you in. Try again.");
     } finally {
@@ -69,9 +66,8 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
     setError("");
     setPending(true);
     try {
-      await signInWithGoogle(nextPath);
-      router.push(nextPath);
-      router.refresh();
+      const completed = await signInWithGoogle(nextPath);
+      if (completed) window.location.replace(nextPath);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Google sign-in didn’t finish. Try again.");
     } finally {
