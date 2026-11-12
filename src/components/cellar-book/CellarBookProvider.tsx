@@ -5,11 +5,13 @@ import { toast } from "sonner";
 import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
   can,
+  cocktailPremixYieldMl,
   getDefaultDraughtLines,
   IN_HOUSE_SUPPLIER_ID,
   permissionActions,
   productUnitLabel,
-  stockUnitVolumeMl,
+  recipeIngredientCost,
+  recipeIngredientStockUnits,
   type CocktailBatchRecord,
   type CocktailRecipe,
   type CocktailServeRecord,
@@ -42,8 +44,7 @@ function recipeProduct(recipe: CocktailRecipe, products: Product[], canSeePrices
   const batchCost = canSeePrices
     ? recipe.premixIngredients.reduce((total, ingredient) => {
         const product = products.find((item) => item.id === ingredient.productId && !item.recipeId);
-        const volumePerUnit = product ? stockUnitVolumeMl(product) : undefined;
-        return total + (product && volumePerUnit ? product.cost * ingredient.quantityMl / volumePerUnit : 0);
+        return total + (product ? recipeIngredientCost(product, ingredient.quantityMl) : 0);
       }, 0)
     : linkedProduct?.cost ?? 0;
   return {
@@ -51,7 +52,7 @@ function recipeProduct(recipe: CocktailRecipe, products: Product[], canSeePrices
     recipeId: recipe.id,
     name: recipe.name.trim(),
     category: "Cocktail mixes",
-    pack: `${recipe.premixYieldMl} ml premix`,
+    pack: `${cocktailPremixYieldMl(recipe, products)} ml premix`,
     unit: "ml",
     containerMl: 1,
     par: 0,
@@ -341,7 +342,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   };
   const saveCocktailRecipe = (recipe: CocktailRecipe) => {
     if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
-    const savedRecipe = { ...recipe, name: recipe.name.trim() };
+    const savedRecipe = { ...recipe, name: recipe.name.trim(), premixYieldMl: cocktailPremixYieldMl(recipe, data.products) };
     setData((current) => {
       const linkedProduct = recipeProduct(savedRecipe, current.products, can(role, "view-prices", rolePermissionOverrides));
       const hasLinkedProduct = current.products.some((item) => item.recipeId === savedRecipe.id);
@@ -377,9 +378,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     const changes = new Map<string, number>();
     for (const ingredient of ingredients) {
       const product = data.products.find((item) => item.id === ingredient.productId && !item.archived);
-      const volumePerUnit = product ? stockUnitVolumeMl(product) : undefined;
-      if (!product || !volumePerUnit || ingredient.quantityMl <= 0) return null;
-      changes.set(product.id, (changes.get(product.id) ?? 0) + ingredient.quantityMl / volumePerUnit);
+      if (!product || !recipeIngredientStockUnits(product, ingredient.quantityMl)) return null;
+      changes.set(product.id, (changes.get(product.id) ?? 0) + recipeIngredientStockUnits(product, ingredient.quantityMl));
     }
     return changes;
   };
@@ -390,7 +390,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     const changes = recipe ? recipeStockChanges(recipe.premixIngredients) : null;
     if (!recipe || !changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
     const actor = memberName;
-    const batch: CocktailBatchRecord = { id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10), siteId: targetSiteId, yieldMl: recipe.premixYieldMl, preparedBy: actor };
+    const yieldMl = cocktailPremixYieldMl(recipe, data.products);
+    const batch: CocktailBatchRecord = { id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10), siteId: targetSiteId, yieldMl, preparedBy: actor };
     setData((current) => ({
       ...current,
       products: current.products.map((product) => {
@@ -399,7 +400,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       }),
       cocktailRecipes: current.cocktailRecipes.map((item) => item.id !== recipeId ? item : {
         ...item,
-        premixStockMlBySite: { ...item.premixStockMlBySite, [targetSiteId]: (item.premixStockMlBySite[targetSiteId] ?? 0) + item.premixYieldMl },
+        premixStockMlBySite: { ...item.premixStockMlBySite, [targetSiteId]: (item.premixStockMlBySite[targetSiteId] ?? 0) + yieldMl },
         batches: [batch, ...item.batches],
       }),
     }));

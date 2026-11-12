@@ -10,8 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import ProductCategorySelectOptions, { getProductCategorySelectItems } from "@/components/cellar-book/ProductCategorySelectOptions";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { productLabel, stockUnitVolumeMl, type CocktailRecipe, type RecipeIngredient } from "@/lib/cellar-data";
-import { siteName } from "@/lib/cellar-utils";
+import { cocktailPremixYieldMl, productLabel, recipeIngredientCost, stockUnitVolumeMl, type CocktailRecipe, type RecipeIngredient } from "@/lib/cellar-data";
+import { money, siteName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
 
 interface IngredientDraft {
@@ -60,6 +60,7 @@ export default function CocktailRecipesView() {
       : visibleSites[0]?.id ?? "";
   const activeSite = visibleSites.find((site) => site.id === activeSiteId);
   const canEdit = canDo("edit");
+  const canViewPrices = canDo("view-prices");
   const canDeleteRecipe = role === "Group Admin" && canEdit;
   const canRecord = canDo("record-wastage");
   const recipes = data.cocktailRecipes ?? [];
@@ -67,13 +68,22 @@ export default function CocktailRecipesView() {
     () => data.products.filter((product) => !product.archived && !product.recipeId && stockUnitVolumeMl(product) !== undefined),
     [data.products],
   );
-  const premixYield = premixLines.reduce((total, line) => total + (Number(line.quantityMl) || 0), 0);
+  const premixYield = cocktailPremixYieldMl({ premixIngredients: premixLines.map((line) => ({ productId: line.productId, quantityMl: Number(line.quantityMl) || 0 })) }, data.products);
   const serveVolume = Number(measureMl) + serveLines.reduce((total, line) => total + (Number(line.quantityMl) || 0), 0);
 
   const setIngredientLine = (section: "premix" | "serve", index: number, field: keyof Omit<IngredientDraft, "key">, value: string) => {
     const update = section === "premix" ? setPremixLines : setServeLines;
     update((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, [field]: value } : line));
   };
+
+  const costForIngredients = (ingredients: RecipeIngredient[]) => ingredients.reduce((total, ingredient) => {
+    const product = data.products.find((item) => item.id === ingredient.productId);
+    return total + (product ? recipeIngredientCost(product, ingredient.quantityMl) : 0);
+  }, 0);
+  const costPerServe = (recipe: CocktailRecipe) => (
+    costForIngredients(recipe.premixIngredients) / cocktailPremixYieldMl(recipe, data.products) * recipe.measureMl
+    + costForIngredients(recipe.servingIngredients)
+  );
 
   const resetEditor = (useExample = false) => {
     setName(useExample ? "Sex on the Beach Mix" : "");
@@ -181,7 +191,7 @@ export default function CocktailRecipesView() {
           <div className="border-b border-border px-4 py-3 sm:px-5">
             <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Recipe editor</p>
             <h3 className="mt-1 font-heading text-2xl">{editingId ? "Edit recipe" : "Create a premix and serve"}</h3>
-            <p className="mt-1 text-sm text-muted-foreground">The premix yield updates from its ingredient quantities. Enter the orange juice and grenadine measures you use per drink.</p>
+            <p className="mt-1 text-sm text-muted-foreground">The premix yield updates from its ingredient quantities. Post-mix measures use the saved syrup ratio for poured yield and cost.</p>
           </div>
           <div className="space-y-5 p-4 sm:p-5">
             <div className="space-y-1.5"><Label htmlFor="recipe-name">Recipe name</Label><Input id="recipe-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Sex on the Beach Mix" disabled={!canEdit} /></div>
@@ -222,23 +232,25 @@ export default function CocktailRecipesView() {
           {recipes.length ? recipes.map((recipe) => {
             const premixStock = recipe.premixStockMlBySite[activeSiteId] ?? 0;
             const servesAvailable = Math.floor(premixStock / recipe.measureMl);
+            const currentYield = cocktailPremixYieldMl(recipe, data.products);
             const batchCount = recipe.batches.filter((batch) => batch.siteId === activeSiteId).length;
             const recentBatch = recipe.batches.find((batch) => batch.siteId === activeSiteId);
             const productName = (productId: string) => data.products.find((product) => product.id === productId)?.name ?? "Removed product";
             return (
               <article key={recipe.id} className="overflow-hidden rounded-md border border-border bg-card">
                 <div className="flex items-start justify-between gap-3 border-b border-border p-4">
-                  <div className="min-w-0"><h4 className="truncate font-heading text-xl">{recipe.name}</h4><p className="mt-1 text-xs text-muted-foreground">{formatMl(recipe.premixYieldMl)} ml batch · {formatMl(recipe.measureMl)} ml premix per drink</p></div>
+                  <div className="min-w-0"><h4 className="truncate font-heading text-xl">{recipe.name}</h4><p className="mt-1 text-xs text-muted-foreground">{formatMl(currentYield)} ml batch · {formatMl(recipe.measureMl)} ml premix per drink</p></div>
                   {(canEdit || canDeleteRecipe) && <div className="flex shrink-0 items-center"><Button variant="ghost" size="icon" aria-label={`Edit ${recipe.name}`} disabled={!canEdit} onClick={() => editRecipe(recipe)}><Pencil size={15} /></Button>{canDeleteRecipe && <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Delete ${recipe.name}`} onClick={() => setRecipeToDelete(recipe)}><Trash2 size={15} /></Button>}</div>}
                 </div>
                 <div className="space-y-4 p-4">
                   <div className="space-y-2"><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Premix</p>{recipe.premixIngredients.map((ingredient, index) => <div key={`${ingredient.productId}-${index}`} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{productName(ingredient.productId)}</span><span className="shrink-0 tabular-nums">{formatMl(ingredient.quantityMl)} ml</span></div>)}</div>
                   <div className="space-y-2 border-t border-border pt-3"><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Per finished drink</p>{recipe.servingIngredients.map((ingredient, index) => <div key={`${ingredient.productId}-${index}`} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{productName(ingredient.productId)}</span><span className="shrink-0 tabular-nums">{formatMl(ingredient.quantityMl)} ml</span></div>)}</div>
                   <div className="grid grid-cols-2 gap-2 rounded-sm bg-muted/35 p-3"><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Premix at {activeSite?.name ?? "pub"}</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatMl(premixStock)} ml</p></div><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Measures ready</p><p className="mt-1 text-lg font-semibold tabular-nums">{servesAvailable}</p></div></div>
+                  {canViewPrices && <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-secondary/35 px-3 py-2"><span className="text-xs text-muted-foreground">Estimated ingredient cost per drink</span><strong className="shrink-0 text-sm tabular-nums">{money(costPerServe(recipe))}</strong></div>}
                   {recentBatch && <p className="text-xs text-muted-foreground">Last batch: {dateLabel(recentBatch.date)} · {recentBatch.preparedBy} · {batchCount} {batchCount === 1 ? "batch" : "batches"} logged here.</p>}
                   {!recentBatch && <p className="text-xs text-muted-foreground">No premix batches recorded at this pub yet.</p>}
                   {canRecord && <div className="grid gap-2 border-t border-border pt-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-                    <Button variant="outline" className="gap-2" onClick={() => makeBatch(recipe)} disabled={!activeSiteId}><PackagePlus size={15} /> Make {formatMl(recipe.premixYieldMl)} ml batch</Button>
+                    <Button variant="outline" className="gap-2" onClick={() => makeBatch(recipe)} disabled={!activeSiteId}><PackagePlus size={15} /> Make {formatMl(currentYield)} ml batch</Button>
                     <div className="flex gap-2"><Input aria-label={`Number of ${recipe.name} serves`} type="number" min="1" step="1" value={servingCounts[recipe.id] ?? "1"} onChange={(event) => setServingCounts((current) => ({ ...current, [recipe.id]: event.target.value }))} className="w-20 tabular-nums" /><Button className="gap-2" onClick={() => recordServes(recipe)} disabled={!activeSiteId}><CheckCircle2 size={15} /> Serve</Button></div>
                   </div>}
                   {!canRecord && <p className="rounded-sm bg-muted p-3 text-xs text-muted-foreground">This role can view recipes but can’t record batches or serves.</p>}

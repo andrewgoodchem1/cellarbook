@@ -53,6 +53,7 @@ export interface Product {
   unit: string;
   bottlesPerCase?: number;
   containerMl?: number;
+  postMixWaterParts?: number;
   par: number;
   parBySite?: Record<string, number>;
   cost: number;
@@ -98,6 +99,25 @@ export function stockUnitVolumeMl(product: Product): number | undefined {
   return caseSize ? containerMl * caseSize : undefined;
 }
 
+export function postMixDilutionFactor(product: Product): number {
+  const waterParts = product.category === "Soft Drinks" && product.unit === "litre"
+    ? Math.max(0, product.postMixWaterParts ?? 0)
+    : 0;
+  return 1 + waterParts;
+}
+
+export function recipeIngredientCost(product: Product, finishedVolumeMl: number): number {
+  const volumePerUnit = stockUnitVolumeMl(product);
+  if (!volumePerUnit || finishedVolumeMl <= 0) return 0;
+  return product.cost * finishedVolumeMl / postMixDilutionFactor(product) / volumePerUnit;
+}
+
+export function recipeIngredientStockUnits(product: Product, finishedVolumeMl: number): number {
+  const volumePerUnit = stockUnitVolumeMl(product);
+  if (!volumePerUnit || finishedVolumeMl <= 0) return 0;
+  return finishedVolumeMl / postMixDilutionFactor(product) / volumePerUnit;
+}
+
 export interface RecipeIngredient {
   productId: string;
   quantityMl: number;
@@ -129,6 +149,13 @@ export interface CocktailRecipe {
   premixStockMlBySite: Record<string, number>;
   batches: CocktailBatchRecord[];
   serves: CocktailServeRecord[];
+}
+
+export function cocktailPremixYieldMl(recipe: Pick<CocktailRecipe, "premixIngredients">, products: Product[]): number {
+  return recipe.premixIngredients.reduce((total, ingredient) => {
+    const product = products.find((item) => item.id === ingredient.productId);
+    return total + ingredient.quantityMl * (product ? postMixDilutionFactor(product) : 1);
+  }, 0);
 }
 
 export function parForSite(product: Product, siteId: string): number {

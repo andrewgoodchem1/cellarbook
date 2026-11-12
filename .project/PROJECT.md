@@ -30,7 +30,7 @@ Group Admins can customize each non-admin role’s action permissions in Setting
 ## Constraints / must-nots
 Use the CellarBook hospitality palette and typography in DESIGN_SYSTEM.md. Sign-in, invitation emails and shared group records are connected; new groups start empty, and legacy browser records can be imported during setup. Supplier scanning needs the owner-provided OpenAI key, while live Square account sync remains unconnected.
 Per-site stock setup now records each pub’s draught range and the pints drawn off per line clean (3 pints by default). Cleaning entries save ml and pint equivalents; draught and spirits wastage is entered in ml and shown as pints or 700 ml bottle fractions, with catalogue-cost estimates derived from pack volume where available. These settings and records persist in the pub group’s shared stock book.
-Soft-drink products can be counted by case, while post-mix stock can be counted by litre; these units carry through stock takes and catalogue exports. Packaged products can be counted as full cases plus loose containers and saved in their existing case or individual-container stock unit.
+Soft-drink products can be counted by case, while post-mix stock can be counted by litre; these units carry through stock takes and catalogue exports. Post-mix products can store syrup-to-water ratios, and recipe yields, drink-cost estimates, and concentrate usage reflect the diluted volume. Packaged products can be counted as full cases plus loose containers and saved in their existing case or individual-container stock unit.
 
 Group Admins can remove staff from the roster with confirmation. Historical stock counts and document activity retain the names recorded when those actions occurred, and at least one Group Admin must remain.
 
