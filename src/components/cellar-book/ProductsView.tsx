@@ -209,7 +209,7 @@ export default function ProductsView() {
             <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Stock catalogue</p>
             <h3 className="mt-1 font-heading text-[22px]">{products.length} products</h3>
           </div>
-          <div className={`grid gap-2 ${allowedSiteIds.length > 1 ? "sm:grid-cols-[minmax(190px,1fr)_150px_150px_170px]" : "sm:grid-cols-[minmax(190px,1fr)_150px_170px]"}`}>
+          <div className={`grid gap-2 ${allowedSiteIds.length > 1 ? "sm:grid-cols-2 2xl:grid-cols-[minmax(190px,1fr)_150px_150px_170px]" : "sm:grid-cols-2 xl:grid-cols-[minmax(190px,1fr)_150px_170px]"}`}>
             <div className="relative">
               <Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
               <Input aria-label="Search products" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products…" className="h-9 pl-9" />
