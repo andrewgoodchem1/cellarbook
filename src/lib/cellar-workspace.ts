@@ -195,6 +195,7 @@ export function scopeCellarPayload(
     : member.siteIds.filter((siteId) => allSiteIds.includes(siteId));
   const siteSet = new Set(allowedSiteIds);
   const maySeePrices = can(member.role, "view-prices", payload.rolePermissionOverrides);
+  const visibleSupplierIds = new Set(payload.data.suppliers.filter((supplier) => supplier.sites.some((id) => siteSet.has(id))).map((supplier) => supplier.id));
 
   const data: CellarState = {
     ...payload.data,
@@ -212,7 +213,7 @@ export function scopeCellarPayload(
         total: 0,
         lines: document.lines.map((line) => ({ ...line, unitCost: 0, lineTotal: 0 })),
       })),
-    products: payload.data.products.map((product) => ({
+    products: payload.data.products.filter((product) => member.role === "Group Admin" || Boolean(product.recipeId) || visibleSupplierIds.has(product.supplierId)).map((product) => ({
       ...product,
       cost: maySeePrices ? product.cost : 0,
       stock: onlyMapKeys(product.stock, siteSet) ?? {},

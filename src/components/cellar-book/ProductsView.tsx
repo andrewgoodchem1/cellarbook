@@ -74,13 +74,13 @@ export default function ProductsView() {
     if (product.archived) return false;
     if (product.recipeId) return true;
     const supplier = data.suppliers.find((item) => item.id === product.supplierId);
-    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
-  }), [data.products, data.suppliers, activeSiteIds]);
+    return (role === "Group Admin" && !supplier) || Boolean(supplier?.sites.some((id) => activeSiteIds.includes(id)));
+  }), [data.products, data.suppliers, activeSiteIds, role]);
   const archivedProducts = useMemo(() => data.products.filter((product) => {
     if (!product.archived || product.recipeId) return false;
     const supplier = data.suppliers.find((item) => item.id === product.supplierId);
-    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
-  }), [data.products, data.suppliers, activeSiteIds]);
+    return (role === "Group Admin" && !supplier) || Boolean(supplier?.sites.some((id) => activeSiteIds.includes(id)));
+  }), [data.products, data.suppliers, activeSiteIds, role]);
   const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
   const formFromProduct = (product: Product) => ({
     name: product.name,

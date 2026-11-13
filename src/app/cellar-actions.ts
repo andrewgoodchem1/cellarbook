@@ -156,7 +156,7 @@ async function assertWorkspaceChanges(
     if (can(member.role, "manage-products", overrides)) {
       if (!can(member.role, "view-prices", overrides)) fail("Product management requires View prices to avoid overwriting hidden costs.");
       const incomingById = new Map(incoming.data.products.map((product) => [product.id, product]));
-      if (stored.data.products.some((product) => !incomingById.has(product.id))) fail("Retire products instead of deleting catalogue records.");
+      if (stored.data.products.some((product) => stored.data.suppliers.some((supplier) => supplier.id === product.supplierId && supplier.sites.some(inScope)) && !incomingById.has(product.id))) fail("Retire products instead of deleting catalogue records.");
       const accessibleSupplier = (id: string) => stored.data.suppliers.some((supplier) => supplier.id === id && !supplier.archived && supplier.sites.some(inScope));
       const scopedMap = (values: Record<string, number> | undefined) => Object.fromEntries(Object.entries(values ?? {}).filter(([id]) => inScope(id)));
       nextData.products = nextData.products.map((product) => {

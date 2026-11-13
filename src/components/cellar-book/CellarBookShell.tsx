@@ -73,7 +73,7 @@ const pageTitles: Record<string, string> = {
 
 export default function CellarBookShell({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
   return (
-    <CellarBookProvider key={snapshot.groupId} snapshot={snapshot}>
+    <CellarBookProvider key={`${snapshot.groupId}:${snapshot.memberId}:${snapshot.role}:${snapshot.allowedSiteIds.join(",")}`} snapshot={snapshot}>
       <WorkspaceFrame>{children}</WorkspaceFrame>
       <Toaster position="bottom-right" richColors />
     </CellarBookProvider>
