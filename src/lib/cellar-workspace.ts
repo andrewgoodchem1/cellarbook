@@ -116,22 +116,23 @@ export async function getCellarMembership(userId: string): Promise<CellarMembers
 }
 
 export async function getGroupRoster(groupId: string): Promise<TeamMember[]> {
-  const members = await db
-    .select({
-      id: cellarMembership.id,
-      name: user.name,
-      email: user.email,
-      role: cellarMembership.role,
-      sites: cellarMembership.siteIds,
-    })
-    .from(cellarMembership)
-    .innerJoin(user, eq(cellarMembership.userId, user.id))
-    .where(eq(cellarMembership.groupId, groupId));
-
-  const invitations = await db
-    .select({ id: cellarInvite.id, name: cellarInvite.name, email: cellarInvite.email, role: cellarInvite.role, sites: cellarInvite.siteIds })
-    .from(cellarInvite)
-    .where(and(eq(cellarInvite.groupId, groupId), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date())));
+  const [members, invitations] = await Promise.all([
+    db
+      .select({
+        id: cellarMembership.id,
+        name: user.name,
+        email: user.email,
+        role: cellarMembership.role,
+        sites: cellarMembership.siteIds,
+      })
+      .from(cellarMembership)
+      .innerJoin(user, eq(cellarMembership.userId, user.id))
+      .where(eq(cellarMembership.groupId, groupId)),
+    db
+      .select({ id: cellarInvite.id, name: cellarInvite.name, email: cellarInvite.email, role: cellarInvite.role, sites: cellarInvite.siteIds })
+      .from(cellarInvite)
+      .where(and(eq(cellarInvite.groupId, groupId), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date()))),
+  ]);
 
   return [
     ...members.map((member) => ({

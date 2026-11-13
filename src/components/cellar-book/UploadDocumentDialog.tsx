@@ -240,6 +240,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
         const formData = new FormData();
         formData.append("file", readableFile);
         formData.append("documentType", type);
+        formData.append("siteId", targetSite);
         const result = await scanSupplierDocument(formData);
         if ("error" in result) {
           setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Failed", progress: 0, error: result.error } : card));

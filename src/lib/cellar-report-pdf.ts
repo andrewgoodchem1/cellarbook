@@ -1,4 +1,3 @@
-import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
 import { productLabel } from "@/lib/cellar-data";
 import type { CellarDocument, Product, Site, StockCount, StockTransfer, Supplier } from "@/lib/cellar-data";
@@ -61,6 +60,7 @@ function photoAsJpeg(photo: Blob): Promise<string> {
 
 export async function downloadCellarReportPdf(options: CellarReportPdfOptions): Promise<CellarReportPdfResult> {
   const { documents, counts, transfers, wastage, cleaning, suppliers, sites, products, fromDate, toDate, showPrices } = options;
+  const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();

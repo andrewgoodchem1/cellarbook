@@ -1,6 +1,11 @@
 "use server";
 
-import type { DocumentType } from "@/lib/cellar-data";
+import { can, type DocumentType } from "@/lib/cellar-data";
+import { getUser } from "@/lib/auth";
+import { db } from "@/db";
+import { cellarWorkspace } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { getCellarMembership, normaliseCellarPayload } from "@/lib/cellar-workspace";
 import type { SupplierDocumentExtraction } from "@/lib/cellar-upload";
 
 const documentTypes: DocumentType[] = ["Delivery note", "Credit note", "Invoice"];
@@ -82,6 +87,11 @@ function parseExtraction(value: unknown): SupplierDocumentExtraction | null {
 }
 
 export async function scanSupplierDocument(formData: FormData): Promise<{ extraction: SupplierDocumentExtraction } | { error: string }> {
+  const currentUser = await getUser();
+  if (!currentUser) return { error: "Sign in before scanning paperwork." };
+  const member = await getCellarMembership(currentUser.id);
+  if (!member) return { error: "Join a pub group before scanning paperwork." };
+
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return { error: "Document reading isn’t connected yet. You can still enter the paperwork manually." };
 
@@ -97,6 +107,17 @@ export async function scanSupplierDocument(formData: FormData): Promise<{ extrac
     return { error: "This file is over 8 MB. Choose a smaller photo or PDF." };
   }
 
+  const rows = await db.select({ payload: cellarWorkspace.payload }).from(cellarWorkspace)
+    .where(eq(cellarWorkspace.groupId, member.groupId)).limit(1);
+  const payload = normaliseCellarPayload(rows[0]?.payload);
+  const siteId = formData.get("siteId");
+  const hasSiteAccess = typeof siteId === "string"
+    && payload.data.sites.some((site) => site.id === siteId)
+    && (member.role === "Group Admin" || member.siteIds.includes(siteId));
+  const canScan = can(member.role, "upload-any", payload.rolePermissionOverrides)
+    || (documentType === "Delivery note" && can(member.role, "upload-delivery", payload.rolePermissionOverrides));
+  if (!hasSiteAccess || !canScan) return { error: "Your role can’t scan this paperwork for this pub." };
+
   try {
     const fileData = `data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString("base64")}`;
     const documentContent = file.type === "application/pdf"
@@ -104,12 +125,14 @@ export async function scanSupplierDocument(formData: FormData): Promise<{ extrac
       : { type: "input_image", image_url: fileData, detail: "high" };
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
+      signal: AbortSignal.timeout(60_000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
         model: "gpt-5.4-mini",
+        store: false,
         instructions: "Read this supplier document accurately. Do not invent or infer missing values; return null when a field is unclear or absent. Keep each line item separate. Dates must use YYYY-MM-DD. Return amounts as numbers without currency symbols. For credit notes, report values as printed; the app will apply the credit direction.",
         input: [{
           role: "user",
@@ -136,8 +159,14 @@ export async function scanSupplierDocument(formData: FormData): Promise<{ extrac
     }
 
     const responseBody: unknown = await response.json();
-    const outputText = isRecord(responseBody) ? responseBody.output_text : null;
-    if (typeof outputText !== "string") {
+    // Raw Responses API JSON stores text in message content; output_text at
+    // the top level is an SDK convenience, not part of this fetch response.
+    const outputText = isRecord(responseBody) && responseBody.status === "completed" && Array.isArray(responseBody.output)
+      ? responseBody.output.flatMap((item) => isRecord(item) && item.type === "message" && Array.isArray(item.content)
+        ? item.content.flatMap((part) => isRecord(part) && part.type === "output_text" && typeof part.text === "string" ? [part.text] : [])
+        : []).join("")
+      : null;
+    if (!outputText) {
       return { error: "No document details could be read. Try a clearer photo or enter the paperwork manually." };
     }
 
