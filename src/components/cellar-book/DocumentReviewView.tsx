@@ -160,7 +160,7 @@ export default function DocumentReviewView() {
   const [confirmApprove, setConfirmApprove] = useState(false);
   const activeDraft = reviewDrafts.find((draft) => draft.id === activeId) ?? reviewDrafts.find((draft) => draft.reviewStatus !== "Posted") ?? reviewDrafts[0];
   const priceVisible = canDo("view-prices");
-  const canUpload = canDo("upload-any") || canDo("upload-delivery");
+  const canUpload = canDo("edit") || canDo("approve") || canDo("upload-any") || (activeDraft?.document.type === "Delivery note" && canDo("upload-delivery"));
   const unsavedDraftCount = reviewDrafts.filter((draft) => !draft.reviewStatus || draft.reviewStatus === "Unsaved").length;
   const hasUnsavedDrafts = unsavedDraftCount > 0;
   const isUnsaved = activeDraft ? !activeDraft.reviewStatus || activeDraft.reviewStatus === "Unsaved" : false;

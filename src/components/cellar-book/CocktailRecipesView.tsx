@@ -59,7 +59,7 @@ export default function CocktailRecipesView() {
       ? productionSiteId
       : visibleSites[0]?.id ?? "";
   const activeSite = visibleSites.find((site) => site.id === activeSiteId);
-  const canEdit = canDo("edit");
+  const canEdit = role === "Group Admin";
   const canViewPrices = canDo("view-prices");
   const canDeleteRecipe = role === "Group Admin" && canEdit;
   const canRecord = canDo("record-wastage");

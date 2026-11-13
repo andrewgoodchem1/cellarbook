@@ -148,7 +148,7 @@ async function assertWorkspaceChanges(
       return Boolean(next && [...allowedSiteIds].some((id) => product.opening[id] !== next.opening[id] || product.parBySite?.[id] !== next.parBySite?.[id]));
     });
     if (productBaselineChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t change opening stock or par levels.");
-    if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update stock records.");
+    if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides) && !can(member.role, "transfer-stock", overrides)) fail("Your role can’t update stock records.");
     nextData.products = mergeProductSiteValues(stored.data.products, incoming.data.products, allowedSiteIds, can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides));
     if (!same(stored.data.suppliers, incoming.data.suppliers)) fail("Only the Group Admin can update supplier details.");
     const recipesChanged = !same(scopedRecipeActivity(stored.data.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(incoming.data.cocktailRecipes, allowedSiteIds));
@@ -166,12 +166,15 @@ async function assertWorkspaceChanges(
     for (const document of nextDocs) {
       const previous = currentById.get(document.id);
       if (!previous) {
-        if (!canUpload(member.role, document.type, overrides)) fail("Your role can’t add this paperwork.");
+        const existingReview = stored.reviewDrafts.some((draft) => draft.document.id === document.id && draft.document.siteId === document.siteId && draft.document.type === document.type);
+        const canReview = existingReview && (can(member.role, "edit", overrides) || can(member.role, "approve", overrides));
+        if (!canUpload(member.role, document.type, overrides) && !canReview) fail("Your role can’t add this paperwork.");
+        if (document.status === "Approved" && !can(member.role, "approve", overrides)) fail("Your role can’t approve paperwork.");
       } else if (document.status === "Approved" && previous.status !== "Approved") {
         if (!can(member.role, "approve", overrides)) fail("Your role can’t approve paperwork.");
       } else if (!same({ ...document, comments: previous.comments }, previous)) {
-        if (!canUpload(member.role, document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t edit this paperwork.");
-      } else if (!same(document, previous) && !canUpload(member.role, document.type, overrides) && !can(member.role, "approve", overrides)) {
+        if (!can(member.role, "edit", overrides) && !canUpload(member.role, document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t edit this paperwork.");
+      } else if (!same(document, previous) && !can(member.role, "stock-take", overrides) && !can(member.role, "edit", overrides) && !canUpload(member.role, document.type, overrides) && !can(member.role, "approve", overrides)) {
         fail("Your role can’t edit this paperwork.");
       }
     }
@@ -222,7 +225,8 @@ async function assertWorkspaceChanges(
   if (!same(currentDrafts, nextDrafts)) {
     for (const draft of nextDrafts) {
       const previous = currentDraftById.get(draft.id);
-      if ((!previous || !same(previous, draft)) && !canUpload(member.role, draft.document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t update document reviews.");
+      if (!previous && !canUpload(member.role, draft.document.type, overrides)) fail("Your role can’t create new document reviews.");
+      if ((!previous || !same(previous, draft)) && !can(member.role, "edit", overrides) && !canUpload(member.role, draft.document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t update document reviews.");
     }
     if (!admin && [...currentDraftById.keys()].some((id) => !nextDraftById.has(id))) fail("Only the Group Admin can remove document reviews.");
   }
@@ -450,6 +454,14 @@ export async function acceptCellarInvite(token: string) {
   });
   await setActiveCellarOrganisation(invite.groupId);
   return { success: true };
+}
+
+export async function refreshCellarRoster(groupId: string) {
+  if (typeof groupId !== "string" || !groupId.trim()) fail("Select an organisation before opening the team.");
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id, groupId);
+  if (!member || member.role !== "Group Admin") fail("Only a Group Admin can manage staff access.");
+  return getGroupRoster(member.groupId);
 }
 
 export async function updateCellarMember(input: { id: string; role: Role; siteIds: string[]; groupId: string }) {

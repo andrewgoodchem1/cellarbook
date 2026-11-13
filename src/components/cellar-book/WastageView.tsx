@@ -287,7 +287,7 @@ export default function WastageView() {
   }, [data.products, store.wastage, today, visibleSiteIds]);
   const estimatedLoss = visibleWastage.reduce((total, record) => total + wastageValue(record, data.products.find((product) => product.id === record.productId)), 0);
   const canRecord = canDo("record-wastage");
-  const canAddProducts = canDo("edit");
+  const canAddProducts = role === "Group Admin";
   const cleaningSiteId = cleaningForm.siteId || (siteId !== "group" ? siteId : "");
   const cleaningSite = data.sites.find((site) => site.id === cleaningSiteId);
   const configuredDraughtLines = (cleaningSite?.draughtLines ?? [])

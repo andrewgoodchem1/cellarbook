@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
+import { createCellarInvite, refreshCellarRoster, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
   can,
   cocktailPremixYieldMl,
@@ -28,6 +28,7 @@ import {
   type Site,
   type SiteDraughtLine,
   type Supplier,
+  type TeamMember,
   type StockCount,
   type StockTransfer,
   type UploadReviewDraft,
@@ -114,6 +115,7 @@ interface CellarBookContextValue {
   updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
   deleteSite: (siteId: string) => boolean;
   inviteUser: (user: { name: string; email: string; role: Role; sites: string[] }) => Promise<{ inviteUrl: string; emailSent: boolean }>;
+  refreshTeam: () => Promise<TeamMember[]>;
   updateUserRole: (id: string, role: Role, sites?: string[]) => Promise<void>;
   removeUser: (id: string) => Promise<boolean>;
   setThreshold: (threshold: number) => void;
@@ -236,7 +238,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     const mayUploadDocument = draft.document.type === "Delivery note"
       ? can(role, "upload-any", rolePermissionOverrides) || can(role, "upload-delivery", rolePermissionOverrides)
       : can(role, "upload-any", rolePermissionOverrides);
-    if (!mayUploadDocument) return null;
+    const existingDraft = data.documents.some((document) => document.id === draft.document.id) || reviewDrafts.some((item) => item.id === draft.id);
+    if (!mayUploadDocument && !(existingDraft && (can(role, "approve", rolePermissionOverrides) || can(role, "edit", rolePermissionOverrides)))) return null;
     if (!allowedSiteIds.includes(draft.document.siteId)) return null;
     const timestamp = new Date().toISOString();
     const actor = memberName;
@@ -397,7 +400,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const saveCocktailRecipe = (recipe: CocktailRecipe) => {
-    if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
+    if (role !== "Group Admin" || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
     const savedRecipe = { ...recipe, name: recipe.name.trim(), premixYieldMl: cocktailPremixYieldMl(recipe, data.products) };
     setData((current) => {
       const linkedProduct = recipeProduct(savedRecipe, current.products, can(role, "view-prices", rolePermissionOverrides));
@@ -535,7 +538,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const updateSiteManager = (siteId: string, managerUserId: string | null) => {
-    if (!can(role, "edit", rolePermissionOverrides) || !data.sites.some((site) => site.id === siteId)) return false;
+    if (role !== "Group Admin" || !data.sites.some((site) => site.id === siteId)) return false;
     const manager = managerUserId ? data.users.find((user) => user.id === managerUserId && user.status === "Active") : undefined;
     if (managerUserId && !manager) return false;
     setData((current) => ({
@@ -595,6 +598,11 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites, groupId });
     setData((current) => ({ ...current, users: result.roster }));
     return { inviteUrl: result.inviteUrl, emailSent: result.emailSent };
+  };
+  const refreshTeam = async () => {
+    const roster = await refreshCellarRoster(groupId);
+    setData((current) => ({ ...current, users: roster }));
+    return roster;
   };
   const updateUserRole = async (id: string, nextRole: Role, sites?: string[]) => {
     const target = data.users.find((person) => person.id === id);
@@ -684,6 +692,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     deleteSite,
     inviteUser,
     updateUserRole,
+    refreshTeam,
     removeUser,
     setThreshold,
     replaceWeeklySales,

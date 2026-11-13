@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+The proposed role-access revision explains defaults and effective permissions, fixes edit-only paperwork saves and transfer-only stock persistence, keeps staff/catalogue/recipe administration explicitly admin-only, and refreshes staff membership IDs before editing assignments. Approval is required even for newly created Approved documents. Live role-flow browser verification remains blocked by missing isolated Preview configuration.
 <!-- Kept current by the Build agent after each build -->
 The proposed multi-organisation feature adds an Organisations page, membership-checked switching and empty customer workspaces created by the verified platform owner. Accounts can join several organisations with independent roles/pubs. Saves, staff actions, uploads and scans carry an explicit organisation ID; the active cookie cannot retarget an old tab’s writes. Invite acceptance requires a verified email. A membership-index migration is included but not applied; reliable email and isolated-preview verification are rollout prerequisites.
 Workspace saves now show saving/saved/retry feedback, avoid roster-only workspace rewrites, warn before closing with unsaved edits, and keep edits visible on save failure instead of auto-reloading. Registration offers a return-to-sign-in path without promising email delivery. Framework/auth packages are updated to Next.js 16.4.6 and Better Auth 1.7.7; optional OAuth uses the new social sign-in API.

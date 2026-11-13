@@ -540,6 +540,8 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
 
 export function can(role: Role, action: PermissionAction, overrides?: RolePermissionOverrides): boolean {
   if (role === "Group Admin") return true;
+  // Team administration is not delegable through a role override.
+  if (action === "manage-users") return false;
   if (role === "Bar Supervisor" && action === "view-team") return false;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;

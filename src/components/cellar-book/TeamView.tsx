@@ -20,7 +20,7 @@ function toggleSite(current: string[], siteId: string, checked: boolean): string
 }
 
 export default function TeamView() {
-  const { data, role: activeRole, canDo, memberId, inviteUser, updateUserRole, removeUser } = useCellarBook();
+  const { data, role: activeRole, canDo, memberId, inviteUser, refreshTeam, updateUserRole, removeUser } = useCellarBook();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
   const [removalTarget, setRemovalTarget] = useState<TeamMember | null>(null);
@@ -40,10 +40,24 @@ export default function TeamView() {
 
   if (!canViewTeam) return <section className="mx-auto grid min-h-[54vh] max-w-lg place-items-center rounded-md border border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-muted text-muted-foreground"><LockKeyhole size={20} /></span><h2 className="mt-4 font-heading text-2xl">Team directory is private</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">Your role can’t view other staff accounts. Ask a Group Admin if you need different access.</p></div></section>;
 
-  const startEdit = (person: TeamMember) => {
-    setEditingMember(person);
-    setEditRole(person.role);
-    setEditSites(person.sites);
+  const startEdit = async (person: TeamMember) => {
+    setBusy(true);
+    try {
+      const roster = await refreshTeam();
+      const latest = roster.find((item) => item.id === person.id)
+        ?? roster.find((item) => item.email.toLowerCase() === person.email.toLowerCase());
+      if (!latest) {
+        toast.error("This person is no longer on the team", { description: "The roster has been refreshed. Invite them again if they need access." });
+        return;
+      }
+      setEditingMember(latest);
+      setEditRole(latest.role);
+      setEditSites(latest.sites);
+    } catch (error) {
+      toast.error("Couldn’t refresh staff access", { description: error instanceof Error ? error.message : "Try again shortly." });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submitInvite = async (event: FormEvent<HTMLFormElement>) => {
@@ -123,8 +137,8 @@ export default function TeamView() {
       <section className="overflow-hidden rounded-md border border-border bg-card">
         <div className="flex items-center justify-between border-b border-border px-4 py-4 sm:px-5"><div><h3 className="flex items-center gap-2 font-heading text-xl"><Users size={17} /> Staff roster</h3><p className="mt-1 text-xs text-muted-foreground">{staff.length} {staff.length === 1 ? "person" : "people"} with pub access</p></div><ShieldCheck size={18} className="text-primary" /></div>
         {staff.length === 0 ? <div className="p-8 text-center"><p className="font-medium">No staff accounts yet</p><p className="mt-1 text-sm text-muted-foreground">Invite a manager or stock taker to share this ledger.</p></div> : <>
-          <div className="hidden overflow-x-auto md:block"><Table><TableHeader><TableRow><TableHead>Person</TableHead><TableHead>Role</TableHead><TableHead>Assigned pubs</TableHead><TableHead>Status</TableHead>{canManage && <TableHead className="text-right">Access</TableHead>}</TableRow></TableHeader><TableBody>{staff.map((person) => <TableRow key={person.id}><TableCell><p className="font-medium">{person.name}</p><p className="text-xs text-muted-foreground">{person.email}</p></TableCell><TableCell>{person.role}</TableCell><TableCell className="max-w-[280px] truncate">{person.sites.map(siteName).join(", ") || "No pubs assigned"}</TableCell><TableCell><span className={`rounded-sm px-2 py-1 text-[10px] font-semibold ${person.status === "Active" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{person.status}</span></TableCell>{canManage && <TableCell className="text-right">{person.id !== memberId && <div className="flex justify-end gap-2"><Button variant="outline" size="sm" onClick={() => startEdit(person)}>Manage</Button><Button variant="ghost" size="icon" aria-label={`Remove ${person.name}`} onClick={() => setRemovalTarget(person)}><Trash2 size={15} className="text-destructive" /></Button></div>}</TableCell>}</TableRow>)}</TableBody></Table></div>
-          <div className="divide-y divide-border md:hidden">{staff.map((person) => <article key={person.id} className="flex min-w-0 items-start gap-3 p-4"><span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-xs font-bold text-primary">{person.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{person.name}</p><p className="truncate text-xs text-muted-foreground">{person.email}</p></div><span className={`shrink-0 rounded-sm px-2 py-1 text-[9px] font-semibold ${person.status === "Active" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{person.status}</span></div><p className="mt-2 text-xs font-medium">{person.role}</p><p className="mt-1 text-[10px] text-muted-foreground">{person.sites.map(siteName).join(", ") || "No pubs assigned"}</p>{canManage && person.id !== memberId && <div className="mt-3 flex gap-2"><Button variant="outline" size="sm" onClick={() => startEdit(person)}>Manage access</Button><Button variant="ghost" size="icon" aria-label={`Remove ${person.name}`} onClick={() => setRemovalTarget(person)}><Trash2 size={15} className="text-destructive" /></Button></div>}</div></article>)}</div>
+          <div className="hidden overflow-x-auto md:block"><Table><TableHeader><TableRow><TableHead>Person</TableHead><TableHead>Role</TableHead><TableHead>Assigned pubs</TableHead><TableHead>Status</TableHead>{canManage && <TableHead className="text-right">Access</TableHead>}</TableRow></TableHeader><TableBody>{staff.map((person) => <TableRow key={person.id}><TableCell><p className="font-medium">{person.name}</p><p className="text-xs text-muted-foreground">{person.email}</p></TableCell><TableCell>{person.role}</TableCell><TableCell className="max-w-[280px] truncate">{person.sites.map(siteName).join(", ") || "No pubs assigned"}</TableCell><TableCell><span className={`rounded-sm px-2 py-1 text-[10px] font-semibold ${person.status === "Active" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{person.status}</span></TableCell>{canManage && <TableCell className="text-right">{person.id !== memberId && <div className="flex justify-end gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => void startEdit(person)}>Manage</Button><Button variant="ghost" size="icon" aria-label={`Remove ${person.name}`} onClick={() => setRemovalTarget(person)}><Trash2 size={15} className="text-destructive" /></Button></div>}</TableCell>}</TableRow>)}</TableBody></Table></div>
+          <div className="divide-y divide-border md:hidden">{staff.map((person) => <article key={person.id} className="flex min-w-0 items-start gap-3 p-4"><span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-xs font-bold text-primary">{person.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{person.name}</p><p className="truncate text-xs text-muted-foreground">{person.email}</p></div><span className={`shrink-0 rounded-sm px-2 py-1 text-[9px] font-semibold ${person.status === "Active" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{person.status}</span></div><p className="mt-2 text-xs font-medium">{person.role}</p><p className="mt-1 text-[10px] text-muted-foreground">{person.sites.map(siteName).join(", ") || "No pubs assigned"}</p>{canManage && person.id !== memberId && <div className="mt-3 flex gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => void startEdit(person)}>Manage access</Button><Button variant="ghost" size="icon" aria-label={`Remove ${person.name}`} onClick={() => setRemovalTarget(person)}><Trash2 size={15} className="text-destructive" /></Button></div>}</div></article>)}</div>
         </>}
         <div className="flex items-center gap-2 border-t border-border bg-muted/25 px-4 py-3 text-[10px] text-muted-foreground sm:px-5"><ShieldCheck size={13} className="text-primary" /> Pub assignments and role permissions are checked whenever shared records are opened or changed.</div>
       </section>
