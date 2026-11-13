@@ -32,6 +32,10 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
         setError(result.error.message || "We couldn’t sign you in. Check your details and try again.");
         return;
       }
+      if (creatingAccount && nextPath.startsWith("/invite/accept?")) {
+        window.location.replace(nextPath);
+        return;
+      }
       if (creatingAccount) {
         setVerificationSent(true);
         setVerificationNotice(`Your account is created. If email delivery is configured, check ${email.trim()} for a confirmation link. You can also return to sign in now.`);
