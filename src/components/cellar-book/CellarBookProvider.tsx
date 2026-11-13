@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { mergeCellarChanges } from "@/lib/cellar-merge";
 import { toast } from "sonner";
 import { createCellarInvite, refreshCellarRoster, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
@@ -152,6 +153,10 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   const [failedPayload, setFailedPayload] = useState<string | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);
   const lastQueued = useRef<string | null>(payloadJson);
+  const persistedBase = useRef(payloadJson);
+  const latestPayload = useRef(payloadJson);
+  latestPayload.current = payloadJson;
+  const applyingRemote = useRef<string | null>(null);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const saveStatus = savedPayload === payloadJson ? "saved" : failedPayload === payloadJson ? "error" : "saving";
   const retrySave = useCallback(() => {
@@ -160,18 +165,54 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   }, []);
 
   useEffect(() => {
+    if (applyingRemote.current === payloadJson) {
+      applyingRemote.current = null;
+      lastQueued.current = payloadJson;
+      return;
+    }
     if (lastQueued.current === payloadJson) return;
     const timer = window.setTimeout(() => {
       lastQueued.current = payloadJson;
       saveQueue.current = saveQueue.current.then(async () => {
         try {
-          const result = await saveCellarSnapshot(JSON.parse(payloadJson), revision.current, groupId);
-          revision.current = result.revision;
-          setSavedPayload(payloadJson);
-          setFailedPayload(null);
+          if (latestPayload.current === persistedBase.current) return;
+          const requested = latestPayload.current;
+          let target = JSON.parse(requested);
+          let base = JSON.parse(persistedBase.current);
+          let completed = false;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const result = await saveCellarSnapshot(target, revision.current, groupId);
+            if ("conflict" in result && result.conflict) {
+              const remote = { data: { ...result.conflict.data, users: [] }, reviewDrafts: result.conflict.reviewDrafts, operations: result.conflict.operations, rolePermissionOverrides: result.conflict.rolePermissionOverrides };
+              const reconciled = mergeCellarChanges(base, target, remote);
+              if (reconciled.conflicts.length) throw new Error(`Another session changed the same fields: ${reconciled.conflicts.slice(0, 3).join(", ")}. Your edits are still on screen; do not refresh until you have copied them.`);
+              revision.current = result.conflict.revision;
+              base = remote;
+              target = reconciled.value;
+              continue;
+            }
+            if (typeof result.revision !== "number") throw new Error("The save could not be confirmed.");
+            revision.current = result.revision;
+            persistedBase.current = JSON.stringify(target);
+            const pending = mergeCellarChanges(JSON.parse(requested), JSON.parse(latestPayload.current), target);
+            if (pending.conflicts.length) throw new Error("The saved records changed while you were editing. Your newer edits remain visible; copy them before refreshing.");
+            const nextJson = JSON.stringify(pending.value);
+            setSavedPayload(JSON.stringify(target));
+            setFailedPayload(null);
+            if (latestPayload.current !== nextJson) {
+              if (nextJson === JSON.stringify(target)) applyingRemote.current = nextJson;
+              setData((current) => ({ ...pending.value.data, users: current.users }));
+              setReviewDraftsState(pending.value.reviewDrafts);
+              setOperations(pending.value.operations);
+              setRolePermissionOverrides(pending.value.rolePermissionOverrides);
+            }
+            completed = true;
+            break;
+          }
+          if (!completed) throw new Error("The workspace is changing too quickly. Your edits are kept; retry in a moment.");
         } catch (error) {
           lastQueued.current = null;
-          setFailedPayload(payloadJson);
+          setFailedPayload(latestPayload.current);
           const message = error instanceof Error ? error.message : "Your changes couldn’t be saved.";
           toast.error("CellarBook couldn’t save that change", { description: message });
           // Keep unsaved edits visible; never reload and discard them automatically.

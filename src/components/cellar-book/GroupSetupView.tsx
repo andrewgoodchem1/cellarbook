@@ -86,12 +86,13 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
       if (photoUrls.size) {
         const snapshot = await getCellarSnapshot(createdGroup.groupId);
         const updatePhoto = (document: CellarDocument) => ({ ...document, sourcePhotoId: document.sourcePhotoId ? photoUrls.get(document.sourcePhotoId) ?? document.sourcePhotoId : undefined });
-        await saveCellarSnapshot({
+        const photoSave = await saveCellarSnapshot({
           data: { ...snapshot.data, documents: snapshot.data.documents.map(updatePhoto) },
           reviewDrafts: snapshot.reviewDrafts.map((draft) => ({ ...draft, document: updatePhoto(draft.document) })),
           operations: snapshot.operations,
           rolePermissionOverrides: snapshot.rolePermissionOverrides,
         }, snapshot.revision, createdGroup.groupId);
+        if ("conflict" in photoSave) throw new Error("Your group was created, but another save changed its records. Reopen it before transferring older photos.");
       }
       if (!failedPhotoTransfers && importedData) {
         window.localStorage.removeItem(savedDataKey);
