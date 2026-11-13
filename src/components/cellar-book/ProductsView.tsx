@@ -65,7 +65,9 @@ export default function ProductsView() {
     : allowedSiteIds.includes(pubFilter)
       ? [pubFilter]
       : siteId === "group" ? allowedSiteIds : [siteId], [allowedSiteIds, pubFilter, siteId]);
-  const suppliers = useMemo(() => data.suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id))), [data.suppliers, activeSiteIds]);
+  // Page filtering is not an edit permission. The form uses the same eligible
+  // suppliers for its dropdown and validation, across all authorised pubs.
+  const suppliers = useMemo(() => data.suppliers.filter((supplier) => !supplier.archived && (role === "Group Admin" || supplier.sites.some((id) => allowedSiteIds.includes(id)))), [data.suppliers, allowedSiteIds, role]);
   const activeProducts = useMemo(() => data.products.filter((product) => {
     if (product.archived) return false;
     if (product.recipeId) return true;
@@ -131,6 +133,8 @@ export default function ProductsView() {
   };
 
   const saveProduct = () => {
+    if (!form.name.trim()) { toast.error("Enter a product name"); return; }
+    if (!suppliers.some((supplier) => supplier.id === form.supplierId)) { toast.error("Choose an available supplier", { description: "Choose an active supplier serving one of your assigned pubs. Ask an admin to update supplier assignments if it is missing." }); return; }
     const hasInvalidSitePar = Object.values(form.sitePars).some((value) => value.trim() !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0));
     const tracksLiquidVolume = usesContainerDetails(form.category, form.unit);
     const isPostMix = form.category === "Soft Drinks" && form.unit === "litre";
@@ -164,7 +168,7 @@ export default function ProductsView() {
         toast.error("Product changes weren’t saved", { description: "Check your Manage products permission and the selected supplier." });
         return;
       }
-      toast.success("Product details updated");
+      toast.success("Product change queued", { description: "Wait for Saved at the top before leaving this page." });
     } else {
       const id = crypto.randomUUID();
       const stock = Object.fromEntries(sites.map((site) => [site.id, 0]));
@@ -172,7 +176,7 @@ export default function ProductsView() {
         toast.error("Product wasn’t added", { description: "Check the supplier and your catalogue access, then try again." });
         return;
       }
-      toast.success(copyingProduct ? "Product copied to the catalogue" : "Product added to the catalogue", { description: copyingProduct ? "The new item starts with zero stock and keeps its own flavour, container details and cost." : "It’s ready to match against incoming supplier lines." });
+      toast.success(copyingProduct ? "Product copied to the catalogue" : "Product queued for saving", { description: copyingProduct ? "The new item starts with zero stock and keeps its own flavour, container details and cost." : "It’s ready to match against incoming supplier lines." });
     }
     setProductDialogOpen(false);
     setCopyingProduct(false);
@@ -364,7 +368,7 @@ export default function ProductsView() {
             <div className="space-y-1.5"><Label htmlFor="product-par">Default par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>
             <div className="space-y-2 sm:col-span-2"><div><p className="text-sm font-medium">Par by pub</p><p className="text-xs leading-5 text-muted-foreground">Set each target in {form.unit}. Leave a field blank to use the default par.</p></div><div className="grid gap-2 sm:grid-cols-2">{sites.map((site) => <div key={site.id} className="flex items-center justify-between gap-3 rounded-sm border border-border bg-muted/20 px-3 py-2"><Label htmlFor={`product-par-${site.id}`} className="min-w-0 truncate text-xs">{site.name}</Label><Input id={`product-par-${site.id}`} type="number" min="0" step="1" inputMode="numeric" aria-label={`${site.name} par level`} placeholder={`Default · ${form.par}`} value={form.sitePars[site.id] ?? ""} onChange={(event) => setForm((current) => ({ ...current, sitePars: { ...current.sitePars, [site.id]: event.target.value } }))} className="h-8 w-24 shrink-0 text-right tabular-nums" /></div>)}</div></div>
             {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">{form.category === "Soft Drinks" && form.unit === "litre" ? "Cost (£ per litre of syrup)" : form.unit === "case" ? "Cost (£ per case)" : usesContainerDetails(form.category, form.unit) ? "Cost (£ per bottle / each)" : "Current cost (£)"}</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
-            <div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{data.suppliers.filter((supplier) => !supplier.archived || supplier.id === form.supplierId).map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}{supplier.archived ? " · removed" : ""}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct} disabled={!suppliers.length}>{copyingProduct ? <Copy size={15} /> : <Plus size={15} />}{editingProduct ? "Save changes" : copyingProduct ? "Add copy" : "Save product"}</Button></DialogFooter>
         </DialogContent>
