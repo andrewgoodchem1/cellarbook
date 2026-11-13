@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Dropdown options now wrap long labels inside their viewport instead of clipping single-line text. Wastage product selection also grows to show the full selected name, and wastage register names wrap. No product labels, IDs or stock values changed; authenticated visual verification remains dependent on Preview setup.
 Fractional quantity displays now use a shared two-decimal formatter in key stock/product/document/recipe/wastage/report views; integer item counts remain whole, editable values and raw export precision remain unchanged. Money stays two decimals. Broader rendered-page coverage remains unverified.
 Proposed pub/workflow revision persists a membership-validated account/organisation pub preference; selected pub takes precedence over page filters and active entry/catalogue choices. Pub changes wait for Saved and confirm form reset. New wastage supports each from case stock and ml/individual bottles for wine/spirits, uses saved case/volume conversion, queues new stock deductions only at that pub and rejects missing packaging or excessive recorded-stock losses. Historical balances/records are not backfilled. Transfers require supplier assignments at both pubs. Browser E2E remains blocked by isolated Preview setup.
 Proposed Group Admin-only stocktake deletion removes completed or in-progress count reports after confirmation, without changing product stock, cost or par settings. Server denies count deletion by other roles.
