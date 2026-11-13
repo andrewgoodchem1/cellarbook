@@ -545,7 +545,6 @@ export function can(role: Role, action: PermissionAction, overrides?: RolePermis
 
   if (action === "manage-products" && !can(role, "view-prices", overrides)) return false;
   if (action === "view-team" && overrides?.[role]?.["manage-users"] === true) return true;
-  if (role === "Bar Supervisor" && action === "view-team") return false;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;
   if (action === "record-wastage") return role !== "Stock Taker";

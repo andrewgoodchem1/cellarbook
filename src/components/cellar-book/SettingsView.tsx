@@ -32,7 +32,7 @@ const roleDescriptions = {
   "Area Manager": "By default: approve paperwork, see prices/reports, transfer stock, view pubs/team, and record wastage/cleaning. New uploads and counts are off unless enabled.",
   "Site Manager": "By default: upload/edit/approve paperwork, count and transfer stock, view prices/pubs/team, and record wastage/cleaning in assigned pubs.",
   "Stock Taker": "By default: run counts, view prices/pubs/team and mark documents checked. Uploads, approvals, transfers and wastage are off unless enabled.",
-  "Bar Supervisor": "By default: delivery-note uploads plus wastage/cleaning/cocktail activity in assigned pubs. Directory is off unless staff management is delegated.",
+  "Bar Supervisor": "By default: delivery-note uploads plus wastage/cleaning/cocktail activity in assigned pubs. Directory is off by default and can be enabled separately or through staff management.",
 };
 
 export default function SettingsView() {
@@ -93,11 +93,11 @@ export default function SettingsView() {
                 <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader>
                 <TableBody>{permissions.map((permission) => <TableRow key={permission.action}>
                   <TableCell className="sticky left-0 bg-card pl-5 text-xs font-medium">{permission.label}<p className="mt-1 max-w-sm text-[11px] font-normal leading-5 text-muted-foreground">{permission.detail}</p></TableCell>
-                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : (item === "Bar Supervisor" && permission.action === "view-team" && !canForRole(item, "manage-users")) ? <span className="text-[10px] text-muted-foreground">Always off</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || (item === "Bar Supervisor" && permission.action === "view-team")} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
+                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || (permission.action === "view-team" && canForRole(item, "manage-users"))} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
                 </TableRow>)}</TableBody>
               </Table>
             </div>
-            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Bar Supervisors can view the team directory when staff management is delegated. Delegated staff managers cannot modify admins, themselves, unassigned pubs or grant stronger roles. Only Group Admins can change permissions, and changes are shared across your group. Checked boxes do not bypass document matching, site assignments or saved-record validation.</p>
+            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Staff directory access follows its checkbox and is automatically included in staff management. Delegated staff managers cannot modify admins, themselves, unassigned pubs or grant stronger roles. Only Group Admins can change permissions, and changes are shared across your group. Checked boxes do not bypass document matching, site assignments or saved-record validation.</p>
           </section>
         </TabsContent>
 
