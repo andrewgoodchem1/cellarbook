@@ -100,6 +100,7 @@ interface CellarBookContextValue {
   addCount: (count: StockCount) => void;
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
+  deleteCount: (id: string) => boolean;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
   addSupplier: (supplier: Supplier) => boolean;
   updateSupplier: (supplier: Supplier) => boolean;
@@ -351,6 +352,11 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (target?.sourcePhotoId) void deleteDocumentPhoto(target.sourcePhotoId).catch(() => undefined);
   };
 
+  const deleteCount = (id: string) => {
+    if (role !== "Group Admin" || !data.counts.some((count) => count.id === id)) return false;
+    setData((current) => ({ ...current, counts: current.counts.filter((count) => count.id !== id) }));
+    return true;
+  };
   const addCount = (count: StockCount) => setData((current) => ({ ...current, counts: [count, ...current.counts] }));
   const updateCount = (count: StockCount) => setData((current) => ({ ...current, counts: current.counts.map((item) => item.id === count.id ? count : item) }));
   const completeCount = (count: StockCount) => {
@@ -716,6 +722,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     addCount,
     updateCount,
     completeCount,
+    deleteCount,
     addStockTransfer,
     addSupplier,
     updateSupplier,

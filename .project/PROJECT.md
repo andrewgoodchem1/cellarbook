@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Proposed Group Admin-only stocktake deletion removes completed or in-progress count reports after confirmation, without changing product stock, cost or par settings. Server denies count deletion by other roles.
 Proposed site-scoped stocktakes include only non-retired products from active suppliers assigned to the selected pub (full, spot and order-check counts). New counts are validated server-side; existing count lines/history are preserved when assignments later change.
 Proposed draught Add size action creates another product with the same name/supplier, its own pack/cost/par/site-par settings and a new zero-stock ID. Draught labels include keg/cask size across selectors/counts; invoice matching leaves same-name ambiguous sizes unmatched. Existing balances/history are not converted; no schema migration.
 Proposed admin-approved joining: invitees request access from the private invitation link; Group Admins independently confirm identity and approve/reject in People & access. Pending requests have no membership, approval uses current invitation role/pubs, rejection cancels the link, and email remains unverified. Invited/pending accounts are routed away from group creation. Requires additive migration 0002; not applied or deployed yet.

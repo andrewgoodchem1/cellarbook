@@ -210,6 +210,7 @@ async function assertWorkspaceChanges(
 
   const currentCounts = stored.data.counts.filter((count) => inScope(count.siteId));
   const nextCounts = incoming.data.counts.filter((count) => inScope(count.siteId));
+  if (!admin && currentCounts.some((count) => !nextCounts.some((next) => next.id === count.id))) fail("Only a Group Admin can delete stocktakes.");
   const existingCountIds = new Set(stored.data.counts.map((count) => count.id));
   for (const count of nextCounts.filter((item) => !existingCountIds.has(item.id))) {
     const eligible = new Set(productsForSiteCount(nextData.products, nextData.suppliers, count.siteId).map((product) => product.id));

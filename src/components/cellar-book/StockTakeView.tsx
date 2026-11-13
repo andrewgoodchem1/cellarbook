@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Download, LockKeyhole, Plus, Save, ClipboardCheck, CheckCircle2, AlertTriangle, ShoppingCart } from "lucide-react";
+import { Download, LockKeyhole, Plus, Save, ClipboardCheck, CheckCircle2, AlertTriangle, ShoppingCart, Trash2 } from "lucide-react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -26,9 +27,10 @@ function caseBottleQuantity(cases: number, bottles: number, caseSize: number, un
 }
 
 export default function StockTakeView() {
-  const { data, siteId, role, canDo, addCount, updateCount, completeCount, allowedSiteIds, memberName } = useCellarBook();
+  const { data, siteId, role, canDo, addCount, updateCount, completeCount, deleteCount, allowedSiteIds, memberName } = useCellarBook();
   const sites = data.sites;
   const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unknown pub";
+  const [deleteTarget, setDeleteTarget] = useState<StockCount | null>(null);
   const [kegSize, setKegSize] = useState("all");
   const [activeId, setActiveId] = useState(data.counts[0]?.id ?? "");
   const [createOpen, setCreateOpen] = useState(false);
@@ -124,7 +126,7 @@ export default function StockTakeView() {
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Count and order</p><p className="mt-1 max-w-[63ch] text-sm leading-6 text-muted-foreground">Record what’s on hand, compare it with each product’s par level, and export a suggested order. Completing a count updates this pub’s stock.</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" className="h-9 gap-2" onClick={exportCount} disabled={!selectedCount}><Download size={15} /> Export report</Button><Button variant="outline" className="h-9 gap-2" onClick={exportOrderList} disabled={!selectedCount || orderLines.length === 0}><ShoppingCart size={15} /> Export order list</Button><Button className="h-9 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> New stock take</Button></div></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Count and order</p><p className="mt-1 max-w-[63ch] text-sm leading-6 text-muted-foreground">Record what’s on hand, compare it with each product’s par level, and export a suggested order. Completing a count updates this pub’s stock.</p></div><div className="flex flex-wrap gap-2">{role === "Group Admin" && selectedCount && <Button variant="outline" className="h-9 gap-2 text-destructive" onClick={() => setDeleteTarget(selectedCount)}><Trash2 size={15} /> Delete stocktake</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportCount} disabled={!selectedCount}><Download size={15} /> Export report</Button><Button variant="outline" className="h-9 gap-2" onClick={exportOrderList} disabled={!selectedCount || orderLines.length === 0}><ShoppingCart size={15} /> Export order list</Button><Button className="h-9 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> New stock take</Button></div></section>
 
       {visibleCounts.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saved stock takes">{visibleCounts.map((count) => <button key={count.id} type="button" onClick={() => { setActiveId(count.id); setKegSize("all"); }} className={`flex min-w-[180px] items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${selectedCount?.id === count.id ? "border-primary/35 bg-accent/35" : "border-border bg-card hover:bg-muted/50"}`}><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><ClipboardCheck size={16} /></span><span className="min-w-0"><span className="block truncate text-xs font-semibold">{siteName(count.siteId)}</span><span className="block truncate text-[10px] text-muted-foreground">{dateLabel(count.date)} · {count.type}</span></span><span className={`ml-auto shrink-0 rounded-sm px-1.5 py-1 text-[9px] font-semibold ${count.status === "Complete" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{count.status}</span></button>)}</div>}
 
@@ -174,6 +176,15 @@ export default function StockTakeView() {
         {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}.</p>}
       </>}
 
+      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this stocktake?</AlertDialogTitle><AlertDialogDescription>{deleteTarget ? `${siteName(deleteTarget.siteId)} · ${dateLabel(deleteTarget.date)} · ${deleteTarget.type} · ${deleteTarget.status}. ` : ""}This permanently removes the saved count and its report. Current product stock, costs and par levels stay unchanged. Deleting a completed count does not reverse its previous stock adjustment. You can export the report before deleting.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep stocktake</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => {
+        if (!deleteTarget) return;
+        if (deleteCount(deleteTarget.id)) {
+          if (activeId === deleteTarget.id) setActiveId("");
+          setKegSize("all");
+          toast.success("Stocktake deletion queued", { description: "Current stock is unchanged. Wait for Saved before leaving." });
+        } else toast.error("Only a Group Admin can delete an existing stocktake.");
+        setDeleteTarget(null);
+      }}>Delete report only</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent className="max-w-md"><DialogHeader><DialogTitle className="font-heading text-2xl">Start a stock take</DialogTitle><DialogDescription>Choose a pub and count type. Only products from active suppliers connected to the selected pub are included. An order check covers those products and shows how many are needed to reach par.</DialogDescription></DialogHeader><div className="space-y-4"><div className="space-y-1.5"><Label htmlFor="count-site">Pub site</Label><Select value={countSite} onValueChange={(value) => value && setCountSite(value)}><SelectTrigger id="count-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name} · {site.town}</SelectItem>)}</SelectContent></Select></div><div className="space-y-1.5"><Label htmlFor="count-type">Count type</Label><Select value={countType} onValueChange={(value) => value && setCountType(value as "Full" | "Spot" | "Order check")}><SelectTrigger id="count-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Full">Full stock count</SelectItem><SelectItem value="Spot">Spot count</SelectItem><SelectItem value="Order check">Quick order check</SelectItem></SelectContent></Select></div>{countType === "Spot" && <div className="space-y-1.5"><Label htmlFor="count-category">Category</Label><Select value={countCategory} onValueChange={(value) => value && setCountCategory(value as StockCategory)}><SelectTrigger id="count-category" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent></Select></div>}</div><DialogFooter><Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button><Button onClick={startCount} className="gap-2"><Plus size={15} /> Start count</Button></DialogFooter></DialogContent></Dialog>
     </div>
   );
