@@ -72,6 +72,7 @@ interface CellarBookContextValue {
   memberEmail: string;
   memberId: string;
   groupName: string;
+  groupId: string;
   operations: OperationsStore;
   reviewDrafts: UploadReviewDraft[];
   lastSupplierId: string;
@@ -138,6 +139,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   const memberEmail = snapshot.memberEmail;
   const memberId = snapshot.memberId;
   const groupName = snapshot.groupName;
+  const groupId = snapshot.groupId;
   const ready = true;
   const revision = useRef(snapshot.revision);
   // Membership/roster changes are saved by their own actions, not the workspace.
@@ -161,7 +163,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       lastQueued.current = payloadJson;
       saveQueue.current = saveQueue.current.then(async () => {
         try {
-          const result = await saveCellarSnapshot(JSON.parse(payloadJson), revision.current);
+          const result = await saveCellarSnapshot(JSON.parse(payloadJson), revision.current, groupId);
           revision.current = result.revision;
           setSavedPayload(payloadJson);
           setFailedPayload(null);
@@ -175,7 +177,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [payloadJson, retryAttempt]);
+  }, [payloadJson, retryAttempt, groupId]);
 
   useEffect(() => {
     if (saveStatus === "saved") return;
@@ -590,20 +592,20 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const inviteUser = async (person: { name: string; email: string; role: Role; sites: string[] }) => {
-    const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites });
+    const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites, groupId });
     setData((current) => ({ ...current, users: result.roster }));
     return { inviteUrl: result.inviteUrl, emailSent: result.emailSent };
   };
   const updateUserRole = async (id: string, nextRole: Role, sites?: string[]) => {
     const target = data.users.find((person) => person.id === id);
     if (!target) return;
-    const roster = await updateCellarMember({ id, role: nextRole, siteIds: sites ?? target.sites });
+    const roster = await updateCellarMember({ id, role: nextRole, siteIds: sites ?? target.sites, groupId });
     setData((current) => ({ ...current, users: roster }));
   };
   const removeUser = async (id: string) => {
     const target = data.users.find((user) => user.id === id);
     if (!target) return false;
-    const roster = await removeCellarMember(id);
+    const roster = await removeCellarMember(id, groupId);
     setData((current) => ({
       ...current,
       users: roster,
@@ -639,6 +641,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     memberEmail,
     memberId,
     groupName,
+    groupId,
     operations,
     reviewDrafts,
     lastSupplierId,
@@ -684,7 +687,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, saveStatus, retrySave]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, groupId, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, saveStatus, retrySave]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

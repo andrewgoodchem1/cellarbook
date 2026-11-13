@@ -83,7 +83,7 @@ async function prepareDocumentFile(file: File): Promise<File> {
 
 export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocumentDialogProps) {
   const router = useRouter();
-  const { data, role, siteId, reviewDrafts, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo, allowedSiteIds } = useCellarBook();
+  const { groupId, data, role, siteId, reviewDrafts, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
   const [files, setFiles] = useState<SelectedFile[]>([]);
@@ -201,7 +201,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
         if (!photoId || !selected) return preparedDraft;
         const photo = preparedFiles.current.get(photoId) ?? selected.file;
         if (!supportedImageTypes.has(photo.type)) throw new Error("This photo format can’t be shared.");
-        const upload = await startCellarPhotoUpload({ filename: photo.name, contentType: photo.type, size: photo.size, siteId: draft.document.siteId, documentType: draft.document.type });
+        const upload = await startCellarPhotoUpload({ filename: photo.name, contentType: photo.type, size: photo.size, siteId: draft.document.siteId, documentType: draft.document.type, groupId });
         const response = await fetch(upload.uploadUrl, { method: "PUT", headers: { "Content-Type": photo.type }, body: photo });
         if (!response.ok) throw new Error("The photo upload did not finish.");
         preparedDraft.document.sourcePhotoId = upload.publicUrl;
@@ -241,6 +241,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
         formData.append("file", readableFile);
         formData.append("documentType", type);
         formData.append("siteId", targetSite);
+        formData.append("groupId", groupId);
         const result = await scanSupplierDocument(formData);
         if ("error" in result) {
           setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, status: "Failed", progress: 0, error: result.error } : card));

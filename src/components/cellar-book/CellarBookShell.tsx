@@ -50,6 +50,7 @@ const navigation = [
   { href: "/sites", label: "Sites", icon: Store, action: "view-sites" as const },
   { href: "/team", label: "People & access", icon: Users, action: "view-team" as const },
   { href: "/settings", label: "Settings", icon: Settings2, action: "manage-users" as const },
+  { href: "/organisations", label: "Organisations", icon: Building2 },
   { href: "/account", label: "Account & help", icon: BookOpen },
 ];
 
@@ -66,12 +67,13 @@ const pageTitles: Record<string, string> = {
   "/sites": "Sites",
   "/team": "People & access",
   "/settings": "Settings",
+  "/organisations": "Organisations",
   "/account": "Account & help",
 };
 
 export default function CellarBookShell({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
   return (
-    <CellarBookProvider snapshot={snapshot}>
+    <CellarBookProvider key={snapshot.groupId} snapshot={snapshot}>
       <WorkspaceFrame>{children}</WorkspaceFrame>
       <Toaster position="bottom-right" richColors />
     </CellarBookProvider>
@@ -122,6 +124,11 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             aria-disabled={locked}
             title={locked ? `Unavailable for ${role}` : undefined}
             onClick={(event) => {
+              if (href === "/organisations" && saveStatus !== "saved") {
+                event.preventDefault();
+                toast.error("Save your changes before switching organisations", { description: "Wait for Saved, or retry the failed save first." });
+                return;
+              }
               if (locked) {
                 event.preventDefault();
                 toast.error(`${label} is locked for ${role}`, { description: "Ask a Group Admin if you need access to this area." });
