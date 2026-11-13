@@ -236,7 +236,7 @@ export const auth = betterAuth({
     }),
     // Google sign-in via the platform relay. Added only when configured, so an app
     // on a deployment without it behaves exactly as before. The provider id
-    // "imagine" is what the browser calls: `signIn.oauth2({ providerId: "imagine" })`
+    // "imagine" is what the browser calls: `signIn.social({ provider: "imagine" })`
     // (wrapped as `signInWithGoogle()` in auth-client). Google identities land in
     // the existing `account` table — no schema change, one account per email.
     ...(googleSignInEnabled

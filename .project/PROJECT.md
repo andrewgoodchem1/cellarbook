@@ -16,6 +16,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 
 ## What exists today
 <!-- Kept current by the Build agent after each build -->
+Workspace saves now show saving/saved/retry feedback, avoid roster-only workspace rewrites, warn before closing with unsaved edits, and keep edits visible on save failure instead of auto-reloading. Registration offers a return-to-sign-in path without promising email delivery. Framework/auth packages are updated to Next.js 16.4.6 and Better Auth 1.7.7; optional OAuth uses the new social sign-in API.
 Invoice scans now check signed-in membership, pub access and document upload permissions before API calls, parse completed raw API output correctly, time out after 60 seconds and opt out of response storage. Roster queries run concurrently, and combined PDF export loads its PDF engine on demand. Live scanning remains to be verified.
 Group Admins see newly added pubs immediately in site lists, selectors and supplier/product filters without a page refresh; staff access remains limited to server-assigned pubs.
 Group Admins can edit supplier pub assignments and share suppliers across selected pubs. The supplier and product catalogues can be filtered by pub, with product visibility following its supplier’s assignments.

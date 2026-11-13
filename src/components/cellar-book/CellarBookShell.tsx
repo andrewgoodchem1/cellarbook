@@ -81,7 +81,7 @@ export default function CellarBookShell({ children, snapshot }: { children: Reac
 function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo } = useCellarBook();
+  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo, saveStatus, retrySave } = useCellarBook();
   const sites = data.sites;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -195,6 +195,9 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium text-muted-foreground">{groupName} <span className="mx-1.5">/</span> {pageTitles[pathname] ?? "Document"}</p>
             <h1 className="truncate font-heading text-[27px] leading-tight tracking-tight sm:text-[30px]">{pageTitles[pathname] ?? "Document details"}</h1>
+          </div>
+          <div role="status" className="shrink-0 text-xs text-muted-foreground">
+            {saveStatus === "saved" ? "Saved" : saveStatus === "saving" ? "Saving…" : <Button variant="outline" size="sm" onClick={retrySave}>Retry save</Button>}
           </div>
           <div className="relative hidden w-[min(27vw,270px)] md:block">
             <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
