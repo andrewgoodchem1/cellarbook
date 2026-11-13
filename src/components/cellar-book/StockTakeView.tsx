@@ -28,6 +28,7 @@ export default function StockTakeView() {
   const { data, siteId, role, canDo, addCount, updateCount, completeCount, allowedSiteIds, memberName } = useCellarBook();
   const sites = data.sites;
   const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unknown pub";
+  const [kegSize, setKegSize] = useState("all");
   const [activeId, setActiveId] = useState(data.counts[0]?.id ?? "");
   const [createOpen, setCreateOpen] = useState(false);
   const [countType, setCountType] = useState<"Full" | "Spot" | "Order check">("Full");
@@ -37,6 +38,8 @@ export default function StockTakeView() {
   const visibleCounts = data.counts.filter((count) => allowedSiteIds.includes(count.siteId));
   const selectedCount = visibleCounts.find((count) => count.id === activeId) ?? visibleCounts[0];
   const countProducts = selectedCount ? data.products.filter((product) => !product.recipeId && selectedCount.quantities[product.id] !== undefined) : [];
+  const draughtSizes = [...new Set(countProducts.filter((product) => product.category === "Draught").map((product) => product.pack))].sort();
+  const visibleCountProducts = kegSize === "all" ? countProducts : countProducts.filter((product) => product.category === "Draught" && product.pack === kegSize);
   const orderLines = selectedCount ? countProducts.flatMap((product) => {
     const onHand = selectedCount.quantities[product.id] ?? 0;
     const par = parForSite(product, selectedCount.siteId);
@@ -66,6 +69,7 @@ export default function StockTakeView() {
     };
     addCount(next);
     setActiveId(next.id);
+    setKegSize("all");
     setCreateOpen(false);
     toast.success(`${countType} stock take started`, { description: `${chosen.length} products ready to count at ${siteName(countSite)}.` });
   };
@@ -119,7 +123,7 @@ export default function StockTakeView() {
     <div className="space-y-5">
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Count and order</p><p className="mt-1 max-w-[63ch] text-sm leading-6 text-muted-foreground">Record what’s on hand, compare it with each product’s par level, and export a suggested order. Completing a count updates this pub’s stock.</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" className="h-9 gap-2" onClick={exportCount} disabled={!selectedCount}><Download size={15} /> Export report</Button><Button variant="outline" className="h-9 gap-2" onClick={exportOrderList} disabled={!selectedCount || orderLines.length === 0}><ShoppingCart size={15} /> Export order list</Button><Button className="h-9 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> New stock take</Button></div></section>
 
-      {visibleCounts.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saved stock takes">{visibleCounts.map((count) => <button key={count.id} type="button" onClick={() => setActiveId(count.id)} className={`flex min-w-[180px] items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${selectedCount?.id === count.id ? "border-primary/35 bg-accent/35" : "border-border bg-card hover:bg-muted/50"}`}><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><ClipboardCheck size={16} /></span><span className="min-w-0"><span className="block truncate text-xs font-semibold">{siteName(count.siteId)}</span><span className="block truncate text-[10px] text-muted-foreground">{dateLabel(count.date)} · {count.type}</span></span><span className={`ml-auto shrink-0 rounded-sm px-1.5 py-1 text-[9px] font-semibold ${count.status === "Complete" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{count.status}</span></button>)}</div>}
+      {visibleCounts.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saved stock takes">{visibleCounts.map((count) => <button key={count.id} type="button" onClick={() => { setActiveId(count.id); setKegSize("all"); }} className={`flex min-w-[180px] items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${selectedCount?.id === count.id ? "border-primary/35 bg-accent/35" : "border-border bg-card hover:bg-muted/50"}`}><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><ClipboardCheck size={16} /></span><span className="min-w-0"><span className="block truncate text-xs font-semibold">{siteName(count.siteId)}</span><span className="block truncate text-[10px] text-muted-foreground">{dateLabel(count.date)} · {count.type}</span></span><span className={`ml-auto shrink-0 rounded-sm px-1.5 py-1 text-[9px] font-semibold ${count.status === "Complete" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{count.status}</span></button>)}</div>}
 
       {!selectedCount ? <div className="grid min-h-72 place-items-center rounded-md border border-dashed border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><ClipboardCheck size={20} /></span><h2 className="mt-3 font-heading text-2xl">No counts yet</h2><p className="mt-1 text-sm text-muted-foreground">Start a full count or check a single product category.</p><Button className="mt-4 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> Start the first count</Button></div></div> : <>
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -132,8 +136,13 @@ export default function StockTakeView() {
 
         <section className="overflow-hidden rounded-md border border-border bg-card">
           <div className="flex flex-col gap-2 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">{selectedCount.status === "Complete" ? "Variance report" : "Live count sheet"}</p><h3 className="mt-1 font-heading text-[22px]">{siteName(selectedCount.siteId)} · {selectedCount.type} count</h3></div><p className="text-xs text-muted-foreground">{dateLabel(selectedCount.date)} <span className="mx-1">·</span> by {selectedCount.takenBy}</p></div>
+          {draughtSizes.length > 0 && <div className="space-y-2 border-b border-border p-4">
+            <Label htmlFor="count-keg-size">Keg / cask size to count</Label>
+            <Select value={kegSize} onValueChange={(value) => value && setKegSize(value)}><SelectTrigger id="count-keg-size" className="w-full sm:max-w-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All products · both keg sizes</SelectItem>{draughtSizes.map((size) => <SelectItem key={size} value={size}>{size} only</SelectItem>)}</SelectContent></Select>
+            <p className="text-xs leading-5 text-muted-foreground">Enter the number of kegs for the selected size, not litres. Switch between 30L and 50L to count both. Hidden rows keep their quantities; totals, exports and completion still include the entire count. If a size is missing, add it in Products and start a new count.</p>
+          </div>}
           <div className="divide-y divide-border">
-            {categories.filter((category) => countProducts.some((product) => product.category === category)).map((category) => <div key={category}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{category}</div>{countProducts.filter((product) => product.category === category).map((product) => {
+            {categories.filter((category) => visibleCountProducts.some((product) => product.category === category)).map((category) => <div key={category}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{category}</div>{visibleCountProducts.filter((product) => product.category === category).map((product) => {
               const expected = selectedCount.expected[product.id] ?? 0;
               const counted = selectedCount.quantities[product.id] ?? 0;
               const variance = counted - expected;
