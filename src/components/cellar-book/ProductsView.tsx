@@ -58,7 +58,7 @@ export default function ProductsView() {
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
   const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
-  const canEdit = role === "Group Admin" && canDo("edit");
+  const canEdit = canDo("manage-products");
   const activeSiteIds = useMemo(() => pubFilter === "all"
     ? allowedSiteIds
     : allowedSiteIds.includes(pubFilter)

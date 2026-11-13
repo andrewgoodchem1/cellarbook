@@ -8,6 +8,7 @@ import { cellarGroup, cellarInvite, cellarMembership, cellarWorkspace, user } fr
 import {
   can,
   normaliseRolePermissionOverrides,
+  permissionActions,
   roles,
   type CellarState,
   type DocumentType,
@@ -150,6 +151,28 @@ async function assertWorkspaceChanges(
     if (productBaselineChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t change opening stock or par levels.");
     if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides) && !can(member.role, "transfer-stock", overrides)) fail("Your role can’t update stock records.");
     nextData.products = mergeProductSiteValues(stored.data.products, incoming.data.products, allowedSiteIds, can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides));
+    if (can(member.role, "manage-products", overrides)) {
+      if (!can(member.role, "view-prices", overrides)) fail("Product management requires View prices to avoid overwriting hidden costs.");
+      const incomingById = new Map(incoming.data.products.map((product) => [product.id, product]));
+      if (stored.data.products.some((product) => !incomingById.has(product.id))) fail("Retire products instead of deleting catalogue records.");
+      const accessibleSupplier = (id: string) => stored.data.suppliers.some((supplier) => supplier.id === id && !supplier.archived && supplier.sites.some(inScope));
+      const scopedMap = (values: Record<string, number> | undefined) => Object.fromEntries(Object.entries(values ?? {}).filter(([id]) => inScope(id)));
+      nextData.products = nextData.products.map((product) => {
+        const updated = incomingById.get(product.id);
+        if (!updated) return product;
+        const details = Object.fromEntries(Object.entries(updated).filter(([key]) => !["stock", "opening", "parBySite"].includes(key)));
+        const oldDetails = Object.fromEntries(Object.entries(product).filter(([key]) => !["stock", "opening", "parBySite"].includes(key)));
+        if (same(details, oldDetails)) return product;
+        if (product.recipeId || updated.recipeId || !accessibleSupplier(product.supplierId) || !accessibleSupplier(updated.supplierId)) fail("You can only edit ordinary products from suppliers serving your assigned pubs.");
+        return { ...updated, stock: product.stock, opening: product.opening, parBySite: product.parBySite };
+      });
+      const existingIds = new Set(stored.data.products.map((product) => product.id));
+      for (const product of incoming.data.products.filter((product) => !existingIds.has(product.id))) {
+        if (product.recipeId || !accessibleSupplier(product.supplierId)) fail("Choose a supplier serving your assigned pubs.");
+        if (Object.values(product.stock).some((quantity) => quantity !== 0) || Object.values(product.opening).some((quantity) => quantity !== 0)) fail("New products must start with zero stock; use a stock take for opening balances.");
+        nextData.products.push({ ...product, stock: scopedMap(product.stock), opening: scopedMap(product.opening), parBySite: scopedMap(product.parBySite) });
+      }
+    }
     if (!same(stored.data.suppliers, incoming.data.suppliers)) fail("Only the Group Admin can update supplier details.");
     const recipesChanged = !same(scopedRecipeActivity(stored.data.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(incoming.data.cocktailRecipes, allowedSiteIds));
     if (recipesChanged && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update cocktail records.");
@@ -379,7 +402,8 @@ export async function createCellarInvite(input: { name: string; email: string; r
   if (typeof input.groupId !== "string" || !input.groupId.trim()) fail("Refresh CellarBook to select an organisation before continuing.");
   const currentUser = await requireUser();
   const member = await getCellarMembership(currentUser.id, input.groupId);
-  if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can invite staff.");
+  if (!member) fail("Your staff access is no longer active.");
+  await requireStaffManager(member, currentUser.id, undefined, input.role, input.siteIds);
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
   if (!name || name.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("Add a name and a valid email address.");
@@ -422,7 +446,7 @@ export async function createCellarInvite(input: { name: string; email: string; r
     emailSent = false;
   }
 
-  return { roster: await getGroupRoster(member.groupId), inviteUrl, emailSent };
+  return { roster: await managedRoster(member), inviteUrl, emailSent };
 }
 
 export async function acceptCellarInvite(token: string) {
@@ -456,19 +480,39 @@ export async function acceptCellarInvite(token: string) {
   return { success: true };
 }
 
+async function managedRoster(member: NonNullable<Awaited<ReturnType<typeof getCellarMembership>>>) {
+  const roster = await getGroupRoster(member.groupId);
+  return member.role === "Group Admin" ? roster : roster.filter((person) => person.id === member.id || (person.role !== "Group Admin" && person.sites.length > 0 && person.sites.every((id) => member.siteIds.includes(id))));
+}
+
+async function requireStaffManager(member: NonNullable<Awaited<ReturnType<typeof getCellarMembership>>>, userId: string, targetId?: string, nextRole?: Role, siteIds?: string[]) {
+  const snapshot = await readCellarSnapshot(member, userId);
+  if (!can(member.role, "manage-users", snapshot.rolePermissionOverrides)) fail("Your role can’t manage staff.");
+  if (member.role === "Group Admin") return;
+  if (nextRole === "Group Admin") fail("Only a Group Admin can grant Group Admin access.");
+  if (targetId === member.id) fail("You can’t change your own access.");
+  const roster = await getGroupRoster(member.groupId);
+  const target = targetId ? roster.find((person) => person.id === targetId) : undefined;
+  if (targetId && (!target || target.role === "Group Admin" || target.sites.some((id) => !member.siteIds.includes(id)))) fail("You can only manage non-admin staff wholly within your assigned pubs.");
+  if (siteIds?.some((id) => !member.siteIds.includes(id))) fail("You can only assign your own accessible pubs.");
+  if (nextRole && permissionActions.some((action) => can(nextRole, action, snapshot.rolePermissionOverrides) && !can(member.role, action, snapshot.rolePermissionOverrides))) fail("You can’t grant a role with permissions beyond your own.");
+}
+
 export async function refreshCellarRoster(groupId: string) {
   if (typeof groupId !== "string" || !groupId.trim()) fail("Select an organisation before opening the team.");
   const currentUser = await requireUser();
   const member = await getCellarMembership(currentUser.id, groupId);
-  if (!member || member.role !== "Group Admin") fail("Only a Group Admin can manage staff access.");
-  return getGroupRoster(member.groupId);
+  if (!member) fail("Your staff access is no longer active.");
+  await requireStaffManager(member, currentUser.id);
+  return managedRoster(member);
 }
 
 export async function updateCellarMember(input: { id: string; role: Role; siteIds: string[]; groupId: string }) {
   if (typeof input.groupId !== "string" || !input.groupId.trim()) fail("Refresh CellarBook to select an organisation before continuing.");
   const currentUser = await requireUser();
   const member = await getCellarMembership(currentUser.id, input.groupId);
-  if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can change staff access.");
+  if (!member) fail("Your staff access is no longer active.");
+  await requireStaffManager(member, currentUser.id, input.id, input.role, input.siteIds);
   if (input.id === member.id) fail("You can’t change your own access here.");
   if (!roles.includes(input.role)) fail("Choose a valid staff role.");
   const snapshot = await readCellarSnapshot(member, currentUser.id);
@@ -478,25 +522,26 @@ export async function updateCellarMember(input: { id: string; role: Role; siteId
     .where(and(eq(cellarInvite.id, input.id), eq(cellarInvite.groupId, member.groupId), isNull(cellarInvite.acceptedAt))).limit(1);
   if (inviteRows.length) {
     await db.update(cellarInvite).set({ role: input.role, siteIds }).where(eq(cellarInvite.id, input.id));
-    return getGroupRoster(member.groupId);
+    return managedRoster(member);
   }
   const updated = await db.update(cellarMembership).set({ role: input.role, siteIds })
     .where(and(eq(cellarMembership.id, input.id), eq(cellarMembership.groupId, member.groupId)))
     .returning({ id: cellarMembership.id });
   if (!updated.length) fail("That staff account is no longer on this team.");
-  return getGroupRoster(member.groupId);
+  return managedRoster(member);
 }
 
 export async function removeCellarMember(id: string, groupId: string) {
   if (typeof groupId !== "string" || !groupId.trim()) fail("Refresh CellarBook to select an organisation before continuing.");
   const currentUser = await requireUser();
   const member = await getCellarMembership(currentUser.id, groupId);
-  if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can remove staff.");
+  if (!member) fail("Your staff access is no longer active.");
+  await requireStaffManager(member, currentUser.id, id);
   const inviteRows = await db.select({ id: cellarInvite.id }).from(cellarInvite)
     .where(and(eq(cellarInvite.id, id), eq(cellarInvite.groupId, member.groupId), isNull(cellarInvite.acceptedAt))).limit(1);
   if (inviteRows.length) {
     await db.delete(cellarInvite).where(eq(cellarInvite.id, id));
-    return getGroupRoster(member.groupId);
+    return managedRoster(member);
   }
   const target = await db.select({ userId: cellarMembership.userId, role: cellarMembership.role })
     .from(cellarMembership).where(and(eq(cellarMembership.id, id), eq(cellarMembership.groupId, member.groupId))).limit(1);
@@ -507,7 +552,7 @@ export async function removeCellarMember(id: string, groupId: string) {
     if (admins.length <= 1) fail("Keep at least one Group Admin on the team.");
   }
   await db.delete(cellarMembership).where(and(eq(cellarMembership.id, id), eq(cellarMembership.groupId, member.groupId)));
-  return getGroupRoster(member.groupId);
+  return managedRoster(member);
 }
 
 export async function startCellarPhotoUpload(input: { filename: string; contentType: string; size: number; siteId: string; documentType: DocumentType; groupId: string }) {

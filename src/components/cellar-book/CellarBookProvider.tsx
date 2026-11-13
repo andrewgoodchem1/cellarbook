@@ -388,13 +388,13 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const addProduct = (product: Product) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId && !supplier.archived)) return false;
+    if (!can(role, "manage-products", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId && !supplier.archived)) return false;
     if (data.products.some((item) => item.id === product.id)) return false;
     setData((current) => ({ ...current, products: [...current.products, product] }));
     return true;
   };
   const updateProduct = (product: Product) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId)) return false;
+    if (!can(role, "manage-products", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId)) return false;
     if (!data.products.some((item) => item.id === product.id)) return false;
     setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
     return true;
@@ -489,13 +489,13 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const setProductArchived = (productId: string, archived: boolean) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides)) return false;
+    if (!can(role, "manage-products", rolePermissionOverrides)) return false;
     const target = data.products.find((product) => product.id === productId);
     if (!target || Boolean(target.archived) === archived) return false;
     setData((current) => ({
       ...current,
       products: current.products.map((product) => product.id === productId ? { ...product, archived } : product),
-      sites: archived
+      sites: archived && role === "Group Admin"
         ? current.sites.map((site) => ({
             ...site,
             draughtLines: site.draughtLines?.filter((line) => line.productId !== productId),

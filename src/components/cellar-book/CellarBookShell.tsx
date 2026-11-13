@@ -49,7 +49,7 @@ const navigation = [
   { href: "/recipes", label: "Cocktail recipes", icon: BookOpen },
   { href: "/sites", label: "Sites", icon: Store, action: "view-sites" as const },
   { href: "/team", label: "People & access", icon: Users, action: "view-team" as const },
-  { href: "/settings", label: "Settings", icon: Settings2, action: "manage-users" as const },
+  { href: "/settings", label: "Settings", icon: Settings2, action: "view-settings" as const },
   { href: "/organisations", label: "Organisations", icon: Building2 },
   { href: "/account", label: "Account & help", icon: BookOpen },
 ];
