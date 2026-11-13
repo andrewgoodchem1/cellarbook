@@ -9,14 +9,14 @@ interface ProductCategorySelectOptionsProps {
 
 export function getProductCategorySelectItems(
   products: Product[],
-  formatOption: (product: Product) => ReactNode = (product) => `${productLabel(product)} · ${product.pack}`,
+  formatOption: (product: Product) => ReactNode = (product) => product.category === "Draught" ? productLabel(product) : `${productLabel(product)} · ${product.pack}`,
 ) {
   return Object.fromEntries(products.map((product) => [product.id, formatOption(product)]));
 }
 
 export default function ProductCategorySelectOptions({
   products,
-  formatOption = (product) => `${productLabel(product)} · ${product.pack}`,
+  formatOption = (product) => product.category === "Draught" ? productLabel(product) : `${productLabel(product)} · ${product.pack}`,
 }: ProductCategorySelectOptionsProps) {
   return stockCategories.flatMap((category) => {
     const productsInCategory = products

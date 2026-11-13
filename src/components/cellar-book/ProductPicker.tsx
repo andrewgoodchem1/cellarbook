@@ -38,7 +38,7 @@ export default function ProductPicker({ products, productId, onSelect }: Product
               return (
                 <CommandGroup key={category} heading={category}>
                   {categoryProducts.map((product) => <CommandItem key={product.id} value={`${productLabel(product)} ${product.pack}`} onSelect={() => { onSelect(product.id); setOpen(false); }}>
-                    <span className="min-w-0 flex-1 truncate">{productLabel(product)}<span className="ml-1 text-muted-foreground">· {product.pack}{product.archived ? " · removed" : ""}</span></span>{productId === product.id && <Check size={14} className="shrink-0" />}
+                    <span className="min-w-0 flex-1 truncate">{productLabel(product)}<span className="ml-1 text-muted-foreground">{product.category === "Draught" ? "" : `· ${product.pack}`}{product.archived ? " · removed" : ""}</span></span>{productId === product.id && <Check size={14} className="shrink-0" />}
                   </CommandItem>)}
                 </CommandGroup>
               );

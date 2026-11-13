@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { bottledDrinkCategories, inferCaseSize, inferContainerMl, parForSite, postMixDilutionFactor, productLabel, productUnitLabel, stockCategories, type Product, type StockCategory } from "@/lib/cellar-data";
 import { downloadCsv, money, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
+import { draughtSizeTemplate, hasDraughtSize } from "@/lib/cellar-draught-sizes";
 import { containerPackaging } from "@/lib/cellar-packaging";
 import { toast } from "sonner";
 
@@ -56,6 +57,7 @@ export default function ProductsView() {
   const [bulkPasteOpen, setBulkPasteOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [copyingProduct, setCopyingProduct] = useState(false);
+  const [sizeSource, setSizeSource] = useState<string | null>(null);
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
   const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
@@ -108,6 +110,7 @@ export default function ProductsView() {
   };
 
   const openNew = () => {
+    setSizeSource(null);
     if (!suppliers.length) {
       toast.error("Add a supplier first", { description: "Products need an active supplier so paperwork can be matched correctly." });
       return;
@@ -119,6 +122,7 @@ export default function ProductsView() {
   };
 
   const openEdit = (product: Product) => {
+    setSizeSource(null);
     setCopyingProduct(false);
     setEditingProduct(product);
     setForm(formFromProduct(product));
@@ -126,15 +130,29 @@ export default function ProductsView() {
   };
 
   const openCopy = (product: Product) => {
+    setSizeSource(null);
     setEditingProduct(null);
     setCopyingProduct(true);
     setForm({ ...formFromProduct(product), ...(product.category === "Spirits" ? { unit: "each", caseSize: "", ...(product.unit === "case" ? { cost: "0", par: "1", sitePars: {} } : {}) } : {}) });
     setProductDialogOpen(true);
   };
 
+  const openSize = (product: Product) => {
+    setEditingProduct(null);
+    setCopyingProduct(false);
+    setSizeSource(productLabel(product));
+    setForm({ ...formFromProduct(draughtSizeTemplate(product)), cost: "" });
+    setProductDialogOpen(true);
+  };
+
   const saveProduct = () => {
     if (!form.name.trim()) { toast.error("Enter a product name"); return; }
     if (!suppliers.some((supplier) => supplier.id === form.supplierId)) { toast.error("Choose an available supplier", { description: "Choose an active supplier serving one of your assigned pubs. Ask an admin to update supplier assignments if it is missing." }); return; }
+    if (form.category === "Draught" && hasDraughtSize(data.products, form, editingProduct?.id)) {
+      toast.error("This draught size already exists", { description: "Edit or restore the existing size instead of creating duplicate stock." });
+      return;
+    }
+    if (sizeSource && !form.cost.trim()) { toast.error("Enter the cost for this size", { description: "Use the cost of one keg or cask of the new size." }); return; }
     const hasInvalidSitePar = Object.values(form.sitePars).some((value) => value.trim() !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0));
     const tracksLiquidVolume = usesContainerDetails(form.category, form.unit);
     const isPostMix = form.category === "Soft Drinks" && form.unit === "litre";
@@ -261,7 +279,7 @@ export default function ProductsView() {
                   {showPrices && <TableCell className="text-right font-semibold tabular-nums">{product.postMixWaterParts ? <span className="block">{money(product.cost)} / L syrup<span className="block text-[10px] font-normal text-muted-foreground">{money(product.cost / postMixDilutionFactor(product))} / L poured</span></span> : money(product.cost)}</TableCell>}
                   {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${!product.recipeId && (product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.recipeId ? "—" : product.stock[id] ?? 0}</TableCell>)}
                   <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
-                  {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}</TableCell>}
+                  {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button>{product.category === "Draught" && <Button variant="outline" size="sm" className="h-7 px-2 text-xs" aria-label={`Add another size of ${productLabel(product)}`} onClick={() => openSize(product)}>Add size</Button>}<Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>
@@ -273,9 +291,9 @@ export default function ProductsView() {
             <article key={product.id} className="flex min-w-0 items-start gap-3 p-4">
               <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><PackagePlus size={16} /></span>
               <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0"><p className="truncate text-sm font-semibold">{productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {productPackagingSummary(product)}</p></div>
-                  {canEdit && !product.recipeId && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
+                  {canEdit && !product.recipeId && <div className="flex shrink-0 flex-wrap items-center gap-1"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button>{product.category === "Draught" && <Button variant="outline" size="sm" className="h-7 px-2 text-xs" aria-label={`Add another size of ${productLabel(product)}`} onClick={() => openSize(product)}>Add size</Button>}<Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {!product.recipeId && activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong><span> / {parForSite(product, id)} par</span></span>)}
@@ -298,15 +316,15 @@ export default function ProductsView() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><PackagePlus size={14} /> Catalogue</div>
-            <DialogTitle className="font-heading text-2xl">{editingProduct ? "Edit product" : copyingProduct ? "Copy product" : "Add a product"}</DialogTitle>
-            <DialogDescription>{copyingProduct ? "Change the flavour or product details, then save this as a separate stock item." : "Set container volume, containers per case, and par so everyone counts the same units."}</DialogDescription>
+            <DialogTitle className="font-heading text-2xl">{sizeSource ? "Add another draught size" : editingProduct ? "Edit product" : copyingProduct ? "Copy product" : "Add a product"}</DialogTitle>
+            <DialogDescription>{sizeSource ? `Based on ${sizeSource}. Choose the second keg/cask size and enter its own cost and par. It starts at zero stock; the original size is unchanged.` : copyingProduct ? "Change the flavour or product details, then save this as a separate stock item." : "Set container volume, containers per case, and par so everyone counts the same units."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-name">Product name</Label><Input id="product-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. House pale ale" /></div>
         <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-flavour">Flavour or variation <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="product-flavour" value={form.flavour} onChange={(event) => setForm({ ...form, flavour: event.target.value })} placeholder="e.g. Berry, Lime, Alcohol-free" maxLength={80} /><p className="text-xs leading-5 text-muted-foreground">Add the same product again with another flavour to count each one separately.</p></div>
             <div className="space-y-1.5">
               <Label htmlFor="product-category">Category</Label>
-              <Select value={form.category} onValueChange={(value) => {
+              <Select disabled={Boolean(sizeSource)} value={form.category} onValueChange={(value) => {
                 if (!value) return;
                 const nextCategory = value as StockCategory;
                 setForm((current) => ({
@@ -367,10 +385,10 @@ export default function ProductsView() {
             {form.category === "Soft Drinks" && form.unit === "litre" && <div className="space-y-2 rounded-sm border border-border bg-muted/25 p-3 sm:col-span-2"><div className="space-y-1.5"><Label htmlFor="product-postmix-ratio">Water parts per 1 part syrup</Label><Input id="product-postmix-ratio" type="number" min="0.1" step="0.1" value={form.postMixWaterParts} onChange={(event) => setForm({ ...form, postMixWaterParts: event.target.value })} placeholder="e.g. 5" /><p className="text-xs leading-5 text-muted-foreground">Enter 5 for a 1:5 syrup-to-water mix. One litre of syrup then makes 6 litres poured.</p></div>{Number(form.postMixWaterParts) > 0 && Number(form.cost) >= 0 && <p className="text-sm font-medium text-primary">Poured drink cost · {money(Number(form.cost) / (1 + Number(form.postMixWaterParts)))} per litre</p>}</div>}
             <div className="space-y-1.5"><Label htmlFor="product-par">Default par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>
             <div className="space-y-2 sm:col-span-2"><div><p className="text-sm font-medium">Par by pub</p><p className="text-xs leading-5 text-muted-foreground">Set each target in {form.unit}. Leave a field blank to use the default par.</p></div><div className="grid gap-2 sm:grid-cols-2">{sites.map((site) => <div key={site.id} className="flex items-center justify-between gap-3 rounded-sm border border-border bg-muted/20 px-3 py-2"><Label htmlFor={`product-par-${site.id}`} className="min-w-0 truncate text-xs">{site.name}</Label><Input id={`product-par-${site.id}`} type="number" min="0" step="1" inputMode="numeric" aria-label={`${site.name} par level`} placeholder={`Default · ${form.par}`} value={form.sitePars[site.id] ?? ""} onChange={(event) => setForm((current) => ({ ...current, sitePars: { ...current.sitePars, [site.id]: event.target.value } }))} className="h-8 w-24 shrink-0 text-right tabular-nums" /></div>)}</div></div>
-            {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">{form.category === "Soft Drinks" && form.unit === "litre" ? "Cost (£ per litre of syrup)" : form.unit === "case" ? "Cost (£ per case)" : usesContainerDetails(form.category, form.unit) ? "Cost (£ per bottle / each)" : "Current cost (£)"}</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
+            {showPrices && <div className="space-y-1.5"><Label htmlFor="product-cost">{form.category === "Soft Drinks" && form.unit === "litre" ? "Cost (£ per litre of syrup)" : form.category === "Draught" ? `Cost (£ per ${form.unit})` : form.unit === "case" ? "Cost (£ per case)" : usesContainerDetails(form.category, form.unit) ? "Cost (£ per bottle / each)" : "Current cost (£)"}</Label><Input id="product-cost" type="number" min="0" step="0.01" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} /></div>}
             <div className="space-y-1.5"><Label htmlFor="product-supplier">Supplier</Label><Select value={form.supplierId} onValueChange={(value) => value && setForm({ ...form, supplierId: value })}><SelectTrigger id="product-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct} disabled={!suppliers.length}>{copyingProduct ? <Copy size={15} /> : <Plus size={15} />}{editingProduct ? "Save changes" : copyingProduct ? "Add copy" : "Save product"}</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setProductDialogOpen(false)}>Cancel</Button><Button className="gap-2" onClick={saveProduct} disabled={!suppliers.length}>{copyingProduct ? <Copy size={15} /> : <Plus size={15} />}{sizeSource ? "Save new size" : editingProduct ? "Save changes" : copyingProduct ? "Add copy" : "Save product"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <AlertDialog open={Boolean(productToArchive)} onOpenChange={(open) => { if (!open) setProductToArchive(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remove {productToArchive ? productLabel(productToArchive) : "this product"} from active products?</AlertDialogTitle><AlertDialogDescription>This hides the product from new stock entries and draught setup. Existing counts, supplier paperwork, stock history and reports stay unchanged. You can restore the product later.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep product</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={archiveProduct}>Remove product</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
