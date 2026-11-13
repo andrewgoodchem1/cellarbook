@@ -1,5 +1,6 @@
 "use client";
 
+
 import { useState } from "react";
 import { ArrowRightLeft, Check, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import ProductCategorySelectOptions, { getProductCategorySelectItems } from "@/components/cellar-book/ProductCategorySelectOptions";
 import { Textarea } from "@/components/ui/textarea";
+import { productServesSites } from "@/lib/cellar-site-stock";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { productLabel, productUnitLabel, type Product, type Site, type StockTransfer } from "@/lib/cellar-data";
 import { downloadStockTransferSheet } from "@/lib/cellar-transfer-sheet";
@@ -24,7 +26,7 @@ interface SiteTransferDialogProps {
 }
 
 export default function SiteTransferDialog({ sites, products, defaultFromSiteId, onClose }: SiteTransferDialogProps) {
-  const { addStockTransfer } = useCellarBook();
+  const { data, addStockTransfer } = useCellarBook();
   const [fromSiteId, setFromSiteId] = useState(defaultFromSiteId);
   const [toSiteId, setToSiteId] = useState(sites.find((site) => site.id !== defaultFromSiteId)?.id ?? defaultFromSiteId);
   const [fromLocation, setFromLocation] = useState("Pub stock");
@@ -34,7 +36,8 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
   const [savedTransfer, setSavedTransfer] = useState<StockTransfer | null>(null);
-  const product = products.find((item) => item.id === productId);
+  const eligibleProducts = products.filter((product) => productServesSites(product, data.suppliers, [fromSiteId]) && productServesSites(product, data.suppliers, [toSiteId]));
+  const product = eligibleProducts.find((item) => item.id === productId);
   const available = product?.stock[fromSiteId] ?? 0;
   const amount = Number(quantity);
   const internalMove = fromSiteId === toSiteId;
@@ -125,10 +128,10 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
             </Select>
           </div>
           <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="transfer-product">Product</Label>
-            <Select value={productId || "choose-product"} items={{ "choose-product": "Choose a product", ...getProductCategorySelectItems(products, (item) => `${productLabel(item)} · ${item.pack}`) }} onValueChange={(value) => { if (value) { setProductId(value === "choose-product" ? "" : value); setQuantity(""); } }}>
+            <Label htmlFor="transfer-product">Product</Label><p className="text-xs text-muted-foreground">Only suppliers connected to both selected pubs are eligible. Ask an admin to update assignments if an item is missing.</p>
+            <Select value={productId || "choose-product"} items={{ "choose-product": "Choose a product", ...getProductCategorySelectItems(eligibleProducts, (item) => `${productLabel(item)} · ${item.pack}`) }} onValueChange={(value) => { if (value) { setProductId(value === "choose-product" ? "" : value); setQuantity(""); } }}>
               <SelectTrigger id="transfer-product" className="w-full"><SelectValue placeholder="Choose a product" /></SelectTrigger>
-              <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem><ProductCategorySelectOptions products={products} formatOption={(item) => `${productLabel(item)} · ${item.pack}`} /></SelectContent>
+              <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem><ProductCategorySelectOptions products={eligibleProducts} formatOption={(item) => `${productLabel(item)} · ${item.pack}`} /></SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">

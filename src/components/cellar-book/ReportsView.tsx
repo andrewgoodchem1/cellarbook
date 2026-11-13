@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Download, FileDown, Info, TrendingDown, TrendingUp, Upload } from "lucide-react";
@@ -11,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { downloadCsv, money } from "@/lib/cellar-utils";
+import { productServesSites } from "@/lib/cellar-site-stock";
 import { productYields, salesWeeks } from "@/lib/cellar-sales";
 import { productLabel, stockCategories, type CellarDocument, type Product, type Site, type StockCategory, type StockTransfer, type WeeklyProductSale } from "@/lib/cellar-data";
 import { toast } from "sonner";
@@ -26,8 +29,8 @@ const periodLabels: Record<Period, string> = {
   "eight-weeks": "Last 8 weeks",
   quarter: "This quarter",
 };
-const numberFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
-const percentFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const numberFormat = { format: formatQuantity };
+const percentFormat = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 interface ProductTotals {
   product: Product;
@@ -338,9 +341,10 @@ export default function ReportsView() {
     const product = data.products.find((item) => item.id === row.productId);
     return product && (categoryFilter === "All" || product.category === categoryFilter);
   });
-  const categoriesSummary = categoryTotals(salesRows, data.products, categoryFilter);
-  const productsSummary = productTotals(salesRows, data.products, categoryFilter);
-  const varianceRows = varianceTotals(salesRows, data.products, data.sites, categoryFilter, transfersInPeriod, siteIds, useLiveClosing);
+  const siteProducts = data.products.filter((product) => productServesSites(product, data.suppliers, siteIds));
+  const categoriesSummary = categoryTotals(salesRows, siteProducts, categoryFilter);
+  const productsSummary = productTotals(salesRows, siteProducts, categoryFilter);
+  const varianceRows = varianceTotals(salesRows, siteProducts, data.sites, categoryFilter, transfersInPeriod, siteIds, useLiveClosing);
   const totalSales = round(sumBy(categoriesSummary, (row) => row.sales));
   const totalCogs = round(sumBy(categoriesSummary, (row) => row.cogs));
   const totalGrossProfit = round(sumBy(categoriesSummary, (row) => row.grossProfit));
@@ -375,7 +379,7 @@ export default function ReportsView() {
     if (periodEndDate && document.date > periodEndDate) return false;
     return categoryFilter === "All" || document.lines.some((line) => data.products.find((product) => product.id === line.productId)?.category === categoryFilter);
   });
-  const supplierRows: SupplierTotals[] = data.suppliers.map((supplier) => {
+  const supplierRows: SupplierTotals[] = data.suppliers.filter((supplier) => supplier.sites.some((id) => siteIds.includes(id))).map((supplier) => {
     const docs = periodDocuments.filter((document) => document.supplierId === supplier.id);
     const totalValue = sumBy(docs.filter((document) => document.type !== "Credit note"), (document) => Math.abs(documentLineValue(document, undefined, data.products, categoryFilter)));
     const credits = sumBy(docs.filter((document) => document.type === "Credit note"), (document) => Math.abs(documentLineValue(document, undefined, data.products, categoryFilter)));

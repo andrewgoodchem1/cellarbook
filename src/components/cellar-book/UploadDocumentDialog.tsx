@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "r
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Camera, Check, FilePlus2, FileText, ImagePlus, Info, LoaderCircle, ScanLine, Trash2, UploadCloud } from "lucide-react";
+import { productServesSites } from "@/lib/cellar-site-stock";
 import { scanSupplierDocument } from "@/app/actions";
 import { startCellarPhotoUpload } from "@/app/cellar-actions";
 import { Button } from "@/components/ui/button";
@@ -85,12 +86,14 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const router = useRouter();
   const { groupId, data, role, siteId, reviewDrafts, lastSupplierId, setLastSupplierId, setReviewDrafts, canDo, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
-  const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
+
   const [files, setFiles] = useState<SelectedFile[]>([]);
   const [scanCards, setScanCards] = useState<ScanCard[]>([]);
   const [extractedDrafts, setExtractedDrafts] = useState<Record<string, UploadReviewDraft>>({});
   const [supplierId, setSupplierId] = useState(lastSupplierId);
   const [targetSite, setTargetSite] = useState(siteId === "group" ? "" : siteId);
+  const suppliers = data.suppliers.filter((supplier) => !supplier.archived && supplier.sites.includes(targetSite));
+  const targetProducts = data.products.filter((product) => !product.archived && productServesSites(product, data.suppliers, [targetSite]));
   const [type, setType] = useState<DocumentType>("Delivery note");
   const [dragOver, setDragOver] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -103,7 +106,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const canUploadDelivery = canDo("upload-delivery");
   const allowedDocumentTypes = documentTypes.filter((item) => canUploadAny || (item === "Delivery note" && canUploadDelivery));
   const isSupervisor = role === "Bar Supervisor";
-  const selectableSites = sites.filter((site) => allowedSiteIds.includes(site.id));
+  const selectableSites = sites.filter((site) => allowedSiteIds.includes(site.id) && (siteId === "group" || site.id === siteId));
   const scanStarted = scanCards.length > 0;
   const visibleScanCards: ScanCard[] = scanCards.length
     ? scanCards
@@ -220,6 +223,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   };
 
   const scanDocuments = async () => {
+    if (!suppliers.some((supplier) => supplier.id === supplierId)) { toast.error("Choose a supplier assigned to this pub."); return; }
     if (!files.length || scanning) return;
     const pendingFiles = files.filter((selected) => !extractedDrafts[selected.id]);
     if (!pendingFiles.length) {
@@ -252,7 +256,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           supplierId,
           siteId: targetSite,
           type,
-          products: data.products.filter((product) => !product.archived),
+          products: targetProducts,
           suppliers,
           sequence: files.indexOf(selected),
           extraction: result.extraction,
@@ -278,12 +282,13 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   };
 
   const enterManually = () => {
+    if (!suppliers.some((supplier) => supplier.id === supplierId)) { toast.error("Choose a supplier assigned to this pub."); return; }
     const draft = createReviewDraft({
       filename: "Manual entry",
       supplierId,
       siteId: targetSite,
       type,
-      products: data.products.filter((product) => !product.archived),
+      products: targetProducts,
       suppliers,
       manual: true,
     });
@@ -303,7 +308,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
         <div className="space-y-5 px-5 py-5 sm:px-7">
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5"><Label htmlFor="upload-supplier">Supplier</Label><Select value={supplierId} onValueChange={(value) => setSupplierId(value ?? lastSupplierId)} disabled={scanStarted}><SelectTrigger id="upload-supplier" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{suppliers.map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent></Select></div>
-            <div className="space-y-1.5"><Label htmlFor="upload-site">Pub site</Label><Select value={targetSite} onValueChange={(value) => setTargetSite(value ?? targetSite)} disabled={scanStarted}><SelectTrigger id="upload-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{selectableSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1.5"><Label htmlFor="upload-site">Pub site</Label><Select value={targetSite} onValueChange={(value) => { if (value) { setTargetSite(value); setSupplierId(data.suppliers.find((supplier) => !supplier.archived && supplier.sites.includes(value))?.id ?? ""); } }} disabled={scanStarted}><SelectTrigger id="upload-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{selectableSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>
             <div className="space-y-1.5"><div className="flex items-center gap-1.5"><Label htmlFor="upload-type">Document type</Label>{!canUploadAny && canUploadDelivery && <Tooltip><TooltipTrigger render={<button type="button" aria-label="Why other document types are unavailable" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted"><Info size={12} /></button>} /><TooltipContent>This role can upload delivery notes only.</TooltipContent></Tooltip>}</div><Select value={type} onValueChange={(value) => { if (value && allowedDocumentTypes.includes(value as DocumentType)) setType(value as DocumentType); }} disabled={scanStarted}><SelectTrigger id="upload-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{documentTypes.map((item) => <SelectItem key={item} value={item} disabled={!allowedDocumentTypes.includes(item)} title={!allowedDocumentTypes.includes(item) ? "This document type isn’t available for the selected role." : undefined}>{item}{!allowedDocumentTypes.includes(item) ? " · role restricted" : ""}</SelectItem>)}</SelectContent></Select>{!canUploadAny && canUploadDelivery && <p className="text-[10px] text-muted-foreground">This role can upload delivery notes only.</p>}</div>
           </div>
 

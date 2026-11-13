@@ -35,7 +35,9 @@ export default function SuppliersView() {
   const [pubFilter, setPubFilter] = useState(siteId === "group" ? "all" : siteId);
   const showPrices = canDo("view-prices");
   const canManageSuppliers = role === "Group Admin" && canDo("edit");
-  const activeSiteIds = useMemo(() => pubFilter === "all"
+  const activeSiteIds = useMemo(() => siteId !== "group"
+    ? allowedSiteIds.includes(siteId) ? [siteId] : []
+    : pubFilter === "all"
     ? allowedSiteIds
     : allowedSiteIds.includes(pubFilter)
       ? [pubFilter]

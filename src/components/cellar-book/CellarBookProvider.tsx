@@ -1,9 +1,11 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { productServesSites, wastageRecordStockQuantity } from "@/lib/cellar-site-stock";
+import type { WastageRecord } from "@/lib/cellar-operations";
 import { mergeCellarChanges } from "@/lib/cellar-merge";
 import { toast } from "sonner";
-import { createCellarInvite, refreshCellarRoster, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
+import { createCellarInvite, rememberCellarPub, refreshCellarRoster, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
   can,
   cocktailPremixYieldMl,
@@ -85,7 +87,7 @@ interface CellarBookContextValue {
   canForRole: (role: Role, action: PermissionAction) => boolean;
   rolePermissionOverrides: RolePermissionOverrides;
   setRolePermission: (role: Role, action: PermissionAction, allowed: boolean) => void;
-  setSiteId: (siteId: string) => void;
+  setSiteId: (siteId: string) => Promise<void>;
   setOperations: (operations: OperationsStore | ((current: OperationsStore) => OperationsStore)) => void;
   setLastSupplierId: (supplierId: string) => void;
   setReviewDrafts: (drafts: UploadReviewDraft[]) => void;
@@ -101,6 +103,7 @@ interface CellarBookContextValue {
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
   deleteCount: (id: string) => boolean;
+  recordWastage: (records: WastageRecord[]) => boolean;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
   addSupplier: (supplier: Supplier) => boolean;
   updateSupplier: (supplier: Supplier) => boolean;
@@ -128,7 +131,7 @@ const CellarBookContext = createContext<CellarBookContextValue | null>(null);
 
 export function CellarBookProvider({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
   const [data, setData] = useState<CellarState>(snapshot.data);
-  const [siteId, setSiteState] = useState(snapshot.role === "Group Admin" ? DEFAULT_SITE : snapshot.allowedSiteIds[0] ?? DEFAULT_SITE);
+  const [siteId, setSiteState] = useState(snapshot.selectedSiteId ?? (snapshot.role === "Group Admin" ? DEFAULT_SITE : snapshot.allowedSiteIds[0] ?? DEFAULT_SITE));
   const [operations, setOperations] = useState<OperationsStore>(snapshot.operations ?? EMPTY_OPERATIONS_STORE);
   const [reviewDrafts, setReviewDraftsState] = useState<UploadReviewDraft[]>(snapshot.reviewDrafts);
   const [lastSupplierId, setLastSupplierState] = useState(snapshot.data.suppliers[0]?.id ?? "");
@@ -233,10 +236,14 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, [saveStatus]);
 
-  const setSiteId = (nextSiteId: string) => {
-    if (nextSiteId === DEFAULT_SITE && role === "Group Admin") setSiteState(nextSiteId);
-    else if (allowedSiteIds.includes(nextSiteId)) setSiteState(nextSiteId);
+  const setSiteId = async (nextSiteId: string) => {
+    if (!(nextSiteId === DEFAULT_SITE && role === "Group Admin") && !allowedSiteIds.includes(nextSiteId)) return;
+    try {
+      await rememberCellarPub(groupId, nextSiteId);
+      setSiteState(nextSiteId);
+    } catch { toast.error("Couldn’t change pub", { description: "Your current pub is unchanged. Try again shortly." }); }
   };
+
   const setRolePermission = (targetRole: Role, action: PermissionAction, allowed: boolean) => {
     if (role !== "Group Admin" || targetRole === "Group Admin" || !permissionActions.includes(action)) return;
     setRolePermissionOverrides((current) => ({
@@ -352,6 +359,33 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (target?.sourcePhotoId) void deleteDocumentPhoto(target.sourcePhotoId).catch(() => undefined);
   };
 
+  const recordWastage = (records: WastageRecord[]) => {
+    if (!can(role, "record-wastage", rolePermissionOverrides) || !records.length || records.some((record) => operations.wastage.some((saved) => saved.id === record.id)) || new Set(records.map((record) => record.id)).size !== records.length) return false;
+    const deductions = new Map<string, { productId: string; siteId: string; quantity: number }>();
+    for (const record of records) {
+      const product = data.products.find((item) => item.id === record.productId && !item.archived);
+      if (!product || !allowedSiteIds.includes(record.siteId) || !productServesSites(product, data.suppliers, [record.siteId])) return false;
+      const quantity = wastageRecordStockQuantity(product, record);
+      if (quantity === null) return false;
+      const key = `${record.siteId}:${product.id}`;
+      deductions.set(key, { productId: product.id, siteId: record.siteId, quantity: (deductions.get(key)?.quantity ?? 0) + quantity });
+    }
+    if ([...deductions.values()].some((entry) => {
+      const product = data.products.find((item) => item.id === entry.productId);
+      const available = product?.recipeId ? data.cocktailRecipes.find((recipe) => recipe.id === product.recipeId)?.premixStockMlBySite[entry.siteId] ?? 0 : product?.stock[entry.siteId] ?? 0;
+      return entry.quantity > available + 1e-9;
+    })) return false;
+    setData((current) => ({ ...current, products: current.products.map((product) => {
+      const entries = product.recipeId ? [] : [...deductions.values()].filter((entry) => entry.productId === product.id);
+      return entries.length ? { ...product, stock: { ...product.stock, ...Object.fromEntries(entries.map((entry) => [entry.siteId, Math.max(0, (product.stock[entry.siteId] ?? 0) - entry.quantity)])) } } : product;
+    }), cocktailRecipes: current.cocktailRecipes.map((recipe) => {
+      const product = current.products.find((item) => item.recipeId === recipe.id);
+      const entries = [...deductions.values()].filter((entry) => entry.productId === product?.id);
+      return entries.length ? { ...recipe, premixStockMlBySite: { ...recipe.premixStockMlBySite, ...Object.fromEntries(entries.map((entry) => [entry.siteId, Math.max(0, (recipe.premixStockMlBySite[entry.siteId] ?? 0) - entry.quantity)])) } } : recipe;
+    }) }));
+    setOperations((current) => ({ ...current, wastage: [...records, ...current.wastage] }));
+    return true;
+  };
   const deleteCount = (id: string) => {
     if (role !== "Group Admin" || !data.counts.some((count) => count.id === id)) return false;
     setData((current) => ({ ...current, counts: current.counts.filter((count) => count.id !== id) }));
@@ -374,7 +408,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (!allowedSiteIds.includes(input.fromSiteId) || !allowedSiteIds.includes(input.toSiteId)) return null;
     if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return null;
     const product = data.products.find((item) => item.id === input.productId);
-    if (!product || product.archived || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return null;
+    if (!product || product.archived || !productServesSites(product, data.suppliers, [input.fromSiteId]) || !productServesSites(product, data.suppliers, [input.toSiteId]) || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return null;
     const transfer: StockTransfer = {
       ...input,
       fromLocation,
@@ -723,6 +757,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     updateCount,
     completeCount,
     deleteCount,
+    recordWastage,
     addStockTransfer,
     addSupplier,
     updateSupplier,

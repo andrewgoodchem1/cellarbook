@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -23,7 +25,7 @@ function signedLineAmount(line: DocumentLine, type: CellarDocument["type"]) {
 export default function DocumentDetailView() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { data, role, canDo, approveDocument, setDocumentStatus, updateDocument, addComment, deleteDocument, allowedSiteIds } = useCellarBook();
+  const { data, siteId, role, canDo, approveDocument, setDocumentStatus, updateDocument, addComment, deleteDocument, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const suppliers = data.suppliers;
   const supplierName = (supplierId: string) => getSupplierName(supplierId, suppliers);
@@ -35,7 +37,7 @@ export default function DocumentDetailView() {
   const showPrices = canDo("view-prices");
   const editable = Boolean(document && (canDo("edit") || canDo("approve") || canDo("upload-any") || (document.type === "Delivery note" && canDo("upload-delivery"))));
   const manager = canDo("approve");
-  const mayViewDocument = Boolean(document && allowedSiteIds.includes(document.siteId));
+  const mayViewDocument = Boolean(document && allowedSiteIds.includes(document.siteId) && (siteId === "group" || document.siteId === siteId));
 
   useEffect(() => {
     if (document) setDraft(document);
@@ -43,7 +45,7 @@ export default function DocumentDetailView() {
 
   const lines = editing && draft ? draft.lines : document?.lines ?? [];
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + (document ? signedLineAmount(line, document.type) : line.lineTotal), 0), [lines, document]);
-  if (!document || !mayViewDocument) return <div className="grid min-h-[55vh] place-items-center rounded-md border border-border bg-card px-5 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><FileText size={20} /></span><h2 className="mt-4 font-heading text-2xl">{document ? "This document is outside your assigned sites" : "This document isn’t in the inbox"}</h2><p className="mt-1 text-sm text-muted-foreground">{document ? "Ask a Group Admin if you need access to this pub." : "It may have been removed from the inbox."}</p><Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="mt-4 gap-2"><ArrowLeft size={15} /> Back to inbox</Button></div></div>;
+  if (!document || !mayViewDocument) return <div className="grid min-h-[55vh] place-items-center rounded-md border border-border bg-card px-5 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><FileText size={20} /></span><h2 className="mt-4 font-heading text-2xl">{document ? "This document is outside the selected pub" : "This document isn’t in the inbox"}</h2><p className="mt-1 text-sm text-muted-foreground">{document ? "Choose the document’s pub in the pub selector if it is assigned to you." : "It may have been removed from the inbox."}</p><Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="mt-4 gap-2"><ArrowLeft size={15} /> Back to inbox</Button></div></div>;
 
   const siteNameForDoc = sites.find((site) => site.id === document.siteId)?.name ?? "Unknown pub";
   const supplier = suppliers.find((item) => item.id === document.supplierId);
@@ -123,9 +125,9 @@ export default function DocumentDetailView() {
                 <div className="min-w-0"><p className="truncate text-sm font-semibold">{line.description}</p><p className="truncate text-xs text-muted-foreground">{line.pack} <span className="mx-1">·</span> {line.productId ? <span className="text-success">Matched to {product?.name ?? "catalogue"}</span> : <span className="text-warning">Needs a product match</span>}{line.credit && <span className="ml-1 text-warning">· credit line</span>}</p>{editing && draft && <label className="mt-1 inline-flex items-center gap-1.5 text-[10px] text-muted-foreground"><Checkbox checked={line.credit} disabled={draft.type === "Credit note"} aria-label={`Mark ${line.description} as a credit line`} onCheckedChange={(checked) => updateDraftLine(line.id, { credit: checked === true })} /> Credit line</label>}{showPrices && (editing ? <Input type="number" min="0" step="0.01" aria-label={`Unit cost for ${line.description}`} className="mt-1 h-7 w-28 px-2 text-xs tabular-nums sm:hidden" value={line.unitCost} onChange={(event) => updateDraftLine(line.id, { unitCost: Number(event.target.value) })} /> : <span className="mt-1 block text-[10px] text-muted-foreground sm:hidden">Unit cost {money(line.unitCost)}</span>)}
                   {editing && <Select value={line.productId ?? "unmatched"} onValueChange={(value) => updateDraftLine(line.id, { productId: value === "unmatched" ? null : value })}><SelectTrigger aria-label={`Match ${line.description}`} className="mt-2 h-8 w-full max-w-[280px] text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unmatched">Unmatched</SelectItem>{data.products.filter((item) => !item.recipeId && (!item.archived || item.id === line.productId)).map((item) => <SelectItem value={item.id} key={item.id}>{item.name}{item.archived ? " · removed" : ""}</SelectItem>)}</SelectContent></Select>}
                 </div>
-                <div className="text-right sm:text-center"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground sm:hidden">Qty</span>{editing ? <Input type="number" min="0" step="0.1" aria-label={`Quantity for ${line.description}`} className="h-8 w-[62px] px-2 text-right text-xs" value={line.quantity} onChange={(event) => updateDraftLine(line.id, { quantity: Number(event.target.value) })} /> : <span className="text-sm font-semibold tabular-nums">{line.quantity}</span>}</div>
-                <div className="hidden text-right sm:block"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Unit cost</span>{showPrices ? editing ? <Input type="number" min="0" step="0.01" aria-label={`Unit cost for ${line.description}`} className="h-8 text-right text-xs tabular-nums" value={line.unitCost} onChange={(event) => updateDraftLine(line.id, { unitCost: Number(event.target.value) })} /> : <span className={`text-sm font-medium tabular-nums ${Math.abs(delta) > data.threshold ? delta > 0 ? "text-destructive" : "text-success" : ""}`}>{money(line.unitCost)}{product && Math.abs(delta) > data.threshold && <span className="ml-1 text-[10px]">{delta > 0 ? "+" : ""}{delta.toFixed(1)}%</span>}</span> : <span className="text-sm text-muted-foreground">Hidden</span>}</div>
-                <div className="text-right"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground sm:hidden">Line total</span><span className="text-sm font-semibold tabular-nums">{showPrices ? money(line.lineTotal) : `${line.quantity} units`}</span></div>
+                <div className="text-right sm:text-center"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground sm:hidden">Qty</span>{editing ? <Input type="number" min="0" step="0.1" aria-label={`Quantity for ${line.description}`} className="h-8 w-[62px] px-2 text-right text-xs" value={formatQuantity(line.quantity)} onChange={(event) => updateDraftLine(line.id, { quantity: Number(event.target.value) })} /> : <span className="text-sm font-semibold tabular-nums">{formatQuantity(line.quantity)}</span>}</div>
+                <div className="hidden text-right sm:block"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Unit cost</span>{showPrices ? editing ? <Input type="number" min="0" step="0.01" aria-label={`Unit cost for ${line.description}`} className="h-8 text-right text-xs tabular-nums" value={line.unitCost} onChange={(event) => updateDraftLine(line.id, { unitCost: Number(event.target.value) })} /> : <span className={`text-sm font-medium tabular-nums ${Math.abs(delta) > data.threshold ? delta > 0 ? "text-destructive" : "text-success" : ""}`}>{money(line.unitCost)}{product && Math.abs(delta) > data.threshold && <span className="ml-1 text-[10px]">{delta > 0 ? "+" : ""}{delta.toFixed(2)}%</span>}</span> : <span className="text-sm text-muted-foreground">Hidden</span>}</div>
+                <div className="text-right"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground sm:hidden">Line total</span><span className="text-sm font-semibold tabular-nums">{showPrices ? money(line.lineTotal) : `${formatQuantity(line.quantity)} units`}</span></div>
               </div>;
             })}
           </div>

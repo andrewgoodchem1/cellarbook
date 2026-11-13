@@ -51,3 +51,8 @@ export function downloadCsv(filename: string, rows: Array<Array<string | number>
   anchor.click();
   URL.revokeObjectURL(url);
 }
+
+/** Presentation only: leave whole counts whole and display fractional values to two places. */
+export function formatQuantity(value: number): string {
+  return new Intl.NumberFormat("en-GB", { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 }).format(value);
+}

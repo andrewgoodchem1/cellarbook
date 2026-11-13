@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import ProductPicker from "@/components/cellar-book/ProductPicker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { productServesSites } from "@/lib/cellar-site-stock";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { productLabel, type CellarDocument, type DocumentLine, type DocumentType, type Site, type Supplier, type UploadReviewDraft } from "@/lib/cellar-data";
 import { money } from "@/lib/cellar-utils";
@@ -152,7 +153,8 @@ function ReviewEditor({ draft, products, sites, suppliers, priceVisible, role, a
 }
 
 export default function DocumentReviewView() {
-  const { data, role, reviewDrafts, ready, canDo, updateReviewDraft, saveReviewDraft, allowedSiteIds } = useCellarBook();
+  const { data, siteId, role, reviewDrafts: allReviewDrafts, ready, canDo, updateReviewDraft, saveReviewDraft, allowedSiteIds } = useCellarBook();
+  const reviewDrafts = allReviewDrafts.filter((draft) => siteId === "group" || draft.document.siteId === siteId);
   const sites = data.sites;
   const suppliers = data.suppliers;
   const siteName = (id: string) => data.sites.find((site) => site.id === id)?.name ?? "Unknown pub";
@@ -239,7 +241,7 @@ export default function DocumentReviewView() {
         <div className="min-w-0 space-y-4">
           {isPosted && <p className="rounded-sm border border-success/25 bg-success/5 px-3 py-2 text-xs leading-5 text-success">This document has already been posted. Its details are locked to protect the stock record.</p>}
           {hasUnmatched && !isPosted && <p className="rounded-sm border border-warning/30 bg-warning/5 px-3 py-2 text-xs leading-5 text-warning">At least one line is unmatched. Match every line to a catalogue product before stock can be posted; you can still save this draft.</p>}
-          <ReviewEditor key={activeDraft.id} draft={activeDraft} products={data.products} sites={sites} suppliers={suppliers} priceVisible={priceVisible} role={role} allowedSiteIds={allowedSiteIds} readOnly={isPosted} onChange={updateDraft} />
+          <ReviewEditor key={activeDraft.id} draft={activeDraft} products={data.products.filter((product) => productServesSites(product, data.suppliers, [activeDraft.document.siteId]) || activeDraft.document.lines.some((line) => line.productId === product.id))} sites={sites} suppliers={suppliers.filter((supplier) => supplier.sites.includes(activeDraft.document.siteId) || supplier.id === activeDraft.document.supplierId)} priceVisible={priceVisible} role={role} allowedSiteIds={allowedSiteIds} readOnly={isPosted} onChange={updateDraft} />
 
           <section className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-3 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:-mx-8 lg:px-8"><div className="min-w-0"><p className="text-xs font-semibold">{reviewDrafts.length > 1 ? `${reviewDrafts.length} files kept in this queue` : "Ready for your decision"}</p><p className="mt-0.5 truncate text-[10px] text-muted-foreground">{document.type === "Invoice" ? "Invoices record supplier costs but don’t change stock quantities." : "Only matched product lines update on-hand quantities."}</p></div><div className="flex flex-wrap items-center justify-end gap-2"><Button type="button" variant="outline" disabled={saveDisabled} onClick={() => completeCurrent(false)}>Save as draft</Button><Button type="button" disabled={!canApprove} title={approvalBlockedReason} onClick={() => setConfirmApprove(true)}>Approve &amp; post to stock <ArrowRight size={14} /></Button></div></section>
           {!canDo("approve") && <p className="text-right text-[10px] text-muted-foreground">Your current role can review and save this document, but can’t approve or post stock movements.</p>}

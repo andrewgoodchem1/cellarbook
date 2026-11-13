@@ -29,6 +29,7 @@ export interface CellarPayload {
 
 export interface CellarSnapshot extends CellarPayload {
   groupId: string;
+  selectedSiteId?: string;
   revision: number;
   groupName: string;
   role: Role;
@@ -277,9 +278,15 @@ export async function readCellarSnapshot(member: CellarMembershipRecord, userId:
   ]);
   const basePayload = normaliseCellarPayload(rows[0]?.payload);
   const scoped = scopeCellarPayload(basePayload, member, roster);
+  let selectedSiteId = member.role === "Group Admin" ? "group" : scoped.allowedSiteIds[0] ?? "group";
+  try {
+    const preference = JSON.parse((await cookies()).get("cellarbook-pub")?.value ?? "null");
+    if (preference?.userId === userId && preference?.groupId === member.groupId && (scoped.allowedSiteIds.includes(preference.siteId) || (member.role === "Group Admin" && preference.siteId === "group"))) selectedSiteId = preference.siteId;
+  } catch { /* Invalid cookie is a discarded preference, never authorisation. */ }
   return {
     ...scoped.payload,
     groupId: member.groupId,
+    selectedSiteId,
     revision: rows[0]?.revision ?? 0,
     groupName: member.groupName,
     role: member.role,

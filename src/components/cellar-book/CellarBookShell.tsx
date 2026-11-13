@@ -94,7 +94,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const filteredDocs = search.trim().length > 1
     ? data.documents.filter((document) => {
       const supplierName = data.suppliers.find((supplier) => supplier.id === document.supplierId)?.name ?? "";
-      return `${document.number} ${supplierName} ${document.type}`.toLowerCase().includes(search.toLowerCase());
+      return (siteId === "group" || document.siteId === siteId) && `${document.number} ${supplierName} ${document.type}`.toLowerCase().includes(search.toLowerCase());
     }).slice(0, 4)
     : [];
 
@@ -109,6 +109,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
       setSiteId(visibleSiteIds[0] ?? "");
       return;
     }
+    if (saveStatus !== "saved") { toast.error("Wait for Saved before changing pub."); return; }
+    if (value !== siteId && !window.confirm("Change pub? Open form fields will reset. Save or copy anything you still need before continuing.")) return;
     setSiteId(value);
   };
 
@@ -227,7 +229,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           <div className="hidden min-w-0 sm:block"><p className="max-w-[150px] truncate text-xs font-semibold">{memberName}</p><p className="max-w-[150px] truncate text-[10px] text-muted-foreground">{role} · {memberEmail}</p></div>
           <Button variant="outline" size="icon" className="shrink-0 sm:hidden" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /></Button>
         </header>
-        <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">{children}</main>
+        <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8"><div key={siteId}>{children}</div></main>
         {isPricesHidden && <div className="fixed right-4 bottom-4 z-10 hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium shadow-sm sm:flex"><ShieldCheck size={14} className="text-primary" /> Quantities-only view</div>}
       </div>
     </div>

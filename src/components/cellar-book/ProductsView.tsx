@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import { useMemo, useState } from "react";
 import { Archive, ArchiveRestore, ClipboardPaste, Copy, Download, PackagePlus, Pencil, Plus, Search } from "lucide-react";
 import Link from "next/link";
@@ -62,14 +64,16 @@ export default function ProductsView() {
   const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
   const canEdit = canDo("manage-products");
-  const activeSiteIds = useMemo(() => pubFilter === "all"
+  const activeSiteIds = useMemo(() => siteId !== "group"
+    ? allowedSiteIds.includes(siteId) ? [siteId] : []
+    : pubFilter === "all"
     ? allowedSiteIds
     : allowedSiteIds.includes(pubFilter)
       ? [pubFilter]
       : siteId === "group" ? allowedSiteIds : [siteId], [allowedSiteIds, pubFilter, siteId]);
   // Page filtering is not an edit permission. The form uses the same eligible
-  // suppliers for its dropdown and validation, across all authorised pubs.
-  const suppliers = useMemo(() => data.suppliers.filter((supplier) => !supplier.archived && (role === "Group Admin" || supplier.sites.some((id) => allowedSiteIds.includes(id)))), [data.suppliers, allowedSiteIds, role]);
+  // suppliers for its dropdown and validation, within the selected pub view.
+  const suppliers = useMemo(() => data.suppliers.filter((supplier) => !supplier.archived && ((role === "Group Admin" && siteId === "group") || supplier.sites.some((id) => activeSiteIds.includes(id)))), [data.suppliers, activeSiteIds, role, siteId]);
   const activeProducts = useMemo(() => data.products.filter((product) => {
     if (product.archived) return false;
     if (product.recipeId) return true;
@@ -88,7 +92,7 @@ export default function ProductsView() {
     category: product.category,
     pack: product.pack,
     unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit,
-    caseSize: String(product.bottlesPerCase ?? (usesContainerDetails(product.category, product.unit) ? inferCaseSize(product.pack) : undefined) ?? ""),
+    caseSize: String(product.bottlesPerCase ?? inferCaseSize(product.pack) ?? product.pack.match(/^(\d+)\s*[×x]/i)?.[1] ?? ""),
     containerMl: String(product.containerMl ?? (usesContainerDetails(product.category, product.unit) ? inferContainerMl(product.pack) : undefined) ?? ""),
     postMixWaterParts: product.postMixWaterParts === undefined ? "" : String(product.postMixWaterParts),
     par: String(product.par),
@@ -157,6 +161,7 @@ export default function ProductsView() {
     const tracksLiquidVolume = usesContainerDetails(form.category, form.unit);
     const isPostMix = form.category === "Soft Drinks" && form.unit === "litre";
     const invalidContainer = tracksLiquidVolume && (!Number.isFinite(Number(form.containerMl)) || Number(form.containerMl) <= 0);
+    if (!tracksLiquidVolume && form.unit === "case" && (!Number.isInteger(Number(form.caseSize)) || Number(form.caseSize) < 1)) { toast.error("Enter the number of individual items per case"); return; }
     const packaging = tracksLiquidVolume ? containerPackaging(form.unit, form.containerMl, form.caseSize) : null;
     if (packaging && "error" in packaging) {
       toast.error("Check packaging", { description: packaging.error });
@@ -176,7 +181,7 @@ export default function ProductsView() {
     void _containerMl;
     const flavour = form.flavour.trim() || undefined;
     const parBySite = Object.fromEntries(Object.entries(sitePars).flatMap(([id, value]) => value.trim() === "" ? [] : [[id, Number(value)]]));
-    const packDetails = packaging && !("error" in packaging) ? { bottlesPerCase: packaging.bottlesPerCase, containerMl: packaging.containerMl } : {};
+    const packDetails = packaging && !("error" in packaging) ? { bottlesPerCase: packaging.bottlesPerCase, containerMl: packaging.containerMl } : form.unit === "case" ? { bottlesPerCase: Number(form.caseSize) } : { bottlesPerCase: undefined };
     const mixDetails = isPostMix && postMixWaterParts.trim() !== ""
       ? { postMixWaterParts: Number(postMixWaterParts) }
       : { postMixWaterParts: undefined };
@@ -296,7 +301,7 @@ export default function ProductsView() {
                   {canEdit && !product.recipeId && <div className="flex shrink-0 flex-wrap items-center gap-1"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button>{product.category === "Draught" && <Button variant="outline" size="sm" className="h-7 px-2 text-xs" aria-label={`Add another size of ${productLabel(product)}`} onClick={() => openSize(product)}>Add size</Button>}<Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button></div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {!product.recipeId && activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.stock[id] ?? 0}</strong><span> / {parForSite(product, id)} par</span></span>)}
+                  {!product.recipeId && activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{formatQuantity(product.stock[id] ?? 0)}</strong><span> / {formatQuantity(parForSite(product, id))} par</span></span>)}
                   {product.recipeId && <span className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">Available in wastage records · edited with its recipe</span>}
                   {showPrices && <span className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">{product.postMixWaterParts ? `${money(product.cost / postMixDilutionFactor(product))} / L poured` : `${money(product.cost)} / ${productUnitLabel(product)}`}</span>}
                 </div>
@@ -381,6 +386,7 @@ export default function ProductsView() {
                 <Input id="product-unit" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} placeholder="case, keg, bottle…" />
               )}
             </div>
+            {!usesContainerDetails(form.category, form.unit) && form.unit === "case" && <div className="space-y-1.5"><Label htmlFor="product-item-case-size">Individual items per case</Label><Input id="product-item-case-size" type="number" min="1" step="1" value={form.caseSize} onChange={(event) => setForm({ ...form, caseSize: event.target.value })} placeholder="e.g. 48" /><p className="text-xs text-muted-foreground">Needed to record one item of wastage without deducting a whole case.</p></div>}
             {usesContainerDetails(form.category, form.unit) && <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2"><div className="space-y-1.5"><Label htmlFor="product-container-volume">Bottle / container volume (ml)</Label><Input id="product-container-volume" type="number" min="1" step="1" value={form.containerMl} onChange={(event) => setForm({ ...form, containerMl: event.target.value })} placeholder="e.g. 330" /><p className="text-xs leading-5 text-muted-foreground">Volume of one bottle or container.</p></div>{form.unit === "case" && <div className="space-y-1.5"><Label htmlFor="product-case-size">Case size · number of containers</Label><Input id="product-case-size" type="number" min="1" step="1" inputMode="numeric" value={form.caseSize} onChange={(event) => setForm((current) => ({ ...current, caseSize: event.target.value }))} placeholder="e.g. 6, 12 or 24" /><p className="text-xs leading-5 text-muted-foreground">Enter containers in one case, then the ml of each container.</p></div>}</div>}
             {form.category === "Soft Drinks" && form.unit === "litre" && <div className="space-y-2 rounded-sm border border-border bg-muted/25 p-3 sm:col-span-2"><div className="space-y-1.5"><Label htmlFor="product-postmix-ratio">Water parts per 1 part syrup</Label><Input id="product-postmix-ratio" type="number" min="0.1" step="0.1" value={form.postMixWaterParts} onChange={(event) => setForm({ ...form, postMixWaterParts: event.target.value })} placeholder="e.g. 5" /><p className="text-xs leading-5 text-muted-foreground">Enter 5 for a 1:5 syrup-to-water mix. One litre of syrup then makes 6 litres poured.</p></div>{Number(form.postMixWaterParts) > 0 && Number(form.cost) >= 0 && <p className="text-sm font-medium text-primary">Poured drink cost · {money(Number(form.cost) / (1 + Number(form.postMixWaterParts)))} per litre</p>}</div>}
             <div className="space-y-1.5"><Label htmlFor="product-par">Default par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>

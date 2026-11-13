@@ -21,7 +21,7 @@ function toggleSite(current: string[], siteId: string, checked: boolean): string
 }
 
 export default function TeamView() {
-  const { data, groupId, role: activeRole, canDo, memberId, inviteUser, refreshTeam, updateUserRole, removeUser } = useCellarBook();
+  const { data, siteId, groupId, role: activeRole, canDo, memberId, inviteUser, refreshTeam, updateUserRole, removeUser } = useCellarBook();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
   const [removalTarget, setRemovalTarget] = useState<TeamMember | null>(null);
@@ -33,11 +33,11 @@ export default function TeamView() {
   const [editRole, setEditRole] = useState<Role>("Bar Supervisor");
   const [editSites, setEditSites] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const sites = data.sites;
+  const sites = data.sites.filter((site) => siteId === "group" || site.id === siteId);
   const canViewTeam = canDo("view-team");
   const canManage = canDo("manage-users");
   const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unassigned pub";
-  const staff = useMemo(() => [...data.users].sort((left, right) => left.name.localeCompare(right.name)), [data.users]);
+  const staff = useMemo(() => data.users.filter((person) => siteId === "group" || person.sites.includes(siteId)).sort((left, right) => left.name.localeCompare(right.name)), [data.users, siteId]);
 
   if (!canViewTeam) return <section className="mx-auto grid min-h-[54vh] max-w-lg place-items-center rounded-md border border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-muted text-muted-foreground"><LockKeyhole size={20} /></span><h2 className="mt-4 font-heading text-2xl">Team directory is private</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">Your role can’t view other staff accounts. Ask a Group Admin if you need different access.</p></div></section>;
 

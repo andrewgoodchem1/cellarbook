@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CheckCircle2, PackagePlus, Pencil, Plus, Save, Trash2 } from "lucide-react";
@@ -9,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import ProductCategorySelectOptions, { getProductCategorySelectItems } from "@/components/cellar-book/ProductCategorySelectOptions";
+import { productServesSites } from "@/lib/cellar-site-stock";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { cocktailPremixYieldMl, productLabel, recipeIngredientCost, stockUnitVolumeMl, type CocktailRecipe, type RecipeIngredient } from "@/lib/cellar-data";
 import { money, siteName } from "@/lib/cellar-utils";
@@ -25,7 +28,7 @@ function blankIngredient(key: string): IngredientDraft {
 }
 
 function formatMl(value: number) {
-  return new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(value);
+  return formatQuantity(value);
 }
 
 function dateLabel(value: string) {
@@ -65,8 +68,8 @@ export default function CocktailRecipesView() {
   const canRecord = canDo("record-wastage");
   const recipes = data.cocktailRecipes ?? [];
   const measuredProducts = useMemo(
-    () => data.products.filter((product) => !product.archived && !product.recipeId && stockUnitVolumeMl(product) !== undefined),
-    [data.products],
+    () => data.products.filter((product) => !product.archived && !product.recipeId && productServesSites(product, data.suppliers, siteId === "group" ? allowedSiteIds : [siteId]) && stockUnitVolumeMl(product) !== undefined),
+    [data.products, data.suppliers, siteId, allowedSiteIds],
   );
   const premixYield = cocktailPremixYieldMl({ premixIngredients: premixLines.map((line) => ({ productId: line.productId, quantityMl: Number(line.quantityMl) || 0 })) }, data.products);
   const serveVolume = Number(measureMl) + serveLines.reduce((total, line) => total + (Number(line.quantityMl) || 0), 0);

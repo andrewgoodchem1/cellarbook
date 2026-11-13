@@ -1,5 +1,6 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 
@@ -18,6 +19,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
+import { productServesSites, wastageRecordStockQuantity } from "@/lib/cellar-site-stock";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { siteUrl } from "@/lib/site";
 import {
@@ -191,6 +193,7 @@ async function assertWorkspaceChanges(
     for (const document of nextDocs) {
       const previous = currentById.get(document.id);
       if (!previous) {
+        if (!nextData.suppliers.some((supplier) => supplier.id === document.supplierId && !supplier.archived && supplier.sites.includes(document.siteId))) fail("Choose a supplier assigned to the document’s pub.");
         const existingReview = stored.reviewDrafts.some((draft) => draft.document.id === document.id && draft.document.siteId === document.siteId && draft.document.type === document.type);
         const canReview = existingReview && (can(member.role, "edit", overrides) || can(member.role, "approve", overrides));
         if (!canUpload(member.role, document.type, overrides) && !canReview) fail("Your role can’t add this paperwork.");
@@ -225,6 +228,11 @@ async function assertWorkspaceChanges(
 
   const currentTransfers = stored.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
   const nextTransfers = incoming.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
+  const oldTransferIds = new Set(stored.data.transfers.map((record) => record.id));
+  for (const transfer of nextTransfers.filter((record) => !oldTransferIds.has(record.id))) {
+    const product = nextData.products.find((item) => item.id === transfer.productId);
+    if (!product || !productServesSites(product, nextData.suppliers, [transfer.fromSiteId]) || !productServesSites(product, nextData.suppliers, [transfer.toSiteId])) fail("Connect the product’s supplier to both pubs before recording this transfer.");
+  }
   if (!same(currentTransfers, nextTransfers)) {
     if (!can(member.role, "transfer-stock", overrides)) fail("Your role can’t transfer stock.");
     nextData.transfers = mergeScoped(stored.data.transfers, nextTransfers, (record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
@@ -247,6 +255,11 @@ async function assertWorkspaceChanges(
   const nextWastage = incoming.operations.wastage.filter((record) => inScope(record.siteId));
   const currentCleaning = stored.operations.cleaning.filter((record) => inScope(record.siteId));
   const nextCleaning = incoming.operations.cleaning.filter((record) => inScope(record.siteId));
+  const oldWastageIds = new Set(stored.operations.wastage.map((record) => record.id));
+  for (const record of nextWastage.filter((item) => !oldWastageIds.has(item.id))) {
+    const product = nextData.products.find((item) => item.id === record.productId && !item.archived);
+    if (!product || !productServesSites(product, nextData.suppliers, [record.siteId]) || wastageRecordStockQuantity(product, record) === null) fail("Wastage needs an eligible product/supplier for this pub and valid container/case details.");
+  }
   if (!same(currentWastage, nextWastage) || !same(currentCleaning, nextCleaning)) {
     if (!can(member.role, "record-wastage", overrides)) fail("Your role can’t record wastage or line cleaning.");
   }
@@ -279,6 +292,17 @@ async function assertWorkspaceChanges(
 function isVerifiedPlatformOwner(currentUser: { email: string; emailVerified: boolean }): boolean {
   const ownerEmail = process.env.CELLARBOOK_OWNER_EMAIL?.trim().toLowerCase();
   return Boolean(ownerEmail && currentUser.emailVerified && currentUser.email.trim().toLowerCase() === ownerEmail);
+}
+
+export async function rememberCellarPub(groupId: string, siteId: string) {
+  const currentUser = await requireUser();
+  if (!groupId || !siteId) fail("Choose an organisation and pub.");
+  const member = await getCellarMembership(currentUser.id, groupId);
+  if (!member) fail("Your staff access is no longer active.");
+  const snapshot = await readCellarSnapshot(member, currentUser.id);
+  if (!snapshot.allowedSiteIds.includes(siteId) && !(siteId === "group" && member.role === "Group Admin")) fail("This pub is outside your assigned sites.");
+  (await cookies()).set("cellarbook-pub", JSON.stringify({ userId: currentUser.id, groupId, siteId }), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 30 });
+  return { siteId };
 }
 
 export async function switchCellarOrganisation(groupId: string) {
