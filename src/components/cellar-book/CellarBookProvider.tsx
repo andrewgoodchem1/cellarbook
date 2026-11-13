@@ -127,7 +127,11 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   const [lastSupplierId, setLastSupplierState] = useState(snapshot.data.suppliers[0]?.id ?? "");
   const [rolePermissionOverrides, setRolePermissionOverrides] = useState<RolePermissionOverrides>(snapshot.rolePermissionOverrides);
   const role = snapshot.role;
-  const allowedSiteIds = snapshot.allowedSiteIds;
+  // Admins can use every current pub, including ones added since the page loaded.
+  // Staff access must still come from the server's membership assignments.
+  const allowedSiteIds = useMemo(() => role === "Group Admin"
+    ? data.sites.map((site) => site.id)
+    : snapshot.allowedSiteIds, [role, data.sites, snapshot.allowedSiteIds]);
   const memberName = snapshot.memberName;
   const memberEmail = snapshot.memberEmail;
   const memberId = snapshot.memberId;
