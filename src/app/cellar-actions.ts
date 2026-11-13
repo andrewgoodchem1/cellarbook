@@ -18,6 +18,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
+import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { siteUrl } from "@/lib/site";
 import {
   emptyCellarPayload,
@@ -209,6 +210,13 @@ async function assertWorkspaceChanges(
 
   const currentCounts = stored.data.counts.filter((count) => inScope(count.siteId));
   const nextCounts = incoming.data.counts.filter((count) => inScope(count.siteId));
+  const existingCountIds = new Set(stored.data.counts.map((count) => count.id));
+  for (const count of nextCounts.filter((item) => !existingCountIds.has(item.id))) {
+    const eligible = new Set(productsForSiteCount(nextData.products, nextData.suppliers, count.siteId).map((product) => product.id));
+    if (!nextData.sites.some((site) => site.id === count.siteId) || [...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !eligible.has(id))) {
+      fail("New stock takes can only include products from active suppliers assigned to that pub. Refresh supplier assignments before starting a new count.");
+    }
+  }
   if (!same(currentCounts, nextCounts)) {
     if (!can(member.role, "stock-take", overrides)) fail("Your role can’t record stock takes.");
     nextData.counts = mergeScoped(stored.data.counts, nextCounts, (count) => inScope(count.siteId));
