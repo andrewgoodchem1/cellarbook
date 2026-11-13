@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Product packaging forms now count new spirits each, require ml per container, and request a positive whole-number case size only for case-counted packaged drinks. Each-counted items no longer fail for missing case size; non-standard case sizes are supported. Existing case stock units are preserved; copying a spirit case to each resets cost/par for review instead of treating a case price as one bottle. Bulk rows with explicit spirit case units require correction.
 Delegated manager access now has explicit Manage products and Open Settings permissions. Manage staff follows current saved overrides with anti-escalation/site safeguards, rather than being fixed admin-only. Product management requires visible prices, affects shared catalogue details but preserves other-pub balances, and supports suppliers serving assigned pubs. Only Group Admins edit permission rules; this proposed change is not live until deployed.
 The proposed role-access revision explains defaults and effective permissions, fixes edit-only paperwork saves and transfer-only stock persistence, keeps staff/catalogue/recipe administration explicitly admin-only, and refreshes staff membership IDs before editing assignments. Approval is required even for newly created Approved documents. Live role-flow browser verification remains blocked by missing isolated Preview configuration.
 <!-- Kept current by the Build agent after each build -->

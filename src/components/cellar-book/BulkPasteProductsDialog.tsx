@@ -125,19 +125,20 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
       if (!suppliers.some((supplier) => supplier.id === supplierId && !supplier.archived)) return { ...row, issue: "Choose an active supplier." };
       if (!Number.isFinite(par) || par < 0) return { ...row, issue: "Par must be zero or more." };
       if (!Number.isFinite(cost) || cost < 0) return { ...row, issue: "Cost must be zero or more." };
-      const unit = row.unit.trim() || "each";
+      if (category === "Spirits" && row.unit.trim() === "case") return { ...row, issue: "Spirits are counted each. Change Unit to each and enter the cost/par per bottle, not per case." };
+      const unit = category === "Spirits" ? "each" : row.unit.trim() || "each";
       const tracksLiquidVolume = bottleCountCategories.includes(category) || (category === "Soft Drinks" && unit !== "litre");
       const containerMl = tracksLiquidVolume ? Number(row.containerMl) || inferContainerMl(row.pack) : undefined;
-      const bottlesPerCase = tracksLiquidVolume ? Number(row.containersPerCase) || inferCaseSize(row.pack) : undefined;
+      const bottlesPerCase = tracksLiquidVolume && unit === "case" ? Number(row.containersPerCase) || inferCaseSize(row.pack) : undefined;
       if (!tracksLiquidVolume && !row.pack.trim()) return { ...row, issue: "Add a pack or format." };
       if (tracksLiquidVolume && (!containerMl || !Number.isInteger(containerMl) || containerMl <= 0)) return { ...row, issue: "Add a valid bottle or container volume in ml, or use a legacy Pack column." };
-      if (tracksLiquidVolume && (!bottlesPerCase || ![6, 12, 15, 24].includes(bottlesPerCase))) return { ...row, issue: "Containers per case must be 6, 12, 15 or 24." };
+      if (tracksLiquidVolume && unit === "case" && (!bottlesPerCase || !Number.isInteger(bottlesPerCase) || bottlesPerCase < 1)) return { ...row, issue: "Enter a whole number of containers per case." };
       const product: Product = {
         id: "",
         name: row.name.trim(),
         flavour: row.flavour.trim() || undefined,
         category,
-        pack: tracksLiquidVolume ? `${bottlesPerCase} × ${containerMl}ml` : row.pack.trim(),
+        pack: tracksLiquidVolume ? unit === "case" ? `${bottlesPerCase} × ${containerMl}ml` : `${containerMl}ml each` : row.pack.trim(),
         unit,
         bottlesPerCase,
         containerMl,
@@ -196,7 +197,7 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
     setDefaultPack(nextDefaults.pack);
     setDefaultContainerMl(nextDefaults.containerMl);
     setDefaultContainersPerCase(nextDefaults.containersPerCase);
-    setDefaultUnit(nextDefaults.unit);
+    setDefaultUnit(nextCategory === "Spirits" ? "each" : nextDefaults.unit);
   };
 
   return (
@@ -229,10 +230,10 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
             </div>
             {defaultUsesContainers && <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5"><Label htmlFor="bulk-product-container-volume">Default container volume (ml)</Label><Input id="bulk-product-container-volume" type="number" min="1" step="1" value={defaultContainerMl} onChange={(event) => setDefaultContainerMl(event.target.value)} placeholder="e.g. 330" /></div>
-              <div className="space-y-1.5"><Label htmlFor="bulk-product-case-quantity">Default containers per case</Label><Select value={defaultContainersPerCase || "unset"} onValueChange={(value) => value && setDefaultContainersPerCase(value === "unset" ? "" : value)}><SelectTrigger id="bulk-product-case-quantity" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unset">Choose containers</SelectItem>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>{size} containers</SelectItem>)}</SelectContent></Select></div>
+              {defaultUnit === "case" && <div className="space-y-1.5"><Label htmlFor="bulk-product-case-quantity">Default containers per case</Label><Input id="bulk-product-case-quantity" type="number" min="1" step="1" value={defaultContainersPerCase} onChange={(event) => setDefaultContainersPerCase(event.target.value)} placeholder="e.g. 6, 12 or 24" /></div>}
             </div>}
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5"><Label htmlFor="bulk-product-unit">Count unit</Label><Input id="bulk-product-unit" value={defaultUnit} onChange={(event) => setDefaultUnit(event.target.value)} placeholder="case, keg, each" /></div>
+              <div className="space-y-1.5"><Label htmlFor="bulk-product-unit">Count unit</Label><Select value={defaultCategory === "Spirits" ? "each" : defaultUnit} onValueChange={(value) => value && setDefaultUnit(value)}><SelectTrigger id="bulk-product-unit" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="each">Each</SelectItem>{defaultCategory !== "Spirits" && <><SelectItem value="case">Case</SelectItem><SelectItem value="keg">Keg</SelectItem><SelectItem value="cask">Cask</SelectItem><SelectItem value="litre">Litre</SelectItem></>}</SelectContent></Select></div>
               <div className="space-y-1.5"><Label htmlFor="bulk-product-par">Default par</Label><Input id="bulk-product-par" type="number" min="0" value={defaultPar} onChange={(event) => setDefaultPar(event.target.value)} /></div>
             </div>
             {showPrices && <div className="space-y-1.5"><Label htmlFor="bulk-product-cost">Default cost (£)</Label><Input id="bulk-product-cost" type="number" min="0" step="0.01" value={defaultCost} onChange={(event) => setDefaultCost(event.target.value)} /></div>}
