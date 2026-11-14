@@ -18,7 +18,7 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
 import { downloadWastageReportPdf } from "@/lib/cellar-wastage-report";
 import { downloadCellarCleaningReportPdf } from "@/lib/cellar-cleaning-report";
-import { productLabel, productUnitLabel, type Product } from "@/lib/cellar-data";
+import { inferContainerMl, productLabel, productUnitLabel, type Product } from "@/lib/cellar-data";
 import type { CleaningRecord, WastageRecord } from "@/lib/cellar-operations";
 import { toast } from "sonner";
 
@@ -58,7 +58,6 @@ function emptyCleaningForm(siteId: string, today: string, time: string) {
 }
 
 const MILLILITRES_PER_PINT = 568;
-const MILLILITRES_PER_SPIRIT_BOTTLE = 700;
 
 function productPackVolumeMl(product: Product) {
   const match = product.pack.match(/(\d+(?:\.\d+)?)\s*(ml|cl|l|litres?|liters?|gallons?)\b/i);
@@ -117,29 +116,21 @@ function groupCleaningRecords(records: CleaningRecord[]): CleaningGroup[] {
   return [...groups.values()];
 }
 
-function greatestCommonDivisor(left: number, right: number): number {
-  return right === 0 ? left : greatestCommonDivisor(right, left % right);
+function spiritBottleEquivalent(millilitres: number, bottleMl = 700) {
+  const bottles = millilitres / bottleMl;
+  return `${bottles.toFixed(2)} ${bottles === 1 ? "bottle" : "bottles"}`;
 }
 
-function spiritBottleEquivalent(millilitres: number) {
-  const wholeBottles = Math.floor(millilitres / MILLILITRES_PER_SPIRIT_BOTTLE);
-  const remainder = millilitres % MILLILITRES_PER_SPIRIT_BOTTLE;
-  if (!remainder) return `${wholeBottles} ${wholeBottles === 1 ? "bottle" : "bottles"}`;
-  const divisor = greatestCommonDivisor(remainder, MILLILITRES_PER_SPIRIT_BOTTLE);
-  const fraction = `${remainder / divisor}/${MILLILITRES_PER_SPIRIT_BOTTLE / divisor}`;
-  return wholeBottles ? `${wholeBottles} ${fraction} bottles` : `${fraction} bottle`;
-}
-
-function volumeEquivalent(category: Product["category"], millilitres: number) {
+function volumeEquivalent(category: Product["category"], millilitres: number, bottleMl = 700) {
   if (category === "Draught") return `${(millilitres / UK_PINT_ML).toFixed(2)} UK pints`;
-  if (category === "Spirits") return spiritBottleEquivalent(millilitres);
+  if (category === "Spirits") return spiritBottleEquivalent(millilitres, bottleMl);
   return "";
 }
 
 function wastageQuantityLabel(quantity: number, unit: string, product: Product | undefined) {
   if (product?.category === "Soft Drinks") return `${compactNumber(quantity, 2)} ${unit === "each" ? "bottles/cans" : unit === "ml poured" ? "ml finished drink" : unit === "ml" && product.unit === "litre" ? "ml of syrup" : unit}`;
   if (unit === "ml" && product && product.category !== "Cocktail mixes") {
-    return `${compactNumber(quantity)} ml · ${volumeEquivalent(product.category, quantity)}`;
+    return `${compactNumber(quantity)} ml · ${volumeEquivalent(product.category, quantity, product.containerMl ?? inferContainerMl(product.pack) ?? 700)}`;
   }
   return `${compactNumber(quantity, 2)} ${unit}`;
 }
@@ -580,7 +571,7 @@ export default function WastageView() {
                   const volumePreview = product?.category === "Draught" && previewMl !== null
                     ? `${compactNumber(previewMl)} ml · ${volumeEquivalent("Draught", previewMl)}`
                     : product && measuredByVolume && quantity > 0
-                    ? product.category === "Soft Drinks" ? `${compactNumber(Math.round(quantity))} ml${product.unit === "litre" ? " finished drink" : ""}` : `${compactNumber(Math.round(quantity))} ml · ${volumeEquivalent(product.category, Math.round(quantity))}`
+                    ? product.category === "Soft Drinks" ? `${compactNumber(Math.round(quantity))} ml${product.unit === "litre" ? " finished drink" : ""}` : `${compactNumber(Math.round(quantity))} ml · ${volumeEquivalent(product.category, Math.round(quantity), product.containerMl ?? inferContainerMl(product.pack) ?? 700)}`
                     : "";
                   return (
                     <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">

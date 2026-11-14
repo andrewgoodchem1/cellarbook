@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Spirit bottle equivalents in wastage labels/reports now use two-decimal bottles rather than fractions (25ml of 700ml = 0.04 bottles). Uses saved container ml or inferred pack volume, with legacy 700ml fallback. Record quantities/costs unchanged; report/PDF/CSV labels share the formatter.
 In-progress stocktake quantity, full-case and loose-container inputs display zero values as blank. Clearing a field still saves numeric zero; non-zero entries and completed reports retain their values. No stored quantities, expected stock or counting calculations changed.
 New post-mix wastage is ml of finished drink after dilution, uses a required saved positive water:syrup ratio for cost, and records the ratio with a distinct ml poured unit. Earlier ml syrup records are not reinterpreted. Example 1:5 syrup:water: 600ml poured uses 100ml syrup. Record-only current-main wastage remains unchanged.
 Draught wastage supports ml or fractional UK pints (568.26125ml), normalising new pint entries to ml for unchanged costing/report records. Unit changes clear quantity; historical ml/stock and existing cleaning conversion stay unchanged. Current-main wastage remains record-only.
