@@ -134,7 +134,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             <Icon size={17} strokeWidth={1.7} />
             <span className="min-w-0 flex-1 truncate">{label}</span>
             {locked && <ShieldCheck size={14} aria-hidden="true" />}
-            {label === "Document inbox" && pendingCount > 0 && <span className="rounded-sm bg-[var(--brass)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--green-950)]">{formatQuantity(pendingCount)}</span>}
+            {label === "Document inbox" && pendingCount > 0 && <span className="rounded-sm bg-sidebar-primary px-1.5 py-0.5 text-[10px] font-semibold text-sidebar-primary-foreground">{formatQuantity(pendingCount)}</span>}
           </Link>
         );
       })}
@@ -160,24 +160,24 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           <span className="flex size-9 items-center justify-center rounded-full bg-sidebar-primary text-sidebar-primary-foreground"><Beer size={18} strokeWidth={1.8} /></span>
           <div className="min-w-0">
             <p className="font-heading text-[22px] leading-none tracking-tight">CellarBook</p>
-            <p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-sidebar-foreground/50">{groupName}</p>
+            <p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-sidebar-foreground/80">{groupName}</p>
           </div>
         </div>
         <div className="px-3 pt-4">
-          <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/45">Your site</p>
+          <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Your site</p>
           {siteSelector}
         </div>
         <div className="mt-5 px-3">
-          <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/45">Workspace</p>
+          <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Workspace</p>
           {renderNav()}
         </div>
         <div className="mt-auto space-y-4 p-4">
-          <div className="rounded-md border border-sidebar-border bg-white/[0.04] p-3">
+          <div className="rounded-md border border-sidebar-border bg-sidebar-accent/50 p-3">
             <div className="flex items-center gap-2 text-xs font-semibold"><ArrowDownToLine size={14} className="text-[var(--brass)]" /> Stock to review</div>
-            <p className="mt-1 text-xs leading-5 text-sidebar-foreground/55">{formatQuantity(pendingCount)} documents need a match or approval.</p>
+            <p className="mt-1 text-xs leading-5 text-sidebar-foreground/80">{formatQuantity(pendingCount)} documents need a match or approval.</p>
             <Link href="/inbox" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brass)] hover:underline">Open inbox <ChevronDown size={13} className="-rotate-90" /></Link>
           </div>
-          <div className="flex items-center gap-2 border-t border-sidebar-border pt-3 text-xs text-sidebar-foreground/65"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-[10px] font-semibold text-white">{memberName.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><span className="min-w-0 flex-1 truncate">{memberName}</span><Button variant="ghost" size="icon" className="size-8 text-sidebar-foreground hover:bg-white/10" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={15} /></Button></div>
+          <div className="flex items-center gap-2 border-t border-sidebar-border pt-3 text-xs text-sidebar-foreground/85"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-sidebar-accent text-[10px] font-semibold text-sidebar-foreground">{memberName.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><span className="min-w-0 flex-1 truncate">{memberName}</span><Button variant="ghost" size="icon" className="size-8 text-sidebar-foreground hover:bg-sidebar-accent" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={15} /></Button></div>
         </div>
       </aside>
 
@@ -190,8 +190,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
                 <SheetTitle className="font-heading text-2xl">CellarBook</SheetTitle>
                 <Button variant="ghost" size="icon" aria-label="Close navigation" onClick={() => setMobileOpen(false)}><X size={18} /></Button>
               </div>
-              <div className="px-3 pt-4"><p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/45">Your site</p>{siteSelector}</div>
-              <div className="mt-5 px-3"><p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/45">Workspace</p>{renderNav(true)}</div>
+              <div className="px-3 pt-4"><p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Your site</p>{siteSelector}</div>
+              <div className="mt-5 px-3"><p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Workspace</p>{renderNav(true)}</div>
             </SheetContent>
           </Sheet>
           <div className="min-w-0 flex-1">
