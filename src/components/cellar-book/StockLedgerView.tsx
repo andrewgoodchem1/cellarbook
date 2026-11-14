@@ -1,5 +1,6 @@
 "use client";
 
+import { productSections, productCategoryLabel } from "@/lib/cellar-draught-types";
 import { formatQuantity } from "@/lib/cellar-utils";
 
 import { useEffect, useMemo, useState } from "react";
@@ -38,6 +39,7 @@ export default function StockLedgerView() {
   const filteredProducts = useMemo(() => data.products.filter((product) => {
     return !product.recipeId && (category === "all" || product.category === category) && `${productLabel(product)} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
   }), [data.products, category, query]);
+  const ledgerSections = productSections(filteredProducts);
   const selectedMovements = selectedProduct ? data.documents.flatMap((document) => {
     if (!activeSiteIds.includes(document.siteId) || document.status !== "Approved" || document.type === "Invoice") return [];
     const lines = document.lines.filter((line) => line.productId === selectedProduct.id);
@@ -79,9 +81,9 @@ export default function StockLedgerView() {
     }, 0);
     return { opening, deliveries, credits, transfers, closing, usage: Math.max(0, opening + deliveries - credits + transfers - closing), value: closing * product.cost };
   };
-  const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Product", "Category", "Pack", "Opening", "Deliveries in", "Credits out", "Transfers", "Theoretical usage", "Closing", ...(showPrices ? ["Value"] : [])], ...filteredProducts.map((product) => {
+  const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Product", "Category", "Pack", "Opening", "Deliveries in", "Credits out", "Transfers", "Theoretical usage", "Closing", ...(showPrices ? ["Value"] : [])], ...ledgerSections.flatMap((section) => section.products).map((product) => {
     const row = metrics(product);
-    return [productLabel(product), product.category, product.pack, row.opening, row.deliveries, row.credits, row.transfers, row.usage, row.closing, ...(showPrices ? [row.value.toFixed(2)] : [])];
+    return [productLabel(product), productCategoryLabel(product), product.pack, row.opening, row.deliveries, row.credits, row.transfers, row.usage, row.closing, ...(showPrices ? [row.value.toFixed(2)] : [])];
   })]);
   const recentTransfers = data.transfers.filter((transfer) => activeSiteIds.includes(transfer.fromSiteId) || activeSiteIds.includes(transfer.toSiteId)).slice(0, 8);
 
@@ -103,8 +105,7 @@ export default function StockLedgerView() {
 
         <div className="hidden overflow-x-auto xl:block">
           <Table className="min-w-[1000px] text-xs"><TableHeader><TableRow className="bg-muted/50 hover:bg-muted/50"><TableHead className="px-5 py-3 text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Product</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Opening</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Deliveries in</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Credits out</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Transfers</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Usage</TableHead><TableHead className="px-3 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Closing</TableHead><TableHead className="px-5 py-3 text-right text-[9px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Value</TableHead></TableRow></TableHeader>
-            {categories.filter((item) => category === "all" || item === category).map((group) => {
-              const groupProducts = filteredProducts.filter((product) => product.category === group);
+            {ledgerSections.map(({ label: group, products: groupProducts }) => {
               if (!groupProducts.length) return null;
               return <TableBody key={group}><TableRow className="bg-background/60 hover:bg-background/60"><TableHead colSpan={8} className="px-5 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">{group} <span className="ml-1 font-normal text-muted-foreground">{formatQuantity(groupProducts.length)} products</span></TableHead></TableRow>{groupProducts.map((product) => {
                 const row = metrics(product);
@@ -117,8 +118,7 @@ export default function StockLedgerView() {
         </div>
 
         <div className="divide-y divide-border xl:hidden">
-          {filteredProducts.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No products match your search.</p> : categories.filter((item) => category === "all" || item === category).map((group) => {
-            const items = filteredProducts.filter((product) => product.category === group);
+          {filteredProducts.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No products match your search.</p> : ledgerSections.map(({ label: group, products: items }) => {
             return items.length ? <div key={group}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{group} · {formatQuantity(items.length)}</div>{items.map((product) => {
               const row = metrics(product);
               return <button key={product.id} type="button" onClick={() => setSelectedProduct(product)} className="block w-full min-w-0 p-4 text-left hover:bg-muted/35"><span className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0"><span className="block truncate text-sm font-semibold">{productLabel(product)}{product.archived ? <span className="ml-1 text-[9px] font-normal text-muted-foreground">Removed</span> : null}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{product.pack} · {supplierName(product.supplierId)}</span></span><ChevronRight size={16} className="mt-1 shrink-0 text-muted-foreground" /></span><span className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4"><span className="rounded-sm bg-background px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Opening</span><span className="font-semibold tabular-nums">{formatQuantity(row.opening)}</span></span><span className="rounded-sm bg-success/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Delivered</span><span className="font-semibold tabular-nums text-success">+{formatQuantity(row.deliveries)}</span></span><span className="rounded-sm bg-warning/5 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Credits out</span><span className="font-semibold tabular-nums text-warning">−{formatQuantity(row.credits)}</span></span><span className="rounded-sm bg-accent/45 px-2 py-1.5"><span className="block text-[9px] text-muted-foreground">Transfers</span><span className={`font-semibold tabular-nums ${row.transfers > 0 ? "text-success" : row.transfers < 0 ? "text-warning" : "text-muted-foreground"}`}>{row.transfers > 0 ? "+" : ""}{formatQuantity(row.transfers)}</span></span></span><span className="mt-2 flex items-center justify-between text-xs"><span className="text-muted-foreground">Closing balance <strong className="ml-1 text-foreground">{formatQuantity(row.closing)} {product.unit}</strong></span><strong className="tabular-nums">{showPrices ? money(row.value) : "••••"}</strong></span></button>;

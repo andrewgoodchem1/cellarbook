@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { parForSite, productLabel, productUnitLabel, type Product, type Site, type Supplier } from "@/lib/cellar-data";
-import { productCategoryLabel } from "@/lib/cellar-draught-types";
+import { productSections, productCategoryLabel } from "@/lib/cellar-draught-types";
 import { productSizeGroups } from "@/lib/cellar-product-sizes";
 import { dateLabel, formatQuantity, money } from "@/lib/cellar-utils";
 
@@ -50,8 +50,23 @@ export function createStockPricePdf({ products, sites, suppliers, showPrices }: 
     if (siteIndex) pdf.addPage();
     header(site);
     const eligible = products.filter((product) => !product.archived && !product.recipeId && supplierById.get(product.supplierId)?.sites.includes(site.id));
-    const ordered = productSizeGroups(eligible).flatMap((group) => group.products);
+    const ordered = productSections(eligible).flatMap((section) => productSizeGroups(section.products).flatMap((group) => group.products));
+    let currentCategory = "";
+    const categoryHeading = (label: string, continued = false) => {
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(10);
+      pdf.setFillColor(242, 242, 242);
+      pdf.rect(left, y - 2, right - left, 22, "F");
+      pdf.text(`${label}${continued ? " (continued)" : ""}`, left + 4, y + 10);
+      y += 28;
+    };
     for (const product of ordered) {
+      const category = productCategoryLabel(product);
+      if (category !== currentCategory) {
+        if (y + 80 > bottom) { pdf.addPage(); header(site); }
+        categoryHeading(category);
+        currentCategory = category;
+      }
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(10);
       const columns: string[][] = [
@@ -60,11 +75,11 @@ export function createStockPricePdf({ products, sites, suppliers, showPrices }: 
         pdf.splitTextToSize(supplierById.get(product.supplierId)?.name ?? "Unknown supplier", 130),
       ];
       const maxLines = Math.max(...columns.map((lines) => lines.length));
-      const linesPerPage = Math.floor((bottom - 116 - 16) / 12);
+      const linesPerPage = Math.floor((bottom - 116 - 44) / 12);
       for (let offset = 0; offset < maxLines; offset += linesPerPage) {
         const segments = columns.map((lines) => lines.slice(offset, offset + linesPerPage));
         const rowHeight = Math.max(40, Math.max(...segments.map((lines) => lines.length)) * 12 + 16);
-        if (y + rowHeight > bottom) { pdf.addPage(); header(site); }
+        if (y + rowHeight > bottom) { pdf.addPage(); header(site); categoryHeading(currentCategory, true); }
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(10);
         segments.forEach((lines, index) => { if (lines.length) pdf.text(lines, [left + 4, 285, 430][index], y + 10); });

@@ -1,6 +1,6 @@
 "use client";
 
-import { draughtTypes, draughtTypeLabel, productCategoryLabel, type DraughtType } from "@/lib/cellar-draught-types";
+import { productSections, draughtTypes, draughtTypeLabel, productCategoryLabel, type DraughtType } from "@/lib/cellar-draught-types";
 import { formatQuantity } from "@/lib/cellar-utils";
 
 import { Fragment, useMemo, useState } from "react";
@@ -84,7 +84,8 @@ export default function ProductsView() {
     return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
   }), [data.products, data.suppliers, activeSiteIds]);
   const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${productCategoryLabel(product)}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
-  const productGroups = useMemo(() => productSizeGroups(products), [products]);
+  const catalogueSections = useMemo(() => productSections(products).map((section) => ({ ...section, groups: productSizeGroups(section.products) })), [products]);
+  const productGroups = catalogueSections.flatMap((section) => section.groups);
   const openSize = (source: Product) => {
     setSizeSource(source);
     setSizeForm({ pack: source.unit === "cask" ? "9 gallon cask" : "50L keg", cost: "", par: "0" });
@@ -225,7 +226,7 @@ export default function ProductsView() {
   };
   const exportProducts = () => {
     const headers: (string | number)[] = ["Product", "Flavour / variation", "Category", "Pack / format", "Container volume (ml)", "Containers per case", "Unit", "Default par", "Post-mix ratio (syrup:water)", ...(showPrices ? ["Current cost", "Poured cost per litre"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"];
-    const rows = products.map((product) => {
+    const rows = catalogueSections.flatMap((section) => section.groups.flatMap((group) => group.products)).map((product) => {
       const details = productContainerDetails(product);
       const hasPostMixRatio = product.category === "Soft Drinks" && product.unit === "litre" && product.postMixWaterParts !== undefined;
       const row: (string | number)[] = [product.name, product.flavour ?? "", product.category, details ? "" : product.pack, details ? product.containerMl ?? inferContainerMl(product.pack) ?? "" : "", details ? product.bottlesPerCase ?? inferCaseSize(product.pack) ?? "" : "", productUnitLabel(product), product.recipeId ? "" : product.par, hasPostMixRatio ? `1:${product.postMixWaterParts}` : "", ...(showPrices ? [product.cost.toFixed(2), hasPostMixRatio ? (product.cost / postMixDilutionFactor(product)).toFixed(2) : ""] : [])];
@@ -292,7 +293,9 @@ export default function ProductsView() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {productGroups.map((group) => <Fragment key={group.id}>
+              {catalogueSections.map((section) => <Fragment key={section.label}>
+                <TableRow className="bg-accent/35"><TableCell colSpan={5 + activeSiteIds.length + Number(showPrices) + Number(canEdit)} className="pl-5"><h4 className="text-sm font-semibold">{section.label}</h4></TableCell></TableRow>
+                {section.groups.map((group) => <Fragment key={group.id}>
                 {group.products[0].category === "Draught" && <TableRow className="bg-muted/30"><TableCell colSpan={5 + activeSiteIds.length + Number(showPrices) + Number(canEdit)} className="pl-5"><div className="flex items-center justify-between gap-3"><span><strong>{group.label}</strong><span className="ml-2 text-xs text-muted-foreground">{supplierName(group.products[0].supplierId)} · prices and stock per size</span></span>{canEdit && <Button variant="outline" size="sm" className="gap-1" onClick={() => openSize(group.products[0])}><Plus size={14} /> Add size</Button>}</div></TableCell></TableRow>}
                 {group.products.map((product) => (
                 <TableRow key={product.id}>
@@ -305,13 +308,15 @@ export default function ProductsView() {
                   <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
                   {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)} · ${product.pack}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)} · ${product.pack}`} onClick={() => openCopy(product)}><Copy size={14} /></Button>{canRetire && <Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)} · ${product.pack}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button>}</div>}</TableCell>}
                 </TableRow>
-              ))}</Fragment>)}
+              ))}</Fragment>)}</Fragment>)}
             </TableBody>
           </Table>
         </div>
 
         <div className="divide-y divide-border md:hidden">
-          {productGroups.map((group) => <Fragment key={group.id}>
+          {catalogueSections.map((section) => <section key={section.label} aria-label={`${section.label} products`}>
+            <h4 className="border-b border-border bg-accent/35 px-4 py-3 text-sm font-semibold">{section.label}</h4>
+            {section.groups.map((group) => <Fragment key={group.id}>
             {group.products[0].category === "Draught" && <div className="flex items-center justify-between gap-3 bg-muted/30 p-4"><span className="min-w-0"><strong className="block text-sm">{group.label}</strong><span className="text-xs text-muted-foreground">{supplierName(group.products[0].supplierId)} · stock per size</span></span>{canEdit && <Button variant="outline" size="sm" className="shrink-0 gap-1" onClick={() => openSize(group.products[0])}><Plus size={14} /> Add size</Button>}</div>}
             {group.products.map((product) => (
             <article key={product.id} className="flex min-w-0 items-start gap-3 p-4">
@@ -329,7 +334,7 @@ export default function ProductsView() {
                 <p className="mt-2 truncate text-[10px] text-muted-foreground">{product.recipeId ? "House-made recipe" : `Supplier · ${supplierName(product.supplierId)}`}</p>
               </div>
             </article>
-          ))}</Fragment>)}
+          ))}</Fragment>)}</section>)}
         </div>
         {products.length === 0 && <div className="grid min-h-56 place-items-center px-5 text-center"><div><p className="font-heading text-2xl">No products found</p><p className="mt-1 text-sm text-muted-foreground">Change your search or clear a filter.</p></div></div>}
         <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId)} · low stock highlights when on hand falls below par</div>
