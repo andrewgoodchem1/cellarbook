@@ -82,3 +82,15 @@ A nav item, button or CTA whose feature isn't built shows a "coming soon" toast 
 a dead click, never a `#` href that silently does nothing, never a faked success state
 or invented data presented as real. **Then tell the user which elements are placeholders**
 when you report the work, in plain words.
+
+## Staff-access release invariant
+Staff joining from private invitations must request access and wait for an explicit
+Group Admin decision in People & access. Never replace this with automatic joining
+or remove the waiting page/panel while restoring another feature. Approval must
+retain the invitation's current role and valid pub assignments, remain scoped to
+the admin's group, and never mark an email verified. Existing
+`cellar_join_request` rows must remain readable across releases.
+`npm run test:staff-access` exercises real server actions against disposable
+Postgres; `npm run build` runs it automatically before building. Keep that gate.
+Production currently uses this PR branch: reconcile these changes into main before
+switching deployment branches; an unreconciled branch previously removed approvals.

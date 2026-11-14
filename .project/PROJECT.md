@@ -67,3 +67,12 @@ Daily wastage can be logged for several products in one entry with shared pub, d
 Group Admins can add suppliers and build the product catalogue from an empty group. Supplier and product catalogue controls match the server’s Group Admin permissions. Staff invitations remain available for seven days if email delivery fails, with a shareable invite link and exact invited-email matching; confirmation screens offer a resend path without claiming delivery. Invitees who sign in return to invitation acceptance before first-time group setup.
 
 Account & help now summarizes each team’s accessible pubs, active teammates, approved documents, completed stocktakes and wastage entries, with practical workflow guides and troubleshooting. A feedback button opens a pre-addressed email draft when the public feedback inbox is configured. The private owner view summarizes all saved pub groups and their activity; access becomes available when the configured owner email is supplied. Subscription controls remain inactive because payments were skipped.
+
+Staff approval restoration: invitation-bound requests, the People & access approval
+panel, rejection/cancellation and the staff waiting page are permanent workflows.
+Only a Group Admin for the invited group grants access, using the invitation's
+current role and valid pub assignments. Existing pending requests are reused;
+requests do not create memberships, verify email, or allow accidental new-group
+setup. The panel refreshes every 15 seconds and on focus, with a manual refresh.
+Isolated Postgres regression tests run before every npm production build. Preserve
+this feature when reconciling the product/stocktake branch into main.

@@ -3,7 +3,7 @@ import "server-only";
 import { and, eq, gt, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
-import { cellarGroup, cellarInvite, cellarMembership, cellarWorkspace, user } from "@/db/schema";
+import { cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
 import {
   can,
   createEmptyState,
@@ -264,4 +264,17 @@ export async function readCellarSnapshot(member: CellarMembershipRecord, userId:
     memberId: member.id,
     allowedSiteIds: scoped.allowedSiteIds,
   };
+}
+
+export async function hasPendingCellarJoinRequest(userId: string): Promise<boolean> {
+  const rows = await db.select({ id: cellarJoinRequest.id }).from(cellarJoinRequest)
+    .innerJoin(cellarInvite, eq(cellarJoinRequest.inviteId, cellarInvite.id))
+    .where(and(eq(cellarJoinRequest.userId, userId), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date()))).limit(1);
+  return rows.length > 0;
+}
+
+export async function hasOpenCellarInvitation(email: string): Promise<boolean> {
+  const rows = await db.select({ id: cellarInvite.id }).from(cellarInvite)
+    .where(and(eq(cellarInvite.email, email.trim().toLowerCase()), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date()))).limit(1);
+  return rows.length > 0;
 }

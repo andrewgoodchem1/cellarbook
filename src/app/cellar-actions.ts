@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
-import { cellarGroup, cellarInvite, cellarMembership, cellarWorkspace, user } from "@/db/schema";
+import { cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
 import {
   can,
   normaliseRolePermissionOverrides,
@@ -24,6 +24,8 @@ import { siteUrl } from "@/lib/site";
 import {
   emptyCellarPayload,
   getCellarMembership,
+  hasPendingCellarJoinRequest,
+  hasOpenCellarInvitation,
   getGroupRoster,
   normaliseCellarPayload,
   readCellarSnapshot,
@@ -289,6 +291,7 @@ async function assertWorkspaceChanges(
 
 export async function createCellarGroup(name: string, importedPayload?: unknown) {
   const currentUser = await requireUser();
+  if (await hasPendingCellarJoinRequest(currentUser.id) || await hasOpenCellarInvitation(currentUser.email)) fail("Your invitation is waiting for admin approval. Do not create a new pub group.");
   if (await getCellarMembership(currentUser.id)) fail("This account already belongs to a pub group.");
   const groupName = name.trim();
   if (groupName.length < 2 || groupName.length > 80) fail("Enter a group name between 2 and 80 characters.");
@@ -439,7 +442,7 @@ export async function createCellarInvite(input: { name: string; email: string; r
     await sendEmailOrThrow({
       to: email,
       subject: `Join ${member.groupName} on CellarBook`,
-      html: `<p>Hello ${safeName},</p><p>You’ve been invited to join ${safeGroup} on CellarBook as a ${input.role}.</p><p><a href="${inviteUrl}">Accept your invitation</a></p><p>This invitation expires in seven days. If you weren’t expecting it, you can ignore this email.</p>`,
+      html: `<p>Hello ${safeName},</p><p>You’ve been invited to join ${safeGroup} on CellarBook as a ${input.role}.</p><p><a href="${inviteUrl}">Request access to your pub group</a></p><p>A Group Admin must approve your account before you can enter.</p><p>This invitation expires in seven days. If you weren’t expecting it, you can ignore this email.</p>`,
     });
   } catch {
     emailSent = false;
@@ -451,30 +454,62 @@ export async function createCellarInvite(input: { name: string; email: string; r
 export async function acceptCellarInvite(token: string) {
   const currentUser = await requireUser();
   if (!/^[a-f0-9]{64}$/.test(token)) fail("This invitation link is invalid or has expired.");
-  if (await getCellarMembership(currentUser.id)) fail("This account already belongs to a pub group.");
-  const tokenHash = createHash("sha256").update(token).digest("hex");
-  const rows = await db.select().from(cellarInvite).where(and(
-    eq(cellarInvite.tokenHash, tokenHash),
-    isNull(cellarInvite.acceptedAt),
-  )).limit(1);
+  const rows = await db.select().from(cellarInvite).where(eq(cellarInvite.tokenHash, createHash("sha256").update(token).digest("hex"))).limit(1);
   const invite = rows[0];
-  if (!invite || invite.expiresAt <= new Date() || invite.email.toLowerCase() !== currentUser.email.toLowerCase()) fail("This invitation link is invalid or has expired.");
-  if (!roles.includes(invite.role as Role)) fail("This invitation doesn’t have a valid staff role.");
+  if (!invite || invite.email.toLowerCase() !== currentUser.email.toLowerCase()) fail("Use the exact email address this invitation was sent to.");
+  if ((await getCellarMembership(currentUser.id))?.groupId === invite.groupId) {
+    return { status: "joined" as const };
+  }
+  if (await getCellarMembership(currentUser.id)) fail("This account already belongs to another pub group. Ask your admin to review its access.");
+  if (invite.acceptedAt || invite.expiresAt <= new Date()) fail("This invitation link is invalid or has expired. Ask the admin for a new invitation.");
+  await db.insert(cellarJoinRequest).values({ id: randomUUID(), inviteId: invite.id, userId: currentUser.id })
+    .onConflictDoNothing({ target: [cellarJoinRequest.inviteId, cellarJoinRequest.userId] });
+  return { status: "pending" as const };
+}
 
+export async function listCellarJoinRequests(groupId: string) {
+  const currentUser = await requireUser();
+  if (!groupId) fail("Select an organisation.");
+  const member = await getCellarMembership(currentUser.id);
+  if (!member || member.groupId !== groupId || member.role !== "Group Admin") fail("Only a Group Admin can approve join requests.");
+  const rows = await db.select({ id: cellarJoinRequest.id, name: user.name, email: user.email, emailVerified: user.emailVerified, accountCreatedAt: user.createdAt, requestedAt: cellarJoinRequest.createdAt, role: cellarInvite.role, siteIds: cellarInvite.siteIds, expiresAt: cellarInvite.expiresAt, acceptedAt: cellarInvite.acceptedAt })
+    .from(cellarJoinRequest).innerJoin(cellarInvite, eq(cellarJoinRequest.inviteId, cellarInvite.id))
+    .innerJoin(user, eq(cellarJoinRequest.userId, user.id)).where(eq(cellarInvite.groupId, groupId));
+  return rows.filter((row) => !row.acceptedAt && row.expiresAt > new Date());
+}
+
+export async function reviewCellarJoinRequest(groupId: string, requestId: string, approve: boolean) {
+  const currentUser = await requireUser();
+  if (!groupId || !requestId || typeof approve !== "boolean") fail("Choose a valid join request.");
   await db.transaction(async (tx) => {
-    await tx.insert(cellarMembership).values({
-      id: randomUUID(),
-      groupId: invite.groupId,
-      userId: currentUser.id,
-      role: invite.role,
-      siteIds: invite.siteIds,
-    });
-    const updated = await tx.update(cellarInvite).set({ acceptedAt: new Date() })
-      .where(and(eq(cellarInvite.id, invite.id), isNull(cellarInvite.acceptedAt)))
-      .returning({ id: cellarInvite.id });
-    if (!updated.length) fail("This invitation has already been accepted.");
+    // Recheck/lock admin membership inside the transaction, not just in the UI.
+    const admins = await tx.select().from(cellarMembership).where(and(eq(cellarMembership.userId, currentUser.id), eq(cellarMembership.groupId, groupId))).for("update");
+    if (!admins.some((member) => member.role === "Group Admin")) fail("Only a Group Admin can approve join requests.");
+    const requests = await tx.select().from(cellarJoinRequest).where(eq(cellarJoinRequest.id, requestId)).limit(1).for("update");
+    const request = requests[0];
+    if (!request) fail("This join request is no longer available.");
+    const invitations = await tx.select().from(cellarInvite).where(and(eq(cellarInvite.id, request.inviteId), eq(cellarInvite.groupId, groupId))).limit(1).for("update");
+    const invite = invitations[0];
+    if (!invite) fail("This request does not belong to your organisation.");
+    if (!approve) {
+      // Rejection cancels the invitation too; the old link cannot request access again.
+      await tx.delete(cellarInvite).where(eq(cellarInvite.id, invite.id));
+      return;
+    }
+    const accounts = await tx.select({ email: user.email }).from(user).where(eq(user.id, request.userId)).limit(1).for("update");
+    if (invite.acceptedAt || invite.expiresAt <= new Date() || accounts[0]?.email.toLowerCase() !== invite.email.toLowerCase()) fail("The invitation expired, changed or was already used. Send a new invitation.");
+    if (!roles.includes(invite.role as Role)) fail("The invitation has an invalid role.");
+    const workspaces = await tx.select({ payload: cellarWorkspace.payload }).from(cellarWorkspace).where(eq(cellarWorkspace.groupId, groupId)).limit(1);
+    const sites = normaliseCellarPayload(workspaces[0]?.payload).data.sites;
+    const siteIds = invite.siteIds.filter((id) => sites.some((site) => site.id === id));
+    if (!siteIds.length) fail("The assigned pubs no longer exist. Update the invitation first.");
+    const existing = await tx.select({ id: cellarMembership.id }).from(cellarMembership).where(eq(cellarMembership.userId, request.userId)).limit(1);
+    if (existing.length) fail("This account already has access. Review its existing membership instead.");
+    await tx.insert(cellarMembership).values({ id: randomUUID(), groupId, userId: request.userId, role: invite.role, siteIds });
+    await tx.update(cellarInvite).set({ acceptedAt: new Date() }).where(eq(cellarInvite.id, invite.id));
+    await tx.delete(cellarJoinRequest).where(eq(cellarJoinRequest.inviteId, invite.id));
   });
-  return { success: true };
+  return getGroupRoster(groupId);
 }
 
 export async function updateCellarMember(input: { id: string; role: Role; siteIds: string[] }) {

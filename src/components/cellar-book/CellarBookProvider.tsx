@@ -120,6 +120,7 @@ interface CellarBookContextValue {
   updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
   deleteSite: (siteId: string) => boolean;
   inviteUser: (user: { name: string; email: string; role: Role; sites: string[] }) => Promise<{ inviteUrl: string; emailSent: boolean }>;
+  refreshTeam: (roster: CellarState["users"]) => void;
   updateUserRole: (id: string, role: Role, sites?: string[]) => Promise<void>;
   removeUser: (id: string) => Promise<boolean>;
   setThreshold: (threshold: number) => void;
@@ -730,6 +731,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     updateSiteDraughtLines,
     deleteSite,
     inviteUser,
+    refreshTeam: (roster) => setData((current) => ({ ...current, users: roster })),
     updateUserRole,
     removeUser,
     setThreshold,

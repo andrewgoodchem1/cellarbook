@@ -171,3 +171,10 @@ export const cellarWorkspace = pgTable("cellar_workspace", {
 //   // on user_id, and without this each one is a full table scan.
 //   (t) => [index("note_user_idx").on(t.userId)],
 // );
+
+export const cellarJoinRequest = pgTable("cellar_join_request", {
+  id: text("id").primaryKey(),
+  inviteId: text("invite_id").notNull().references(() => cellarInvite.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("cellar_join_request_invite_user_idx").on(t.inviteId, t.userId)]);
