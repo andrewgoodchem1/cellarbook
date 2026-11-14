@@ -212,6 +212,17 @@ export default function ProductsView() {
     const values = activeSiteIds.map((id) => parForSite(product, id));
     return values.length > 0 && values.every((value) => value === values[0]) ? String(values[0]) : values.length > 0 ? "Varies" : String(product.par);
   };
+  const exportStockAndPrices = async () => {
+    if (!showPrices) return;
+    const selectedSites = sites.filter((site) => allowedSiteIds.includes(site.id) && activeSiteIds.includes(site.id));
+    if (!selectedSites.length) { toast.error("Choose an assigned pub before exporting."); return; }
+    try {
+      const { downloadStockPricePdf } = await import("@/lib/cellar-stock-price-pdf");
+      downloadStockPricePdf({ products, sites: selectedSites, suppliers: data.suppliers, showPrices });
+    } catch {
+      toast.error("The stock and price list couldn’t be downloaded. Please try again.");
+    }
+  };
   const exportProducts = () => {
     const headers: (string | number)[] = ["Product", "Flavour / variation", "Category", "Pack / format", "Container volume (ml)", "Containers per case", "Unit", "Default par", "Post-mix ratio (syrup:water)", ...(showPrices ? ["Current cost", "Poured cost per litre"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"];
     const rows = products.map((product) => {
@@ -237,6 +248,7 @@ export default function ProductsView() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="h-9 gap-2" onClick={exportProducts}><Download size={15} /> Export CSV</Button>
+          {showPrices && <Button variant="outline" className="h-9 gap-2" onClick={() => void exportStockAndPrices()} disabled={!products.some((product) => !product.recipeId)}><Download size={15} /> Stock &amp; prices PDF</Button>}
           {canEdit && suppliers.length > 0 && <Button variant="outline" className="h-9 gap-2" onClick={() => setBulkPasteOpen(true)}><ClipboardPaste size={15} /> Paste items</Button>}
           {canRetire && !suppliers.length && <Button nativeButton={false} render={<Link href="/suppliers" />} className="h-9 gap-2"><Plus size={15} /> Add supplier</Button>}
           {canEdit && suppliers.length > 0 && <Button className="h-9 gap-2" onClick={openNew}><PackagePlus size={15} /> Add product</Button>}
