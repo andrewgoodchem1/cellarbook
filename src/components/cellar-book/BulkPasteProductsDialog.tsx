@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import { useMemo, useState } from "react";
 import { ClipboardPaste, PackagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -229,7 +231,7 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
             </div>
             {defaultUsesContainers && <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5"><Label htmlFor="bulk-product-container-volume">Default container volume (ml)</Label><Input id="bulk-product-container-volume" type="number" min="1" step="1" value={defaultContainerMl} onChange={(event) => setDefaultContainerMl(event.target.value)} placeholder="e.g. 330" /></div>
-              <div className="space-y-1.5"><Label htmlFor="bulk-product-case-quantity">Default containers per case</Label><Select value={defaultContainersPerCase || "unset"} onValueChange={(value) => value && setDefaultContainersPerCase(value === "unset" ? "" : value)}><SelectTrigger id="bulk-product-case-quantity" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unset">Choose containers</SelectItem>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>{size} containers</SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-1.5"><Label htmlFor="bulk-product-case-quantity">Default containers per case</Label><Select value={defaultContainersPerCase || "unset"} onValueChange={(value) => value && setDefaultContainersPerCase(value === "unset" ? "" : value)}><SelectTrigger id="bulk-product-case-quantity" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unset">Choose containers</SelectItem>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>{formatQuantity(size)} containers</SelectItem>)}</SelectContent></Select></div>
             </div>}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label htmlFor="bulk-product-unit">Count unit</Label><Input id="bulk-product-unit" value={defaultUnit} onChange={(event) => setDefaultUnit(event.target.value)} placeholder="case, keg, each" /></div>
@@ -244,8 +246,8 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
           </div>
           {text.trim() && <section aria-live="polite" className="rounded-md border border-border bg-muted/20">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-              <p className="text-sm font-medium">Reviewing {reviewedRows.length} {reviewedRows.length === 1 ? "row" : "rows"}</p>
-              <p className="text-xs tabular-nums text-muted-foreground">{readyRows.length} ready · {issueCount} need attention · {duplicateCount} already listed</p>
+              <p className="text-sm font-medium">Reviewing {formatQuantity(reviewedRows.length)} {reviewedRows.length === 1 ? "row" : "rows"}</p>
+              <p className="text-xs tabular-nums text-muted-foreground">{formatQuantity(readyRows.length)} ready · {formatQuantity(issueCount)} need attention · {formatQuantity(duplicateCount)} already listed</p>
             </div>
             <ul className="max-h-48 divide-y divide-border overflow-y-auto">
               {reviewedRows.map((row) => <li key={`${row.line}-${row.name}`} className="flex min-w-0 items-start justify-between gap-3 px-3 py-2 text-sm">
@@ -260,7 +262,7 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => closeDialog(false)}>Cancel</Button>
-          <Button className="gap-2" onClick={addProducts} disabled={!readyRows.length || issueCount > 0}><PackagePlus size={15} /> Add {readyRows.length} {readyRows.length === 1 ? "product" : "products"}</Button>
+          <Button className="gap-2" onClick={addProducts} disabled={!readyRows.length || issueCount > 0}><PackagePlus size={15} /> Add {formatQuantity(readyRows.length)} {readyRows.length === 1 ? "product" : "products"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

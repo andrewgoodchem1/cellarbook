@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -401,7 +403,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           </div>
 
           {files.length > 0 && <section aria-label="Selected files" className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-xs font-semibold">Selected pages / files <span className="text-muted-foreground">({files.length})</span></h3>{!scanning && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={clearFiles}>Clear all</Button>}</div>
+            <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-xs font-semibold">Selected pages / files <span className="text-muted-foreground">({formatQuantity(files.length)})</span></h3>{!scanning && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={clearFiles}>Clear all</Button>}</div>
             {files.length > 1 && files.every((selected) => documentMimeType(selected.file).startsWith("image/")) && <label className="flex cursor-pointer items-start gap-2 rounded-sm border border-primary/20 bg-accent/25 px-3 py-2.5 text-xs"><input type="checkbox" className="mt-0.5 accent-primary" checked={combinePages} onChange={(event) => setCombinePages(event.target.checked)} disabled={scanning || scanStarted} /><span><span className="block font-semibold">Combine photos into one multi-page PDF</span><span className="mt-0.5 block text-muted-foreground">Keep these pages together as one supplier document, in the order shown below.</span></span></label>}
             <div className="grid gap-2 sm:grid-cols-2">
               {visibleScanCards.map((card) => {

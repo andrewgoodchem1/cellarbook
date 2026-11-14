@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -132,7 +134,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             <Icon size={17} strokeWidth={1.7} />
             <span className="min-w-0 flex-1 truncate">{label}</span>
             {locked && <ShieldCheck size={14} aria-hidden="true" />}
-            {label === "Document inbox" && pendingCount > 0 && <span className="rounded-sm bg-[var(--brass)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--green-950)]">{pendingCount}</span>}
+            {label === "Document inbox" && pendingCount > 0 && <span className="rounded-sm bg-[var(--brass)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--green-950)]">{formatQuantity(pendingCount)}</span>}
           </Link>
         );
       })}
@@ -172,7 +174,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
         <div className="mt-auto space-y-4 p-4">
           <div className="rounded-md border border-sidebar-border bg-white/[0.04] p-3">
             <div className="flex items-center gap-2 text-xs font-semibold"><ArrowDownToLine size={14} className="text-[var(--brass)]" /> Stock to review</div>
-            <p className="mt-1 text-xs leading-5 text-sidebar-foreground/55">{pendingCount} documents need a match or approval.</p>
+            <p className="mt-1 text-xs leading-5 text-sidebar-foreground/55">{formatQuantity(pendingCount)} documents need a match or approval.</p>
             <Link href="/inbox" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brass)] hover:underline">Open inbox <ChevronDown size={13} className="-rotate-90" /></Link>
           </div>
           <div className="flex items-center gap-2 border-t border-sidebar-border pt-3 text-xs text-sidebar-foreground/65"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/10 text-[10px] font-semibold text-white">{memberName.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><span className="min-w-0 flex-1 truncate">{memberName}</span><Button variant="ghost" size="icon" className="size-8 text-sidebar-foreground hover:bg-white/10" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={15} /></Button></div>

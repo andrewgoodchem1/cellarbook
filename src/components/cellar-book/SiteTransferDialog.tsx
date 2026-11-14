@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import { useState } from "react";
 import { ArrowRightLeft, Check, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -82,7 +84,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
               <div><p className="text-xs text-muted-foreground">From</p><p className="mt-1 font-semibold">{sites.find((site) => site.id === savedTransfer.fromSiteId)?.name} · {savedTransfer.fromLocation}</p></div>
               <div><p className="text-xs text-muted-foreground">To</p><p className="mt-1 font-semibold">{sites.find((site) => site.id === savedTransfer.toSiteId)?.name} · {savedTransfer.toLocation}</p></div>
               <div><p className="text-xs text-muted-foreground">Stock item</p><p className="mt-1 font-semibold">{product ? productLabel(product) : "Removed product"}</p></div>
-              <div><p className="text-xs text-muted-foreground">Quantity · date</p><p className="mt-1 font-semibold tabular-nums">{savedTransfer.quantity} {savedTransfer.unit} · {savedTransfer.date}</p></div>
+              <div><p className="text-xs text-muted-foreground">Quantity · date</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(savedTransfer.quantity)} {savedTransfer.unit} · {savedTransfer.date}</p></div>
             </div>
             {savedTransfer.notes && <p className="border-t border-border pt-3 text-xs leading-5 text-muted-foreground">{savedTransfer.notes}</p>}
           </div>
@@ -140,10 +142,10 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
             <Input id="transfer-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </div>
           {product && !internalMove && <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2">
-            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{available} {productUnitLabel(product)}</p></div>
-            <div><p className="text-muted-foreground">Receiving balance after transfer</p><p className="mt-1 font-semibold tabular-nums">{(product.stock[toSiteId] ?? 0) + (Number.isFinite(amount) ? amount : 0)} {productUnitLabel(product)}</p></div>
+            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(available)} {productUnitLabel(product)}</p></div>
+            <div><p className="text-muted-foreground">Receiving balance after transfer</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity((product.stock[toSiteId] ?? 0) + (Number.isFinite(amount) ? amount : 0))} {productUnitLabel(product)}</p></div>
           </div>}
-          {product && internalMove && <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Internal move · {available} {productUnitLabel(product)} in {sites.find((site) => site.id === fromSiteId)?.name}</p><p className="mt-1 leading-5 text-muted-foreground">The sheet records the handover between areas; the pub-wide stock total stays unchanged.</p></div>}
+          {product && internalMove && <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Internal move · {formatQuantity(available)} {productUnitLabel(product)} in {sites.find((site) => site.id === fromSiteId)?.name}</p><p className="mt-1 leading-5 text-muted-foreground">The sheet records the handover between areas; the pub-wide stock total stays unchanged.</p></div>}
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="transfer-notes">Note <span className="font-normal text-muted-foreground">(optional)</span></Label>
             <Textarea id="transfer-notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add a reason or handover detail" rows={2} />

@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CheckCircle2, PackagePlus, Pencil, Plus, Save, Trash2 } from "lucide-react";
@@ -25,7 +27,7 @@ function blankIngredient(key: string): IngredientDraft {
 }
 
 function formatMl(value: number) {
-  return new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(value);
+  return formatQuantity(value);
 }
 
 function dateLabel(value: string) {
@@ -208,7 +210,7 @@ export default function CocktailRecipesView() {
             </div>
             <div className="grid gap-3 rounded-sm border border-border bg-muted/25 p-3 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-end">
               <div className="space-y-1.5"><Label htmlFor="recipe-measure">Premix per drink · ml</Label><Input id="recipe-measure" type="number" min="1" step="1" value={measureMl} onChange={(event) => setMeasureMl(event.target.value)} disabled={!canEdit} /></div>
-              <p className="text-xs leading-5 text-muted-foreground">This recipe makes about {Number(measureMl) > 0 ? Math.floor(premixYield / Number(measureMl)) : 0} premix measures per batch.</p>
+              <p className="text-xs leading-5 text-muted-foreground">This recipe makes about {formatQuantity(Number(measureMl) > 0 ? Math.floor(premixYield / Number(measureMl)) : 0)} premix measures per batch.</p>
             </div>
             <div className="space-y-3">
               <div><p className="text-sm font-semibold">Ingredients added per serve</p><p className="text-xs text-muted-foreground">For example, add orange juice and grenadine after pouring the premix.</p></div>
@@ -228,7 +230,7 @@ export default function CocktailRecipesView() {
         </section>
 
         <section className="space-y-3">
-          <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Saved recipes</p><h3 className="mt-1 font-heading text-2xl">Ready for service</h3></div><span className="rounded-sm bg-secondary px-2.5 py-1 text-xs font-semibold tabular-nums">{recipes.length}</span></div>
+          <div className="flex items-end justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Saved recipes</p><h3 className="mt-1 font-heading text-2xl">Ready for service</h3></div><span className="rounded-sm bg-secondary px-2.5 py-1 text-xs font-semibold tabular-nums">{formatQuantity(recipes.length)}</span></div>
           {recipes.length ? recipes.map((recipe) => {
             const premixStock = recipe.premixStockMlBySite[activeSiteId] ?? 0;
             const servesAvailable = Math.floor(premixStock / recipe.measureMl);
@@ -245,9 +247,9 @@ export default function CocktailRecipesView() {
                 <div className="space-y-4 p-4">
                   <div className="space-y-2"><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Premix</p>{recipe.premixIngredients.map((ingredient, index) => <div key={`${ingredient.productId}-${index}`} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{productName(ingredient.productId)}</span><span className="shrink-0 tabular-nums">{formatMl(ingredient.quantityMl)} ml</span></div>)}</div>
                   <div className="space-y-2 border-t border-border pt-3"><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Per finished drink</p>{recipe.servingIngredients.map((ingredient, index) => <div key={`${ingredient.productId}-${index}`} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{productName(ingredient.productId)}</span><span className="shrink-0 tabular-nums">{formatMl(ingredient.quantityMl)} ml</span></div>)}</div>
-                  <div className="grid grid-cols-2 gap-2 rounded-sm bg-muted/35 p-3"><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Premix at {activeSite?.name ?? "pub"}</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatMl(premixStock)} ml</p></div><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Measures ready</p><p className="mt-1 text-lg font-semibold tabular-nums">{servesAvailable}</p></div></div>
+                  <div className="grid grid-cols-2 gap-2 rounded-sm bg-muted/35 p-3"><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Premix at {activeSite?.name ?? "pub"}</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatMl(premixStock)} ml</p></div><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Measures ready</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatQuantity(servesAvailable)}</p></div></div>
                   {canViewPrices && <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-secondary/35 px-3 py-2"><span className="text-xs text-muted-foreground">Estimated ingredient cost per drink</span><strong className="shrink-0 text-sm tabular-nums">{money(costPerServe(recipe))}</strong></div>}
-                  {recentBatch && <p className="text-xs text-muted-foreground">Last batch: {dateLabel(recentBatch.date)} · {recentBatch.preparedBy} · {batchCount} {batchCount === 1 ? "batch" : "batches"} logged here.</p>}
+                  {recentBatch && <p className="text-xs text-muted-foreground">Last batch: {dateLabel(recentBatch.date)} · {recentBatch.preparedBy} · {formatQuantity(batchCount)} {batchCount === 1 ? "batch" : "batches"} logged here.</p>}
                   {!recentBatch && <p className="text-xs text-muted-foreground">No premix batches recorded at this pub yet.</p>}
                   {canRecord && <div className="grid gap-2 border-t border-border pt-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                     <Button variant="outline" className="gap-2" onClick={() => makeBatch(recipe)} disabled={!activeSiteId}><PackagePlus size={15} /> Make {formatMl(currentYield)} ml batch</Button>
