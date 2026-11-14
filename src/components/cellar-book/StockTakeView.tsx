@@ -1,5 +1,7 @@
 "use client";
 
+import StockCountComparison from "@/components/cellar-book/StockCountComparison";
+import { freshCountValues } from "@/lib/cellar-count-comparison";
 import StockCountSizeGroup from "@/components/cellar-book/StockCountSizeGroup";
 import DraughtCountInput from "@/components/cellar-book/DraughtCountInput";
 import { productSizeGroups } from "@/lib/cellar-product-sizes";
@@ -66,7 +68,7 @@ export default function StockTakeView() {
     if (!allowedSiteIds.includes(countSite)) { toast.error("Choose a pub assigned to you."); return; }
     const chosen = productsForSiteCount(data.products, data.suppliers, countSite, countType === "Spot" ? countCategory : undefined);
     if (!chosen.length) { toast.error("No products to count", { description: "Assign an active supplier with products to this pub first." }); return; }
-    const quantities = Object.fromEntries(chosen.map((product) => [product.id, product.stock[countSite] ?? 0]));
+    const { quantities, expected } = freshCountValues(chosen, countSite);
     const next: StockCount = {
       id: `count-${Date.now()}`,
       date: new Date().toISOString().slice(0, 10),
@@ -75,12 +77,12 @@ export default function StockTakeView() {
       type: countType,
       status: "In progress",
       quantities,
-      expected: { ...quantities },
+      expected,
     };
     addCount(next);
     setActiveId(next.id);
     setCreateOpen(false);
-    toast.success(`${countType} stock take started`, { description: `${chosen.length} products ready to count at ${siteName(countSite)}.` });
+    toast.success(`${countType} stock take started`, { description: `${chosen.length} blank counts ready at ${siteName(countSite)}. Expected stock is retained for variance checks.` });
   };
 
   const changeQuantity = (productId: string, quantity: number) => {
@@ -142,11 +144,12 @@ export default function StockTakeView() {
 
   return (
     <div className="space-y-5">
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Count and order</p><p className="mt-1 max-w-[63ch] text-sm leading-6 text-muted-foreground">Record what’s on hand, compare it with each product’s par level, and export a suggested order. Completing a count updates this pub’s stock. Empty count boxes save as zero; existing non-zero counts stay visible. Sheets are grouped by supplier, then category, with each keg size counted separately. Existing sheets keep their original lines; start a new count after supplier assignments change.</p></div><div className="flex flex-wrap gap-2">{role === "Group Admin" && selectedCount && <Button variant="outline" className="h-9 gap-2 text-destructive" onClick={() => setDeleteOpen(true)}><Trash2 size={15} /> Delete stocktake</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportCount} disabled={!selectedCount}><Download size={15} /> Export CSV</Button><Button variant="outline" className="h-9 gap-2" onClick={() => void exportPdf(false)} disabled={!selectedCount}><Download size={15} /> Download PDF</Button><Button variant="outline" className="h-9 gap-2" onClick={() => void exportPdf(true)} disabled={!selectedCount}><Download size={15} /> Blank count sheet PDF</Button><Button variant="outline" className="h-9 gap-2" onClick={exportOrderList} disabled={!selectedCount || orderLines.length === 0}><ShoppingCart size={15} /> Export order list</Button><Button className="h-9 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> New stock take</Button></div></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Count and order</p><p className="mt-1 max-w-[63ch] text-sm leading-6 text-muted-foreground">Record what’s on hand, compare it with each product’s par level, and export a suggested order. Completing a count updates this pub’s stock. Every new sheet starts with blank count inputs (zero), not the previous stock. Expected quantities are kept separately from the ledger. Empty count boxes save as zero; existing saved counts stay unchanged. Sheets are grouped by supplier, then category, with each keg size counted separately. Existing sheets keep their original lines; start a new count after supplier assignments change.</p></div><div className="flex flex-wrap gap-2">{role === "Group Admin" && selectedCount && <Button variant="outline" className="h-9 gap-2 text-destructive" onClick={() => setDeleteOpen(true)}><Trash2 size={15} /> Delete stocktake</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportCount} disabled={!selectedCount}><Download size={15} /> Export CSV</Button><Button variant="outline" className="h-9 gap-2" onClick={() => void exportPdf(false)} disabled={!selectedCount}><Download size={15} /> Download PDF</Button><Button variant="outline" className="h-9 gap-2" onClick={() => void exportPdf(true)} disabled={!selectedCount}><Download size={15} /> Blank count sheet PDF</Button><Button variant="outline" className="h-9 gap-2" onClick={exportOrderList} disabled={!selectedCount || orderLines.length === 0}><ShoppingCart size={15} /> Export order list</Button><Button className="h-9 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> New stock take</Button></div></section>
 
       {visibleCounts.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saved stock takes">{visibleCounts.map((count) => <button key={count.id} type="button" onClick={() => setActiveId(count.id)} className={`flex min-w-[180px] items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${selectedCount?.id === count.id ? "border-primary/35 bg-accent/35" : "border-border bg-card hover:bg-muted/50"}`}><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><ClipboardCheck size={16} /></span><span className="min-w-0"><span className="block truncate text-xs font-semibold">{siteName(count.siteId)}</span><span className="block truncate text-[10px] text-muted-foreground">{dateLabel(count.date)} · {count.type}</span></span><span className={`ml-auto shrink-0 rounded-sm px-1.5 py-1 text-[9px] font-semibold ${count.status === "Complete" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{count.status}</span></button>)}</div>}
 
       {!selectedCount ? <div className="grid min-h-72 place-items-center rounded-md border border-dashed border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><ClipboardCheck size={20} /></span><h2 className="mt-3 font-heading text-2xl">No counts yet</h2><p className="mt-1 text-sm text-muted-foreground">Start a full count or check a single product category.</p><Button className="mt-4 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> Start the first count</Button></div></div> : <>
+        <StockCountComparison key={selectedCount.id} current={selectedCount} counts={visibleCounts} products={data.products} />
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Counted lines</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(countProducts.length)}<span className="ml-1 text-sm text-muted-foreground">/ {formatQuantity(data.products.filter((product) => !product.recipeId).length)}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Variance</p><p className={`mt-2 font-heading text-3xl tabular-nums ${result.varianceUnits < 0 ? "text-warning" : result.varianceUnits > 0 ? "text-success" : ""}`}>{result.varianceUnits > 0 ? "+" : ""}{formatQuantity(result.varianceUnits)} <span className="text-sm">units</span></p><p className="mt-1 text-[10px] text-muted-foreground">Net difference from expected</p></article>
@@ -185,7 +188,7 @@ export default function StockTakeView() {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:px-5"><span className="flex items-center gap-2 text-[10px] text-muted-foreground"><span className="size-2 rounded-full bg-warning" /> Suggested order fills counted stock up to par</span>{selectedCount.status === "In progress" ? <div className="flex gap-2"><Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={saveProgress}><Save size={14} /> Save progress</Button><Button size="sm" className="h-8 gap-1.5" onClick={finishCount}><CheckCircle2 size={14} /> Complete count</Button></div> : <span className="flex items-center gap-1.5 text-xs font-semibold text-success"><CheckCircle2 size={14} /> Count complete · ledger reconciled</span>}</div>
         </section>
-        {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}.</p>}
+        {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}. Blank entries are zero—check every item and size before completing.</p>}
       </>}
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this stocktake?</AlertDialogTitle><AlertDialogDescription>{selectedCount ? `${siteName(selectedCount.siteId)} · ${dateLabel(selectedCount.date)} · ${selectedCount.status}. ` : ""}This permanently removes the count sheet and its report. Stock balances will not be reversed or changed, even for completed stocktakes.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep stocktake</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { if (selectedCount && deleteCount(selectedCount.id)) { setActiveId(""); setDeleteOpen(false); toast.success("Stocktake removed", { description: "Stock balances are unchanged." }); } else toast.error("Only Group Admins can delete stocktakes for their assigned pubs."); }}>Delete stocktake</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
