@@ -370,18 +370,15 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       const key = `${record.siteId}:${product.id}`;
       deductions.set(key, { productId: product.id, siteId: record.siteId, quantity: (deductions.get(key)?.quantity ?? 0) + quantity });
     }
-    if ([...deductions.values()].some((entry) => {
-      const product = data.products.find((item) => item.id === entry.productId);
-      const available = product?.recipeId ? data.cocktailRecipes.find((recipe) => recipe.id === product.recipeId)?.premixStockMlBySite[entry.siteId] ?? 0 : product?.stock[entry.siteId] ?? 0;
-      return entry.quantity > available + 1e-9;
-    })) return false;
+    // Wastage is observable before opening stock is counted. Keep the full
+    // deduction (including negative balances) rather than hiding uncounted losses.
     setData((current) => ({ ...current, products: current.products.map((product) => {
       const entries = product.recipeId ? [] : [...deductions.values()].filter((entry) => entry.productId === product.id);
-      return entries.length ? { ...product, stock: { ...product.stock, ...Object.fromEntries(entries.map((entry) => [entry.siteId, Math.max(0, (product.stock[entry.siteId] ?? 0) - entry.quantity)])) } } : product;
+      return entries.length ? { ...product, stock: { ...product.stock, ...Object.fromEntries(entries.map((entry) => [entry.siteId, (product.stock[entry.siteId] ?? 0) - entry.quantity])) } } : product;
     }), cocktailRecipes: current.cocktailRecipes.map((recipe) => {
       const product = current.products.find((item) => item.recipeId === recipe.id);
       const entries = [...deductions.values()].filter((entry) => entry.productId === product?.id);
-      return entries.length ? { ...recipe, premixStockMlBySite: { ...recipe.premixStockMlBySite, ...Object.fromEntries(entries.map((entry) => [entry.siteId, Math.max(0, (recipe.premixStockMlBySite[entry.siteId] ?? 0) - entry.quantity)])) } } : recipe;
+      return entries.length ? { ...recipe, premixStockMlBySite: { ...recipe.premixStockMlBySite, ...Object.fromEntries(entries.map((entry) => [entry.siteId, (recipe.premixStockMlBySite[entry.siteId] ?? 0) - entry.quantity])) } } : recipe;
     }) }));
     setOperations((current) => ({ ...current, wastage: [...records, ...current.wastage] }));
     return true;

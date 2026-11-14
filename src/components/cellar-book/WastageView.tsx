@@ -321,7 +321,7 @@ export default function WastageView() {
         notes: wastageForm.notes.trim(),
       });
     }
-    if (!recordWastage(records)) { toast.error("Wastage was not saved", { description: "Check the pub/supplier assignment, container volume/case size and available stock. Wastage cannot exceed recorded stock." }); return; }
+    if (!recordWastage(records)) { toast.error("Wastage was not saved", { description: "Check your wastage permission, pub/supplier assignment and container volume/case size. Stock does not need to be counted first." }); return; }
     setWastageOpen(false);
     setWastageForm(emptyWastageForm(siteId === "group" ? "" : siteId, today));
     toast.success("Wastage queued", { description: "Stock deduction is queued too. Wait for Saved before leaving." });
@@ -397,7 +397,7 @@ export default function WastageView() {
         <div className="max-w-2xl">
           <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Daily cellar records</p>
           <h2 className="mt-1 font-heading text-3xl tracking-tight">Keep the small losses visible.</h2>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">Log wastage by pub and item, and keep a dated record of every draught line clean.</p>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">Log wastage by pub and item, and keep a dated record of every draught line clean. You can record wastage before stock is counted; the balance may become negative until stock is reconciled.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {canAddProducts && <Link href="/products" className="inline-flex min-h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted"><PackagePlus size={15} /> Add stock item</Link>}
@@ -519,7 +519,7 @@ export default function WastageView() {
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-heading text-2xl">Record daily wastage</DialogTitle>
-            <DialogDescription>Add every affected item, then save them together with the same pub, date and reason. Draught, spirits and wine use ml; case-counted items use individual bottles/containers. Stock is reduced in its original unit.</DialogDescription>
+            <DialogDescription>Add every affected item, then save them together with the same pub, date and reason. Draught, spirits and wine use ml; case-counted items use individual bottles/containers. Stock is reduced in its original unit. You can log losses before counting stock; negative balances are allowed until stock is reconciled.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2">
