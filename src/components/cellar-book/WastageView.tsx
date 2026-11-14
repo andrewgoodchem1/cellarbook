@@ -517,7 +517,7 @@ export default function WastageView() {
       {canAddProducts && <p className="text-xs leading-5 text-muted-foreground">Need to record a cocktail mix or another house item? <Link href="/products" className="font-semibold text-primary underline underline-offset-4">Add it to the stock catalogue</Link>, then select it in a wastage entry.</p>}
 
       <Dialog open={wastageOpen} onOpenChange={setWastageOpen}>
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogContent className="max-h-[90vh] sm:max-w-3xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-heading text-2xl">Record daily wastage</DialogTitle>
             <DialogDescription>Add every affected item, then save them together with the same pub, date and reason. Draught uses UK pints; spirits and wine use ml; case-counted items use individual bottles/containers. Stock is reduced in its original unit. You can log losses before counting stock; negative balances are allowed until stock is reconciled.</DialogDescription>
@@ -546,12 +546,12 @@ export default function WastageView() {
                     ? isDraught ? `${quantity.toFixed(2)} UK pints · ${compactNumber(quantity * UK_PINT_ML)} ml` : `${compactNumber(Math.round(quantity))} ml · ${volumeEquivalent(product.category, Math.round(quantity), product.containerMl ?? inferContainerMl(product.pack))}`
                     : "";
                   return (
-                    <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
-                      <div className="min-w-0 space-y-1.5">
+                    <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 grid-cols-[minmax(0,1fr)_auto] items-end">
+                      <div className="col-span-2 min-w-0 space-y-1.5">
                         <Label htmlFor={`wastage-product-${index}`}>Stock item {index + 1}</Label>
                         <Select value={line.productId || "choose-item"} items={{ "choose-item": "Choose an item", ...getProductCategorySelectItems(wastageProducts, (item) => item.category === "Draught" ? <span className="block"><span className="block font-medium">{productLabel({ name: item.name, flavour: item.flavour })}</span><span className="block text-xs text-muted-foreground"> · {item.pack} · UK pints</span></span> : `${productLabel(item)} · ${wastageEntryUnit(item) === "ml" ? "ml" : `per ${wastageEntryUnit(item)}`}`) }} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
                           <SelectTrigger id={`wastage-product-${index}`} multiline className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
-                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={wastageProducts} formatOption={(item) => item.category === "Draught" ? <span className="block"><span className="block font-medium">{productLabel({ name: item.name, flavour: item.flavour })}</span><span className="block text-xs text-muted-foreground"> · {item.pack} · UK pints</span></span> : `${productLabel(item)} · ${wastageEntryUnit(item) === "ml" ? "ml" : `per ${wastageEntryUnit(item)}`}`} /></SelectContent>
+                          <SelectContent wide alignItemWithTrigger={false}><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={wastageProducts} formatOption={(item) => item.category === "Draught" ? <span className="block"><span className="block font-medium">{productLabel({ name: item.name, flavour: item.flavour })}</span><span className="block text-xs text-muted-foreground"> · {item.pack} · UK pints</span></span> : `${productLabel(item)} · ${wastageEntryUnit(item) === "ml" ? "ml" : `per ${wastageEntryUnit(item)}`}`} /></SelectContent>
                         </Select>
                         {isDraught && <p className="text-xs text-muted-foreground">{product?.pack} stock · enter the loss in UK pints.</p>}
                         {isDraught && canDo("view-prices") && <p className="text-xs tabular-nums text-muted-foreground">{costPerPint === null ? "Set a valid keg/cask size and catalogue cost to calculate wastage cost." : <>{money(costPerPint)} per UK pint{Number.isFinite(quantity) && quantity > 0 ? ` · ${money(costPerPint * quantity)} estimated loss` : ""} · catalogue purchase cost, not selling price</>}</p>}

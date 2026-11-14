@@ -74,7 +74,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[88dvh] max-w-lg overflow-y-auto">
+      <DialogContent className="max-h-[88dvh] sm:max-w-2xl overflow-y-auto">
         {savedTransfer ? <>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><Check size={20} className="text-primary" /> Transfer recorded</DialogTitle>
@@ -130,8 +130,8 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="transfer-product">Product</Label><p className="text-xs text-muted-foreground">Only suppliers connected to both selected pubs are eligible. Ask an admin to update assignments if an item is missing.</p>
             <Select value={productId || "choose-product"} items={{ "choose-product": "Choose a product", ...getProductCategorySelectItems(eligibleProducts, (item) => `${productLabel(item)} · ${item.pack}`) }} onValueChange={(value) => { if (value) { setProductId(value === "choose-product" ? "" : value); setQuantity(""); } }}>
-              <SelectTrigger id="transfer-product" className="w-full"><SelectValue placeholder="Choose a product" /></SelectTrigger>
-              <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem><ProductCategorySelectOptions products={eligibleProducts} formatOption={(item) => `${productLabel(item)} · ${item.pack}`} /></SelectContent>
+              <SelectTrigger id="transfer-product" multiline className="w-full"><SelectValue placeholder="Choose a product" /></SelectTrigger>
+              <SelectContent wide alignItemWithTrigger={false}><SelectItem value="choose-product">Choose a product</SelectItem><ProductCategorySelectOptions products={eligibleProducts} formatOption={(item) => `${productLabel(item)} · ${item.pack}`} /></SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">
