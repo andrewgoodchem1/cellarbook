@@ -17,6 +17,7 @@ import {
   type TeamMember,
 } from "@/lib/cellar-data";
 import { requireUser } from "@/lib/auth";
+import { canManageCustomerOrganisations } from "@/lib/cellar-owner";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
 import { productServesSites, wastageRecordStockQuantity } from "@/lib/cellar-site-stock";
@@ -289,11 +290,6 @@ async function assertWorkspaceChanges(
   };
 }
 
-function isVerifiedPlatformOwner(currentUser: { email: string; emailVerified: boolean }): boolean {
-  const ownerEmail = process.env.CELLARBOOK_OWNER_EMAIL?.trim().toLowerCase();
-  return Boolean(ownerEmail && currentUser.emailVerified && currentUser.email.trim().toLowerCase() === ownerEmail);
-}
-
 export async function rememberCellarPub(groupId: string, siteId: string) {
   const currentUser = await requireUser();
   if (!groupId || !siteId) fail("Choose an organisation and pub.");
@@ -318,8 +314,8 @@ export async function createCellarGroup(name: string, importedPayload?: unknown)
   const currentUser = await requireUser();
   if (await hasPendingCellarJoinRequest(currentUser.id) || await hasOpenCellarInvitation(currentUser.email)) fail("Your invitation is waiting for admin approval. Do not create a new pub group.");
   const memberships = await getCellarMemberships(currentUser.id);
-  if (memberships.length && !isVerifiedPlatformOwner(currentUser)) {
-    fail("Only the verified platform owner can create additional customer organisations.");
+  if (memberships.length && !canManageCustomerOrganisations(currentUser)) {
+    fail("Only the configured platform owner can create additional customer organisations.");
   }
   if (memberships.length && importedPayload !== undefined) fail("New customer organisations must start empty.");
   const groupName = name.trim();
