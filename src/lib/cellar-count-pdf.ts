@@ -1,17 +1,19 @@
+import { countSupplierSections } from "@/lib/cellar-count-sections";
 import { jsPDF } from "jspdf";
-import { productLabel, productUnitLabel, type Product, type StockCount } from "@/lib/cellar-data";
+import { productLabel, productUnitLabel, type Product, type StockCount, type Supplier } from "@/lib/cellar-data";
 import { productCategoryLabel } from "@/lib/cellar-draught-types";
 import { dateLabel, formatQuantity } from "@/lib/cellar-utils";
 
 interface CountPdfOptions {
   count: StockCount;
   products: Product[];
+  suppliers?: Supplier[];
   siteName: string;
   blank: boolean;
 }
 
 /** Export only the selected sheet's saved product IDs, not today's supplier range. No prices. */
-export function createStockCountPdf({ count, products, siteName, blank }: CountPdfOptions): jsPDF {
+export function createStockCountPdf({ count, products, suppliers = [], siteName, blank }: CountPdfOptions): jsPDF {
   const pdf = new jsPDF({ unit: "pt", format: "a4", orientation: "landscape" });
   const width = pdf.internal.pageSize.getWidth();
   const height = pdf.internal.pageSize.getHeight();
@@ -41,39 +43,63 @@ export function createStockCountPdf({ count, products, siteName, blank }: CountP
     y = 128;
   };
   header();
-  for (const [productId, quantity] of Object.entries(count.quantities)) {
-    const product = productById.get(productId);
-    const name = product ? `${productLabel(product)}\n${productCategoryLabel(product)}` : `Unavailable product (${productId})`;
-    const pack = product ? `${product.pack}\nper ${productUnitLabel(product)}` : "Unknown pack";
-    pdf.setFont("helvetica", "normal");
+  const selectedProducts = products.filter((product) => Object.hasOwn(count.quantities, product.id));
+  const sections = countSupplierSections(selectedProducts, suppliers).flatMap((supplier) => supplier.categories.map((category) => ({
+    label: `${supplier.label} / ${category.label}`,
+    ids: category.products.map((product) => product.id),
+  })));
+  const missingIds = Object.keys(count.quantities).filter((id) => !productById.has(id));
+  if (missingIds.length) sections.push({ label: "Unavailable products / Review required", ids: missingIds });
+  const sectionHeading = (label: string, continued = false) => {
+    pdf.setFont("helvetica", "bold");
     pdf.setFontSize(10);
-    const nameLines: string[] = pdf.splitTextToSize(name, 270);
-    const packLines: string[] = pdf.splitTextToSize(pack, 165);
-    const rowHeight = Math.max(40, Math.max(nameLines.length, packLines.length) * 12 + 16);
-    // Extremely long legacy labels are split across pages, never clipped or drawn off-page.
-    const linesPerPage = Math.floor((bottom - 128 - 16) / 12);
-    for (let offset = 0; offset < Math.max(nameLines.length, packLines.length); offset += linesPerPage) {
-      const names = nameLines.slice(offset, offset + linesPerPage);
-      const packs = packLines.slice(offset, offset + linesPerPage);
-      const segmentHeight = Math.min(rowHeight, Math.max(40, Math.max(names.length, packs.length) * 12 + 16));
-      if (y + segmentHeight > bottom) { pdf.addPage(); header(); }
+    const lines: string[] = pdf.splitTextToSize(`${label}${continued ? " (continued)" : ""}`, right - margin - 10);
+    pdf.setFillColor(242, 242, 242);
+    const headingHeight = lines.length * 12 + 12;
+    pdf.rect(margin, y - 2, right - margin, headingHeight, "F");
+    pdf.text(lines, margin + 5, y + 9);
+    y += headingHeight + 4;
+  };
+  for (const section of sections) {
+    // Keep a heading with at least one row, rather than leaving it at a page foot.
+    if (y + 86 > bottom) { pdf.addPage(); header(); }
+    sectionHeading(section.label);
+    for (const productId of section.ids) {
+      const quantity = count.quantities[productId];
+      const product = productById.get(productId);
+      const name = product ? `${productLabel(product)}\n${productCategoryLabel(product)}` : `Unavailable product (${productId})`;
+      const pack = product ? `${product.pack}\nper ${productUnitLabel(product)}` : "Unknown pack";
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(10);
-      if (names.length) pdf.text(names, margin + 5, y + 10);
-      if (packs.length) pdf.text(packs, 325, y + 10);
-      if (!blank && offset === 0) {
-        const expected = count.expected[productId] ?? 0;
-        pdf.text(formatQuantity(expected), 565, y + 10, { align: "right" });
-        pdf.text(formatQuantity(quantity), 660, y + 10, { align: "right" });
-        pdf.text(formatQuantity(quantity - expected), right - 5, y + 10, { align: "right" });
+      const nameLines: string[] = pdf.splitTextToSize(name, 270);
+      const packLines: string[] = pdf.splitTextToSize(pack, 165);
+      const rowHeight = Math.max(40, Math.max(nameLines.length, packLines.length) * 12 + 16);
+      // Extremely long legacy labels are split across pages, never clipped or drawn off-page.
+      const headingLines = pdf.splitTextToSize(`${section.label} (continued)`, right - margin - 10).length;
+      const linesPerPage = Math.max(1, Math.floor((bottom - 128 - headingLines * 12 - 32) / 12));
+      for (let offset = 0; offset < Math.max(nameLines.length, packLines.length); offset += linesPerPage) {
+        const names = nameLines.slice(offset, offset + linesPerPage);
+        const packs = packLines.slice(offset, offset + linesPerPage);
+        const segmentHeight = Math.min(rowHeight, Math.max(40, Math.max(names.length, packs.length) * 12 + 16));
+        if (y + segmentHeight > bottom) { pdf.addPage(); header(); sectionHeading(section.label, true); }
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(10);
+        if (names.length) pdf.text(names, margin + 5, y + 10);
+        if (packs.length) pdf.text(packs, 325, y + 10);
+        if (!blank && offset === 0) {
+          const expected = count.expected[productId] ?? 0;
+          pdf.text(formatQuantity(expected), 565, y + 10, { align: "right" });
+          pdf.text(formatQuantity(quantity), 660, y + 10, { align: "right" });
+          pdf.text(formatQuantity(quantity - expected), right - 5, y + 10, { align: "right" });
+        }
+        if (blank && offset === 0) {
+          pdf.line(555, y + 20, 615, y + 20);
+          pdf.line(650, y + 20, right - 5, y + 20);
+        }
+        pdf.setDrawColor(210);
+        pdf.line(margin, y + segmentHeight - 5, right, y + segmentHeight - 5);
+        y += segmentHeight;
       }
-      if (blank && offset === 0) {
-        pdf.line(555, y + 20, 615, y + 20);
-        pdf.line(650, y + 20, right - 5, y + 20);
-      }
-      pdf.setDrawColor(210);
-      pdf.line(margin, y + segmentHeight - 5, right, y + segmentHeight - 5);
-      y += segmentHeight;
     }
   }
   if (!Object.keys(count.quantities).length) pdf.text("No products on this sheet.", margin, y + 12);
