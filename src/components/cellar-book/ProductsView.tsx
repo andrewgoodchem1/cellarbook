@@ -33,7 +33,7 @@ function productContainerDetails(product: Product) {
   const containersPerCase = product.bottlesPerCase ?? inferCaseSize(product.pack);
   return {
     volume: `${volume} ml per container`,
-    case: containersPerCase ? `${containersPerCase} containers per case` : `per ${productUnitLabel(product)}`,
+    case: product.unit === "case" && containersPerCase ? `${containersPerCase} containers per case` : `per ${productUnitLabel(product)}`,
   };
 }
 
@@ -128,7 +128,10 @@ export default function ProductsView() {
   const openCopy = (product: Product) => {
     setEditingProduct(null);
     setCopyingProduct(true);
-    setForm(formFromProduct(product));
+    const copied = formFromProduct(product);
+    setForm(product.category === "Spirits" && product.unit === "case"
+      ? { ...copied, unit: "each", caseSize: "", cost: "0", par: "0", sitePars: {} }
+      : copied);
     setProductDialogOpen(true);
   };
 
@@ -137,7 +140,7 @@ export default function ProductsView() {
     const tracksLiquidVolume = usesContainerDetails(form.category, form.unit);
     const isPostMix = form.category === "Soft Drinks" && form.unit === "litre";
     const invalidContainer = tracksLiquidVolume && (!Number.isFinite(Number(form.containerMl)) || Number(form.containerMl) <= 0);
-    const invalidCaseSize = tracksLiquidVolume && ![6, 12, 15, 24].includes(Number(form.caseSize));
+    const invalidCaseSize = tracksLiquidVolume && form.unit === "case" && (!Number.isInteger(Number(form.caseSize)) || Number(form.caseSize) <= 0);
     const invalidPostMixRatio = isPostMix && form.postMixWaterParts.trim() !== "" && (!Number.isFinite(Number(form.postMixWaterParts)) || Number(form.postMixWaterParts) <= 0);
     if (!form.name.trim() || (!tracksLiquidVolume && !form.pack.trim()) || !suppliers.some((supplier) => supplier.id === form.supplierId) || invalidContainer || invalidCaseSize || invalidPostMixRatio || !Number.isFinite(Number(form.par)) || Number(form.par) < 0 || !Number.isFinite(Number(form.cost)) || Number(form.cost) < 0 || hasInvalidSitePar) {
       toast.error("Complete the product details", { description: "Choose a supplier and add a name, valid packaging details, and a valid par level before saving." });
@@ -147,13 +150,13 @@ export default function ProductsView() {
     const flavour = form.flavour.trim() || undefined;
     const parBySite = Object.fromEntries(Object.entries(sitePars).flatMap(([id, value]) => value.trim() === "" ? [] : [[id, Number(value)]]));
     const packDetails = tracksLiquidVolume ? {
-      bottlesPerCase: Number(caseSize),
+      bottlesPerCase: form.unit === "case" ? Number(caseSize) : undefined,
       containerMl: Number(containerMl),
     } : {};
     const mixDetails = isPostMix && postMixWaterParts.trim() !== ""
       ? { postMixWaterParts: Number(postMixWaterParts) }
       : { postMixWaterParts: undefined };
-    const pack = tracksLiquidVolume ? `${caseSize} × ${containerMl}ml` : form.pack.trim();
+    const pack = tracksLiquidVolume ? form.unit === "case" ? `${caseSize} × ${containerMl}ml` : `${containerMl}ml each` : form.pack.trim();
     if (editingProduct) {
       if (!updateProduct({ ...editingProduct, ...productFields, ...packDetails, ...mixDetails, name: form.name.trim(), flavour, pack, par: Number(form.par), parBySite, cost: Number(form.cost) })) {
         toast.error("Product changes weren’t saved", { description: "Enable Manage products and View supplier prices, and choose a supplier serving your assigned pubs." });
@@ -305,7 +308,9 @@ export default function ProductsView() {
                 setForm((current) => ({
                   ...current,
                   category: nextCategory,
-                  unit: bottleCountCategories.includes(nextCategory) && !bottleCountCategories.includes(current.category)
+                  unit: nextCategory === "Spirits" && current.category !== "Spirits"
+                    ? editingProduct?.unit === "case" ? "case" : "each"
+                    : bottleCountCategories.includes(nextCategory) && !bottleCountCategories.includes(current.category)
                     ? ["Spirits", "Wine"].includes(nextCategory) ? "bottle" : "case"
                     : nextCategory === "Soft Drinks" && current.category !== "Soft Drinks"
                       ? "case"
@@ -335,9 +340,11 @@ export default function ProductsView() {
             </div>}
             <div className="space-y-1.5">
               <Label htmlFor="product-unit">Stock count unit</Label>
-              {bottleCountCategories.includes(form.category) ? (
+              {form.category === "Spirits" && editingProduct?.unit !== "case" ? (
+                <><Input id="product-unit" readOnly value="Each bottle" /><p className="text-xs text-muted-foreground">Cost and par are per individual bottle. Enter its volume in ml below.</p></>
+              ) : bottleCountCategories.includes(form.category) ? (
                 <>
-                  <Select value={form.unit === "case" ? "case" : "bottle"} onValueChange={(value) => value && setForm((current) => ({ ...current, unit: value }))}>
+                  <Select value={form.unit === "case" ? "case" : "bottle"} disabled={Boolean(form.category === "Spirits" && editingProduct?.unit === "case")} onValueChange={(value) => value && setForm((current) => ({ ...current, unit: value }))}>
                     <SelectTrigger id="product-unit" className="w-full"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectItem value="bottle">Each bottle or can</SelectItem><SelectItem value="case">Case</SelectItem></SelectContent>
                   </Select>
@@ -354,7 +361,8 @@ export default function ProductsView() {
                 <Input id="product-unit" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} placeholder="case, keg, bottle…" />
               )}
             </div>
-            {usesContainerDetails(form.category, form.unit) && <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2"><div className="space-y-1.5"><Label htmlFor="product-container-volume">Bottle / container volume (ml)</Label><Input id="product-container-volume" type="number" min="1" step="1" value={form.containerMl} onChange={(event) => setForm({ ...form, containerMl: event.target.value })} placeholder="e.g. 330" /><p className="text-xs leading-5 text-muted-foreground">Volume of one bottle or container.</p></div><div className="space-y-1.5"><Label htmlFor="product-case-size">Containers per case</Label><Select value={form.caseSize || "unset"} onValueChange={(value) => value && setForm((current) => ({ ...current, caseSize: value === "unset" ? "" : value }))}><SelectTrigger id="product-case-size" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unset">Choose containers</SelectItem>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>{formatQuantity(size)} containers</SelectItem>)}</SelectContent></Select><p className="text-xs leading-5 text-muted-foreground">Used when a count is entered as cases or individual bottles.</p></div></div>}
+            {form.category === "Spirits" && editingProduct?.unit === "case" && <p className="text-xs text-warning sm:col-span-2">This saved product is counted by case. Its unit is retained to protect existing stock and costs. Create a new individual-bottle product instead of converting this balance.</p>}
+            {usesContainerDetails(form.category, form.unit) && <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2"><div className="space-y-1.5"><Label htmlFor="product-container-volume">Bottle / container volume (ml)</Label><Input id="product-container-volume" type="number" min="1" step="1" value={form.containerMl} onChange={(event) => setForm({ ...form, containerMl: event.target.value })} placeholder={form.category === "Spirits" ? "e.g. 700" : "e.g. 330"} /><p className="text-xs leading-5 text-muted-foreground">Volume of one bottle or container.</p></div>{form.unit === "case" && <div className="space-y-1.5"><Label htmlFor="product-case-size">Containers per case</Label><Input id="product-case-size" type="number" min="1" step="1" value={form.caseSize} onChange={(event) => setForm({ ...form, caseSize: event.target.value })} placeholder="e.g. 24" /><p className="text-xs leading-5 text-muted-foreground">Used when a count is entered as cases or individual bottles.</p></div>}</div>}
             {form.category === "Soft Drinks" && form.unit === "litre" && <div className="space-y-2 rounded-sm border border-border bg-muted/25 p-3 sm:col-span-2"><div className="space-y-1.5"><Label htmlFor="product-postmix-ratio">Water parts per 1 part syrup</Label><Input id="product-postmix-ratio" type="number" min="0.1" step="0.1" value={form.postMixWaterParts} onChange={(event) => setForm({ ...form, postMixWaterParts: event.target.value })} placeholder="e.g. 5" /><p className="text-xs leading-5 text-muted-foreground">Enter 5 for a 1:5 syrup-to-water mix. One litre of syrup then makes 6 litres poured.</p></div>{Number(form.postMixWaterParts) > 0 && Number(form.cost) >= 0 && <p className="text-sm font-medium text-primary">Poured drink cost · {money(Number(form.cost) / (1 + Number(form.postMixWaterParts)))} per litre</p>}</div>}
             <div className="space-y-1.5"><Label htmlFor="product-par">Default par level</Label><Input id="product-par" type="number" min="0" step="1" value={form.par} onChange={(event) => setForm({ ...form, par: event.target.value })} /></div>
             <div className="space-y-2 sm:col-span-2"><div><p className="text-sm font-medium">Par by pub</p><p className="text-xs leading-5 text-muted-foreground">Set each target in {form.unit}. Leave a field blank to use the default par.</p></div><div className="grid gap-2 sm:grid-cols-2">{sites.map((site) => <div key={site.id} className="flex items-center justify-between gap-3 rounded-sm border border-border bg-muted/20 px-3 py-2"><Label htmlFor={`product-par-${site.id}`} className="min-w-0 truncate text-xs">{site.name}</Label><Input id={`product-par-${site.id}`} type="number" min="0" step="1" inputMode="numeric" aria-label={`${site.name} par level`} placeholder={`Default · ${form.par}`} value={form.sitePars[site.id] ?? ""} onChange={(event) => setForm((current) => ({ ...current, sitePars: { ...current.sitePars, [site.id]: event.target.value } }))} className="h-8 w-24 shrink-0 text-right tabular-nums" /></div>)}</div></div>
