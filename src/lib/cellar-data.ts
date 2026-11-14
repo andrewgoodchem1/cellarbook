@@ -62,9 +62,10 @@ export interface Product {
   opening: Record<string, number>;
 }
 
-export function productLabel(product: Pick<Product, "name" | "flavour">): string {
+export function productLabel(product: Pick<Product, "name" | "flavour"> & Partial<Pick<Product, "category" | "pack">>): string {
   const flavour = product.flavour?.trim();
-  return flavour ? `${product.name} · ${flavour}` : product.name;
+  const name = flavour ? `${product.name} · ${flavour}` : product.name;
+  return product.category === "Draught" && product.pack?.trim() ? `${name} · ${product.pack.trim()}` : name;
 }
 
 export function inferContainerMl(pack: string): number | undefined {
@@ -281,6 +282,8 @@ export const permissionActions = [
   "upload-delivery",
   "edit",
   "manage-users",
+  "manage-products",
+  "view-settings",
   "stock-take",
   "transfer-stock",
   "record-wastage",
@@ -540,7 +543,9 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
 
 export function can(role: Role, action: PermissionAction, overrides?: RolePermissionOverrides): boolean {
   if (role === "Group Admin") return true;
-  if (role === "Bar Supervisor" && action === "view-team") return false;
+
+  if (action === "manage-products" && !can(role, "view-prices", overrides)) return false;
+  if (action === "view-team" && overrides?.[role]?.["manage-users"] === true) return true;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;
   if (action === "record-wastage") return role !== "Stock Taker";

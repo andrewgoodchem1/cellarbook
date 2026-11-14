@@ -39,7 +39,15 @@ function createExtractedLines(extraction: SupplierDocumentExtraction, products: 
   const direction = type === "Credit note" ? -1 : 1;
   return extraction.lines.map((line, index) => {
     const normalizedDescription = normalizeProductName(line.description);
-    const matches = products.filter((product) => normalizeProductName(productLabel(product)) === normalizedDescription);
+    const matches = products.filter((product) => {
+      const name = normalizeProductName(productLabel({ name: product.name, flavour: product.flavour }));
+      const fullName = normalizeProductName(productLabel(product));
+      const matchesName = name === normalizedDescription || fullName === normalizedDescription;
+      if (!matchesName) return false;
+      // Never select a keg size by name alone when the printed pack differs.
+      return product.category !== "Draught" || !line.pack?.trim()
+        || normalizeProductName(product.pack) === normalizeProductName(line.pack);
+    });
     const match = matches.length === 1 ? matches[0] : undefined;
     const quantity = Math.abs(line.quantity ?? 0) * direction;
     const unitCost = Math.abs(line.unitCost ?? 0);

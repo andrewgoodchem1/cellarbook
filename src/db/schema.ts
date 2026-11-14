@@ -119,7 +119,8 @@ export const cellarMembership = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("cellar_membership_user_idx").on(t.userId),
+    uniqueIndex("cellar_membership_group_user_idx").on(t.groupId, t.userId),
+    index("cellar_membership_user_idx").on(t.userId),
     index("cellar_membership_group_idx").on(t.groupId),
   ],
 );
@@ -144,6 +145,13 @@ export const cellarInvite = pgTable(
     index("cellar_invite_group_email_idx").on(t.groupId, t.email),
   ],
 );
+
+export const cellarJoinRequest = pgTable("cellar_join_request", {
+  id: text("id").primaryKey(),
+  inviteId: text("invite_id").notNull().references(() => cellarInvite.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("cellar_join_request_invite_user_idx").on(t.inviteId, t.userId)]);
 
 export const cellarWorkspace = pgTable("cellar_workspace", {
   groupId: text("group_id").primaryKey().references(() => cellarGroup.id, { onDelete: "cascade" }),

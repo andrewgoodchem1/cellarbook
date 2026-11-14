@@ -54,7 +54,7 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
           }
         }
       }
-      await createCellarGroup(groupName, importedPayload);
+      const createdGroup = await createCellarGroup(groupName, importedPayload);
       let failedPhotoTransfers = 0;
       const legacyPhotos = importedData?.documents.filter((document) => document.sourcePhotoId && !/^https:\/\//i.test(document.sourcePhotoId)) ?? [];
       const legacyPhotoIds = legacyPhotos.map((document) => document.sourcePhotoId as string);
@@ -72,7 +72,7 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
             failedPhotoTransfers += 1;
             continue;
           }
-          const target = await startCellarPhotoUpload({ filename: `paperwork-${photoUrls.size + 1}`, contentType, size: photo.size, siteId: sourceDocument.siteId, documentType: sourceDocument.type });
+          const target = await startCellarPhotoUpload({ filename: `paperwork-${photoUrls.size + 1}`, contentType, size: photo.size, siteId: sourceDocument.siteId, documentType: sourceDocument.type, groupId: createdGroup.groupId });
           const response = await fetch(target.uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: photo });
           if (!response.ok) {
             failedPhotoTransfers += 1;
@@ -84,14 +84,15 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
         }
       }
       if (photoUrls.size) {
-        const snapshot = await getCellarSnapshot();
+        const snapshot = await getCellarSnapshot(createdGroup.groupId);
         const updatePhoto = (document: CellarDocument) => ({ ...document, sourcePhotoId: document.sourcePhotoId ? photoUrls.get(document.sourcePhotoId) ?? document.sourcePhotoId : undefined });
-        await saveCellarSnapshot({
+        const photoSave = await saveCellarSnapshot({
           data: { ...snapshot.data, documents: snapshot.data.documents.map(updatePhoto) },
           reviewDrafts: snapshot.reviewDrafts.map((draft) => ({ ...draft, document: updatePhoto(draft.document) })),
           operations: snapshot.operations,
           rolePermissionOverrides: snapshot.rolePermissionOverrides,
-        }, snapshot.revision);
+        }, snapshot.revision, createdGroup.groupId);
+        if ("conflict" in photoSave) throw new Error("Your group was created, but another save changed its records. Reopen it before transferring older photos.");
       }
       if (!failedPhotoTransfers && importedData) {
         window.localStorage.removeItem(savedDataKey);

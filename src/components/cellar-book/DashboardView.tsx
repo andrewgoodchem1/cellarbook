@@ -1,5 +1,8 @@
 "use client";
 
+
+import { productServesSites } from "@/lib/cellar-site-stock";
+
 import Link from "next/link";
 import { useMemo } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Beer, Boxes, CircleAlert, FileCheck2, FileClock, PoundSterling, Truck } from "lucide-react";
@@ -14,7 +17,7 @@ const weekStarts = ["2026-09-30", "2026-10-07", "2026-10-14", "2026-10-21", "202
 export default function DashboardView() {
   const { data, siteId, canDo, memberName } = useCellarBook();
   const sites = data.sites;
-  const suppliers = data.suppliers.filter((supplier) => !supplier.archived);
+  const suppliers = data.suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => siteId === "group" || id === siteId));
   const supplierName = (id: string) => getSupplierName(id, data.suppliers);
   const greetingName = memberName.split(" ")[0] || "team";
   const siteIds = siteId === "group" ? sites.map((site) => site.id) : [siteId];
@@ -25,7 +28,8 @@ export default function DashboardView() {
   const deliveries = documents.filter((document) => document.type === "Delivery note" && document.deliveryDate >= "2026-11-04");
   const receivedValue = documents.filter((document) => document.type === "Delivery note" && document.status === "Approved" && document.deliveryDate >= "2026-11-04").reduce((sum, document) => sum + document.total, 0);
   const credits = documents.filter((document) => document.type === "Credit note" && document.status !== "Approved").length;
-  const onHandValue = data.products.reduce((sum, product) => sum + stockValue(product, siteIds), 0);
+  const siteProducts = data.products.filter((product) => productServesSites(product, data.suppliers, siteIds));
+  const onHandValue = siteProducts.reduce((sum, product) => sum + stockValue(product, siteIds), 0);
 
   const spendByWeek = useMemo(() => weekStarts.map((start, index) => {
     const end = weekStarts[index + 1] ?? "2026-11-11";
@@ -49,7 +53,7 @@ export default function DashboardView() {
     { title: "Deliveries this week", value: String(deliveries.length).padStart(2, "0"), note: "Since 04 November", icon: Truck, change: `${deliveries.reduce((sum, document) => sum + document.lines.reduce((lineSum, line) => lineSum + line.quantity, 0), 0)} line items`, warm: false },
     { title: "Value received", value: visibleMoney ? money(receivedValue) : "••••••", note: "Approved deliveries", icon: PoundSterling, change: visibleMoney ? "Net of credits" : "Hidden for this role", warm: false },
     { title: "Open credit notes", value: String(credits).padStart(2, "0"), note: "Waiting to be matched", icon: ArrowDownRight, change: "Check supplier claims", warm: true },
-    { title: "Stock value on hand", value: visibleMoney ? money(onHandValue) : "••••••", note: "Current ledger balance", icon: Boxes, change: `${data.products.filter((product) => !product.archived).length} active products`, warm: false },
+    { title: "Stock value on hand", value: visibleMoney ? money(onHandValue) : "••••••", note: "Current ledger balance", icon: Boxes, change: `${siteProducts.filter((product) => !product.archived).length} active products`, warm: false },
   ];
 
   return (

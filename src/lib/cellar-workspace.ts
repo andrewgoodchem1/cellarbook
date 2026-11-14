@@ -1,9 +1,11 @@
 import "server-only";
 
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { cookies } from "next/headers";
+
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
-import { cellarGroup, cellarInvite, cellarMembership, cellarWorkspace, user } from "@/db/schema";
+import { cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
 import {
   can,
   createEmptyState,
@@ -26,6 +28,8 @@ export interface CellarPayload {
 }
 
 export interface CellarSnapshot extends CellarPayload {
+  groupId: string;
+  selectedSiteId?: string;
   revision: number;
   groupName: string;
   role: Role;
@@ -95,7 +99,9 @@ export function normaliseCellarPayload(value: unknown): CellarPayload {
   };
 }
 
-export async function getCellarMembership(userId: string): Promise<CellarMembershipRecord | null> {
+export const ACTIVE_ORGANISATION_COOKIE = "cellarbook-organisation";
+
+export async function getCellarMemberships(userId: string): Promise<CellarMembershipRecord[]> {
   const rows = await db
     .select({
       id: cellarMembership.id,
@@ -108,30 +114,49 @@ export async function getCellarMembership(userId: string): Promise<CellarMembers
     .from(cellarMembership)
     .innerJoin(cellarGroup, eq(cellarMembership.groupId, cellarGroup.id))
     .where(eq(cellarMembership.userId, userId))
-    .limit(1);
+    .orderBy(asc(cellarMembership.createdAt), asc(cellarMembership.id));
+  return rows.filter((row) => roles.includes(row.role as Role))
+    .map((row) => ({ ...row, role: row.role as Role, siteIds: row.siteIds ?? [] }));
+}
 
-  const row = rows[0];
-  if (!row || !roles.includes(row.role as Role)) return null;
-  return { ...row, role: row.role as Role, siteIds: row.siteIds ?? [] };
+export async function getCellarMembership(userId: string, groupId?: string): Promise<CellarMembershipRecord | null> {
+  // A cookie is only a preference, never proof of access. Bound actions pass
+  // their rendered organisation explicitly so another tab cannot redirect writes.
+  if (groupId !== undefined && !groupId.trim()) return null;
+  const selectedId = groupId ?? (await cookies()).get(ACTIVE_ORGANISATION_COOKIE)?.value;
+  const memberships = await getCellarMemberships(userId);
+  if (selectedId) return memberships.find((member) => member.groupId === selectedId) ?? null;
+  return memberships[0] ?? null;
+}
+
+export async function setActiveCellarOrganisation(groupId: string): Promise<void> {
+  (await cookies()).set(ACTIVE_ORGANISATION_COOKIE, groupId, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 30,
+  });
 }
 
 export async function getGroupRoster(groupId: string): Promise<TeamMember[]> {
-  const members = await db
-    .select({
-      id: cellarMembership.id,
-      name: user.name,
-      email: user.email,
-      role: cellarMembership.role,
-      sites: cellarMembership.siteIds,
-    })
-    .from(cellarMembership)
-    .innerJoin(user, eq(cellarMembership.userId, user.id))
-    .where(eq(cellarMembership.groupId, groupId));
-
-  const invitations = await db
-    .select({ id: cellarInvite.id, name: cellarInvite.name, email: cellarInvite.email, role: cellarInvite.role, sites: cellarInvite.siteIds })
-    .from(cellarInvite)
-    .where(and(eq(cellarInvite.groupId, groupId), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date())));
+  const [members, invitations] = await Promise.all([
+    db
+      .select({
+        id: cellarMembership.id,
+        name: user.name,
+        email: user.email,
+        role: cellarMembership.role,
+        sites: cellarMembership.siteIds,
+      })
+      .from(cellarMembership)
+      .innerJoin(user, eq(cellarMembership.userId, user.id))
+      .where(eq(cellarMembership.groupId, groupId)),
+    db
+      .select({ id: cellarInvite.id, name: cellarInvite.name, email: cellarInvite.email, role: cellarInvite.role, sites: cellarInvite.siteIds })
+      .from(cellarInvite)
+      .where(and(eq(cellarInvite.groupId, groupId), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date()))),
+  ]);
 
   return [
     ...members.map((member) => ({
@@ -171,6 +196,7 @@ export function scopeCellarPayload(
     : member.siteIds.filter((siteId) => allSiteIds.includes(siteId));
   const siteSet = new Set(allowedSiteIds);
   const maySeePrices = can(member.role, "view-prices", payload.rolePermissionOverrides);
+  const visibleSupplierIds = new Set(payload.data.suppliers.filter((supplier) => supplier.sites.some((id) => siteSet.has(id))).map((supplier) => supplier.id));
 
   const data: CellarState = {
     ...payload.data,
@@ -188,7 +214,7 @@ export function scopeCellarPayload(
         total: 0,
         lines: document.lines.map((line) => ({ ...line, unitCost: 0, lineTotal: 0 })),
       })),
-    products: payload.data.products.map((product) => ({
+    products: payload.data.products.filter((product) => member.role === "Group Admin" || Boolean(product.recipeId) || visibleSupplierIds.has(product.supplierId)).map((product) => ({
       ...product,
       cost: maySeePrices ? product.cost : 0,
       stock: onlyMapKeys(product.stock, siteSet) ?? {},
@@ -252,8 +278,15 @@ export async function readCellarSnapshot(member: CellarMembershipRecord, userId:
   ]);
   const basePayload = normaliseCellarPayload(rows[0]?.payload);
   const scoped = scopeCellarPayload(basePayload, member, roster);
+  let selectedSiteId = member.role === "Group Admin" ? "group" : scoped.allowedSiteIds[0] ?? "group";
+  try {
+    const preference = JSON.parse((await cookies()).get("cellarbook-pub")?.value ?? "null");
+    if (preference?.userId === userId && preference?.groupId === member.groupId && (scoped.allowedSiteIds.includes(preference.siteId) || (member.role === "Group Admin" && preference.siteId === "group"))) selectedSiteId = preference.siteId;
+  } catch { /* Invalid cookie is a discarded preference, never authorisation. */ }
   return {
     ...scoped.payload,
+    groupId: member.groupId,
+    selectedSiteId,
     revision: rows[0]?.revision ?? 0,
     groupName: member.groupName,
     role: member.role,
@@ -262,4 +295,17 @@ export async function readCellarSnapshot(member: CellarMembershipRecord, userId:
     memberId: member.id,
     allowedSiteIds: scoped.allowedSiteIds,
   };
+}
+
+export async function hasPendingCellarJoinRequest(userId: string): Promise<boolean> {
+  const rows = await db.select({ id: cellarJoinRequest.id }).from(cellarJoinRequest)
+    .innerJoin(cellarInvite, eq(cellarJoinRequest.inviteId, cellarInvite.id))
+    .where(and(eq(cellarJoinRequest.userId, userId), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date()))).limit(1);
+  return rows.length > 0;
+}
+
+export async function hasOpenCellarInvitation(email: string): Promise<boolean> {
+  const rows = await db.select({ id: cellarInvite.id }).from(cellarInvite)
+    .where(and(eq(cellarInvite.email, email.trim().toLowerCase()), isNull(cellarInvite.acceptedAt), gt(cellarInvite.expiresAt, new Date()))).limit(1);
+  return rows.length > 0;
 }

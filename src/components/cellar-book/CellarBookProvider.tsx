@@ -1,8 +1,11 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { productServesSites, wastageRecordStockQuantity } from "@/lib/cellar-site-stock";
+import type { WastageRecord } from "@/lib/cellar-operations";
+import { mergeCellarChanges } from "@/lib/cellar-merge";
 import { toast } from "sonner";
-import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
+import { createCellarInvite, rememberCellarPub, refreshCellarRoster, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
   can,
   cocktailPremixYieldMl,
@@ -28,6 +31,7 @@ import {
   type Site,
   type SiteDraughtLine,
   type Supplier,
+  type TeamMember,
   type StockCount,
   type StockTransfer,
   type UploadReviewDraft,
@@ -72,15 +76,18 @@ interface CellarBookContextValue {
   memberEmail: string;
   memberId: string;
   groupName: string;
+  groupId: string;
   operations: OperationsStore;
   reviewDrafts: UploadReviewDraft[];
   lastSupplierId: string;
   ready: boolean;
+  saveStatus: "saved" | "saving" | "error";
+  retrySave: () => void;
   canDo: (action: Parameters<typeof can>[1]) => boolean;
   canForRole: (role: Role, action: PermissionAction) => boolean;
   rolePermissionOverrides: RolePermissionOverrides;
   setRolePermission: (role: Role, action: PermissionAction, allowed: boolean) => void;
-  setSiteId: (siteId: string) => void;
+  setSiteId: (siteId: string) => Promise<void>;
   setOperations: (operations: OperationsStore | ((current: OperationsStore) => OperationsStore)) => void;
   setLastSupplierId: (supplierId: string) => void;
   setReviewDrafts: (drafts: UploadReviewDraft[]) => void;
@@ -95,6 +102,8 @@ interface CellarBookContextValue {
   addCount: (count: StockCount) => void;
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
+  deleteCount: (id: string) => boolean;
+  recordWastage: (records: WastageRecord[]) => boolean;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
   addSupplier: (supplier: Supplier) => boolean;
   updateSupplier: (supplier: Supplier) => boolean;
@@ -111,6 +120,7 @@ interface CellarBookContextValue {
   updateSiteDraughtLines: (siteId: string, lines: SiteDraughtLine[]) => boolean;
   deleteSite: (siteId: string) => boolean;
   inviteUser: (user: { name: string; email: string; role: Role; sites: string[] }) => Promise<{ inviteUrl: string; emailSent: boolean }>;
+  refreshTeam: () => Promise<TeamMember[]>;
   updateUserRole: (id: string, role: Role, sites?: string[]) => Promise<void>;
   removeUser: (id: string) => Promise<boolean>;
   setThreshold: (threshold: number) => void;
@@ -121,47 +131,119 @@ const CellarBookContext = createContext<CellarBookContextValue | null>(null);
 
 export function CellarBookProvider({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
   const [data, setData] = useState<CellarState>(snapshot.data);
-  const [siteId, setSiteState] = useState(snapshot.role === "Group Admin" ? DEFAULT_SITE : snapshot.allowedSiteIds[0] ?? DEFAULT_SITE);
+  const [siteId, setSiteState] = useState(snapshot.selectedSiteId ?? (snapshot.role === "Group Admin" ? DEFAULT_SITE : snapshot.allowedSiteIds[0] ?? DEFAULT_SITE));
   const [operations, setOperations] = useState<OperationsStore>(snapshot.operations ?? EMPTY_OPERATIONS_STORE);
   const [reviewDrafts, setReviewDraftsState] = useState<UploadReviewDraft[]>(snapshot.reviewDrafts);
   const [lastSupplierId, setLastSupplierState] = useState(snapshot.data.suppliers[0]?.id ?? "");
   const [rolePermissionOverrides, setRolePermissionOverrides] = useState<RolePermissionOverrides>(snapshot.rolePermissionOverrides);
   const role = snapshot.role;
-  const allowedSiteIds = snapshot.allowedSiteIds;
+  // Admins can use every current pub, including ones added since the page loaded.
+  // Staff access must still come from the server's membership assignments.
+  const allowedSiteIds = useMemo(() => role === "Group Admin"
+    ? data.sites.map((site) => site.id)
+    : snapshot.allowedSiteIds, [role, data.sites, snapshot.allowedSiteIds]);
   const memberName = snapshot.memberName;
   const memberEmail = snapshot.memberEmail;
   const memberId = snapshot.memberId;
   const groupName = snapshot.groupName;
+  const groupId = snapshot.groupId;
   const ready = true;
   const revision = useRef(snapshot.revision);
-  const firstSave = useRef(true);
+  // Membership/roster changes are saved by their own actions, not the workspace.
+  const payloadJson = useMemo(() => JSON.stringify({
+    data: { ...data, users: [] }, reviewDrafts, operations, rolePermissionOverrides,
+  }), [data, reviewDrafts, operations, rolePermissionOverrides]);
+  const [savedPayload, setSavedPayload] = useState(payloadJson);
+  const [failedPayload, setFailedPayload] = useState<string | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  const lastQueued = useRef<string | null>(payloadJson);
+  const persistedBase = useRef(payloadJson);
+  const latestPayload = useRef(payloadJson);
+  latestPayload.current = payloadJson;
+  const applyingRemote = useRef<string | null>(null);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const saveStatus = savedPayload === payloadJson ? "saved" : failedPayload === payloadJson ? "error" : "saving";
+  const retrySave = useCallback(() => {
+    setFailedPayload(null);
+    setRetryAttempt((attempt) => attempt + 1);
+  }, []);
 
   useEffect(() => {
-    if (firstSave.current) {
-      firstSave.current = false;
+    if (applyingRemote.current === payloadJson) {
+      applyingRemote.current = null;
+      lastQueued.current = payloadJson;
       return;
     }
+    if (lastQueued.current === payloadJson) return;
     const timer = window.setTimeout(() => {
-      const payload = { data, reviewDrafts, operations, rolePermissionOverrides };
+      lastQueued.current = payloadJson;
       saveQueue.current = saveQueue.current.then(async () => {
         try {
-          const result = await saveCellarSnapshot(payload, revision.current);
-          revision.current = result.revision;
+          if (latestPayload.current === persistedBase.current) return;
+          const requested = latestPayload.current;
+          let target = JSON.parse(requested);
+          let base = JSON.parse(persistedBase.current);
+          let completed = false;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const result = await saveCellarSnapshot(target, revision.current, groupId);
+            if ("conflict" in result && result.conflict) {
+              const remote = { data: { ...result.conflict.data, users: [] }, reviewDrafts: result.conflict.reviewDrafts, operations: result.conflict.operations, rolePermissionOverrides: result.conflict.rolePermissionOverrides };
+              const reconciled = mergeCellarChanges(base, target, remote);
+              if (reconciled.conflicts.length) throw new Error(`Another session changed the same fields: ${reconciled.conflicts.slice(0, 3).join(", ")}. Your edits are still on screen; do not refresh until you have copied them.`);
+              revision.current = result.conflict.revision;
+              base = remote;
+              target = reconciled.value;
+              continue;
+            }
+            if (typeof result.revision !== "number") throw new Error("The save could not be confirmed.");
+            revision.current = result.revision;
+            persistedBase.current = JSON.stringify(target);
+            const pending = mergeCellarChanges(JSON.parse(requested), JSON.parse(latestPayload.current), target);
+            if (pending.conflicts.length) throw new Error("The saved records changed while you were editing. Your newer edits remain visible; copy them before refreshing.");
+            const nextJson = JSON.stringify(pending.value);
+            setSavedPayload(JSON.stringify(target));
+            setFailedPayload(null);
+            if (latestPayload.current !== nextJson) {
+              if (nextJson === JSON.stringify(target)) applyingRemote.current = nextJson;
+              setData((current) => ({ ...pending.value.data, users: current.users }));
+              setReviewDraftsState(pending.value.reviewDrafts);
+              setOperations(pending.value.operations);
+              setRolePermissionOverrides(pending.value.rolePermissionOverrides);
+            }
+            completed = true;
+            break;
+          }
+          if (!completed) throw new Error("The workspace is changing too quickly. Your edits are kept; retry in a moment.");
         } catch (error) {
+          lastQueued.current = null;
+          setFailedPayload(latestPayload.current);
           const message = error instanceof Error ? error.message : "Your changes couldn’t be saved.";
           toast.error("CellarBook couldn’t save that change", { description: message });
-          if (message.includes("Newer changes were saved")) window.setTimeout(() => window.location.reload(), 1200);
+          // Keep unsaved edits visible; never reload and discard them automatically.
         }
       });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [data, reviewDrafts, operations, rolePermissionOverrides]);
+  }, [payloadJson, retryAttempt, groupId]);
 
-  const setSiteId = (nextSiteId: string) => {
-    if (nextSiteId === DEFAULT_SITE && role === "Group Admin") setSiteState(nextSiteId);
-    else if (allowedSiteIds.includes(nextSiteId)) setSiteState(nextSiteId);
+  useEffect(() => {
+    if (saveStatus === "saved") return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [saveStatus]);
+
+  const setSiteId = async (nextSiteId: string) => {
+    if (!(nextSiteId === DEFAULT_SITE && role === "Group Admin") && !allowedSiteIds.includes(nextSiteId)) return;
+    try {
+      await rememberCellarPub(groupId, nextSiteId);
+      setSiteState(nextSiteId);
+    } catch { toast.error("Couldn’t change pub", { description: "Your current pub is unchanged. Try again shortly." }); }
   };
+
   const setRolePermission = (targetRole: Role, action: PermissionAction, allowed: boolean) => {
     if (role !== "Group Admin" || targetRole === "Group Admin" || !permissionActions.includes(action)) return;
     setRolePermissionOverrides((current) => ({
@@ -205,7 +287,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     const mayUploadDocument = draft.document.type === "Delivery note"
       ? can(role, "upload-any", rolePermissionOverrides) || can(role, "upload-delivery", rolePermissionOverrides)
       : can(role, "upload-any", rolePermissionOverrides);
-    if (!mayUploadDocument) return null;
+    const existingDraft = data.documents.some((document) => document.id === draft.document.id) || reviewDrafts.some((item) => item.id === draft.id);
+    if (!mayUploadDocument && !(existingDraft && (can(role, "approve", rolePermissionOverrides) || can(role, "edit", rolePermissionOverrides)))) return null;
     if (!allowedSiteIds.includes(draft.document.siteId)) return null;
     const timestamp = new Date().toISOString();
     const actor = memberName;
@@ -276,6 +359,35 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (target?.sourcePhotoId) void deleteDocumentPhoto(target.sourcePhotoId).catch(() => undefined);
   };
 
+  const recordWastage = (records: WastageRecord[]) => {
+    if (!can(role, "record-wastage", rolePermissionOverrides) || !records.length || records.some((record) => operations.wastage.some((saved) => saved.id === record.id)) || new Set(records.map((record) => record.id)).size !== records.length) return false;
+    const deductions = new Map<string, { productId: string; siteId: string; quantity: number }>();
+    for (const record of records) {
+      const product = data.products.find((item) => item.id === record.productId && !item.archived);
+      if (!product || !allowedSiteIds.includes(record.siteId) || !productServesSites(product, data.suppliers, [record.siteId])) return false;
+      const quantity = wastageRecordStockQuantity(product, record);
+      if (quantity === null) return false;
+      const key = `${record.siteId}:${product.id}`;
+      deductions.set(key, { productId: product.id, siteId: record.siteId, quantity: (deductions.get(key)?.quantity ?? 0) + quantity });
+    }
+    // Wastage is observable before opening stock is counted. Keep the full
+    // deduction (including negative balances) rather than hiding uncounted losses.
+    setData((current) => ({ ...current, products: current.products.map((product) => {
+      const entries = product.recipeId ? [] : [...deductions.values()].filter((entry) => entry.productId === product.id);
+      return entries.length ? { ...product, stock: { ...product.stock, ...Object.fromEntries(entries.map((entry) => [entry.siteId, (product.stock[entry.siteId] ?? 0) - entry.quantity])) } } : product;
+    }), cocktailRecipes: current.cocktailRecipes.map((recipe) => {
+      const product = current.products.find((item) => item.recipeId === recipe.id);
+      const entries = [...deductions.values()].filter((entry) => entry.productId === product?.id);
+      return entries.length ? { ...recipe, premixStockMlBySite: { ...recipe.premixStockMlBySite, ...Object.fromEntries(entries.map((entry) => [entry.siteId, (recipe.premixStockMlBySite[entry.siteId] ?? 0) - entry.quantity])) } } : recipe;
+    }) }));
+    setOperations((current) => ({ ...current, wastage: [...records, ...current.wastage] }));
+    return true;
+  };
+  const deleteCount = (id: string) => {
+    if (role !== "Group Admin" || !data.counts.some((count) => count.id === id)) return false;
+    setData((current) => ({ ...current, counts: current.counts.filter((count) => count.id !== id) }));
+    return true;
+  };
   const addCount = (count: StockCount) => setData((current) => ({ ...current, counts: [count, ...current.counts] }));
   const updateCount = (count: StockCount) => setData((current) => ({ ...current, counts: current.counts.map((item) => item.id === count.id ? count : item) }));
   const completeCount = (count: StockCount) => {
@@ -293,7 +405,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (!allowedSiteIds.includes(input.fromSiteId) || !allowedSiteIds.includes(input.toSiteId)) return null;
     if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return null;
     const product = data.products.find((item) => item.id === input.productId);
-    if (!product || product.archived || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return null;
+    if (!product || product.archived || !productServesSites(product, data.suppliers, [input.fromSiteId]) || !productServesSites(product, data.suppliers, [input.toSiteId]) || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return null;
     const transfer: StockTransfer = {
       ...input,
       fromLocation,
@@ -354,19 +466,19 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const addProduct = (product: Product) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId && !supplier.archived)) return false;
+    if (!can(role, "manage-products", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId && !supplier.archived)) return false;
     if (data.products.some((item) => item.id === product.id)) return false;
     setData((current) => ({ ...current, products: [...current.products, product] }));
     return true;
   };
   const updateProduct = (product: Product) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId)) return false;
+    if (!can(role, "manage-products", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId)) return false;
     if (!data.products.some((item) => item.id === product.id)) return false;
     setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
     return true;
   };
   const saveCocktailRecipe = (recipe: CocktailRecipe) => {
-    if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
+    if (role !== "Group Admin" || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
     const savedRecipe = { ...recipe, name: recipe.name.trim(), premixYieldMl: cocktailPremixYieldMl(recipe, data.products) };
     setData((current) => {
       const linkedProduct = recipeProduct(savedRecipe, current.products, can(role, "view-prices", rolePermissionOverrides));
@@ -455,13 +567,13 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const setProductArchived = (productId: string, archived: boolean) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides)) return false;
+    if (!can(role, "manage-products", rolePermissionOverrides)) return false;
     const target = data.products.find((product) => product.id === productId);
     if (!target || Boolean(target.archived) === archived) return false;
     setData((current) => ({
       ...current,
       products: current.products.map((product) => product.id === productId ? { ...product, archived } : product),
-      sites: archived
+      sites: archived && role === "Group Admin"
         ? current.sites.map((site) => ({
             ...site,
             draughtLines: site.draughtLines?.filter((line) => line.productId !== productId),
@@ -504,7 +616,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const updateSiteManager = (siteId: string, managerUserId: string | null) => {
-    if (!can(role, "edit", rolePermissionOverrides) || !data.sites.some((site) => site.id === siteId)) return false;
+    if (role !== "Group Admin" || !data.sites.some((site) => site.id === siteId)) return false;
     const manager = managerUserId ? data.users.find((user) => user.id === managerUserId && user.status === "Active") : undefined;
     if (managerUserId && !manager) return false;
     setData((current) => ({
@@ -561,20 +673,25 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const inviteUser = async (person: { name: string; email: string; role: Role; sites: string[] }) => {
-    const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites });
+    const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites, groupId });
     setData((current) => ({ ...current, users: result.roster }));
     return { inviteUrl: result.inviteUrl, emailSent: result.emailSent };
+  };
+  const refreshTeam = async () => {
+    const roster = await refreshCellarRoster(groupId);
+    setData((current) => ({ ...current, users: roster }));
+    return roster;
   };
   const updateUserRole = async (id: string, nextRole: Role, sites?: string[]) => {
     const target = data.users.find((person) => person.id === id);
     if (!target) return;
-    const roster = await updateCellarMember({ id, role: nextRole, siteIds: sites ?? target.sites });
+    const roster = await updateCellarMember({ id, role: nextRole, siteIds: sites ?? target.sites, groupId });
     setData((current) => ({ ...current, users: roster }));
   };
   const removeUser = async (id: string) => {
     const target = data.users.find((user) => user.id === id);
     if (!target) return false;
-    const roster = await removeCellarMember(id);
+    const roster = await removeCellarMember(id, groupId);
     setData((current) => ({
       ...current,
       users: roster,
@@ -610,10 +727,13 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     memberEmail,
     memberId,
     groupName,
+    groupId,
     operations,
     reviewDrafts,
     lastSupplierId,
     ready,
+    saveStatus,
+    retrySave,
     canDo: (action) => can(role, action, rolePermissionOverrides),
     canForRole: (targetRole, action) => can(targetRole, action, rolePermissionOverrides),
     rolePermissionOverrides,
@@ -633,6 +753,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     addCount,
     updateCount,
     completeCount,
+    deleteCount,
+    recordWastage,
     addStockTransfer,
     addSupplier,
     updateSupplier,
@@ -650,10 +772,11 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     deleteSite,
     inviteUser,
     updateUserRole,
+    refreshTeam,
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, groupId, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, saveStatus, retrySave]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

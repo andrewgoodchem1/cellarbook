@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CheckCircle2, PackagePlus, Pencil, Plus, Save, Trash2 } from "lucide-react";
@@ -9,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import ProductCategorySelectOptions, { getProductCategorySelectItems } from "@/components/cellar-book/ProductCategorySelectOptions";
+import { productServesSites } from "@/lib/cellar-site-stock";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { cocktailPremixYieldMl, productLabel, recipeIngredientCost, stockUnitVolumeMl, type CocktailRecipe, type RecipeIngredient } from "@/lib/cellar-data";
 import { money, siteName } from "@/lib/cellar-utils";
@@ -25,7 +28,7 @@ function blankIngredient(key: string): IngredientDraft {
 }
 
 function formatMl(value: number) {
-  return new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(value);
+  return formatQuantity(value);
 }
 
 function dateLabel(value: string) {
@@ -59,14 +62,14 @@ export default function CocktailRecipesView() {
       ? productionSiteId
       : visibleSites[0]?.id ?? "";
   const activeSite = visibleSites.find((site) => site.id === activeSiteId);
-  const canEdit = canDo("edit");
+  const canEdit = role === "Group Admin";
   const canViewPrices = canDo("view-prices");
   const canDeleteRecipe = role === "Group Admin" && canEdit;
   const canRecord = canDo("record-wastage");
   const recipes = data.cocktailRecipes ?? [];
   const measuredProducts = useMemo(
-    () => data.products.filter((product) => !product.archived && !product.recipeId && stockUnitVolumeMl(product) !== undefined),
-    [data.products],
+    () => data.products.filter((product) => !product.archived && !product.recipeId && productServesSites(product, data.suppliers, siteId === "group" ? allowedSiteIds : [siteId]) && stockUnitVolumeMl(product) !== undefined),
+    [data.products, data.suppliers, siteId, allowedSiteIds],
   );
   const premixYield = cocktailPremixYieldMl({ premixIngredients: premixLines.map((line) => ({ productId: line.productId, quantityMl: Number(line.quantityMl) || 0 })) }, data.products);
   const serveVolume = Number(measureMl) + serveLines.reduce((total, line) => total + (Number(line.quantityMl) || 0), 0);
@@ -198,8 +201,8 @@ export default function CocktailRecipesView() {
             <div className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2"><div><p className="text-sm font-semibold">Premix ingredients</p><p className="text-xs text-muted-foreground">Measured in millilitres per batch.</p></div><p className="rounded-sm bg-secondary px-3 py-1.5 text-xs font-semibold tabular-nums">Batch yield · {formatMl(premixYield)} ml</p></div>
               {premixLines.map((line, index) => (
-                <div key={line.key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_100px_36px] items-end gap-2">
-                  <div className="min-w-0 space-y-1"><Label htmlFor={`premix-product-${line.key}`} className="text-xs">Stock item</Label><Select value={line.productId} items={getProductCategorySelectItems(measuredProducts)} onValueChange={(value) => value && setIngredientLine("premix", index, "productId", value)} disabled={!canEdit}><SelectTrigger id={`premix-product-${line.key}`} className="w-full"><SelectValue placeholder="Choose stock item" /></SelectTrigger><SelectContent><ProductCategorySelectOptions products={measuredProducts} /></SelectContent></Select></div>
+                <div key={line.key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_36px] items-end gap-2">
+                  <div className="col-span-2 min-w-0 space-y-1"><Label htmlFor={`premix-product-${line.key}`} className="text-xs">Stock item</Label><Select value={line.productId} items={getProductCategorySelectItems(measuredProducts)} onValueChange={(value) => value && setIngredientLine("premix", index, "productId", value)} disabled={!canEdit}><SelectTrigger id={`premix-product-${line.key}`} multiline className="w-full"><SelectValue placeholder="Choose stock item" /></SelectTrigger><SelectContent wide alignItemWithTrigger={false}><ProductCategorySelectOptions products={measuredProducts} /></SelectContent></Select></div>
                   <div className="space-y-1"><Label htmlFor={`premix-quantity-${line.key}`} className="text-xs">Amount · ml</Label><Input id={`premix-quantity-${line.key}`} type="number" min="1" step="1" inputMode="numeric" value={line.quantityMl} onChange={(event) => setIngredientLine("premix", index, "quantityMl", event.target.value)} placeholder="250" disabled={!canEdit} /></div>
                   {canEdit && <Button type="button" variant="ghost" size="icon" aria-label="Remove premix ingredient" disabled={premixLines.length === 1} onClick={() => setPremixLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}><Trash2 size={15} /></Button>}
                 </div>
@@ -213,8 +216,8 @@ export default function CocktailRecipesView() {
             <div className="space-y-3">
               <div><p className="text-sm font-semibold">Ingredients added per serve</p><p className="text-xs text-muted-foreground">For example, add orange juice and grenadine after pouring the premix.</p></div>
               {serveLines.map((line, index) => (
-                <div key={line.key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_100px_36px] items-end gap-2">
-                  <div className="min-w-0 space-y-1"><Label htmlFor={`serve-product-${line.key}`} className="text-xs">Mixer / garnish</Label><Select value={line.productId} items={getProductCategorySelectItems(measuredProducts)} onValueChange={(value) => value && setIngredientLine("serve", index, "productId", value)} disabled={!canEdit}><SelectTrigger id={`serve-product-${line.key}`} className="w-full"><SelectValue placeholder="Choose stock item" /></SelectTrigger><SelectContent><ProductCategorySelectOptions products={measuredProducts} /></SelectContent></Select></div>
+                <div key={line.key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_36px] items-end gap-2">
+                  <div className="col-span-2 min-w-0 space-y-1"><Label htmlFor={`serve-product-${line.key}`} className="text-xs">Mixer / garnish</Label><Select value={line.productId} items={getProductCategorySelectItems(measuredProducts)} onValueChange={(value) => value && setIngredientLine("serve", index, "productId", value)} disabled={!canEdit}><SelectTrigger id={`serve-product-${line.key}`} multiline className="w-full"><SelectValue placeholder="Choose stock item" /></SelectTrigger><SelectContent wide alignItemWithTrigger={false}><ProductCategorySelectOptions products={measuredProducts} /></SelectContent></Select></div>
                   <div className="space-y-1"><Label htmlFor={`serve-quantity-${line.key}`} className="text-xs">Amount · ml</Label><Input id={`serve-quantity-${line.key}`} type="number" min="1" step="1" value={line.quantityMl} onChange={(event) => setIngredientLine("serve", index, "quantityMl", event.target.value)} placeholder="Set amount" disabled={!canEdit} /></div>
                   {canEdit && <Button type="button" variant="ghost" size="icon" aria-label="Remove serving ingredient" disabled={serveLines.length === 1} onClick={() => setServeLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}><Trash2 size={15} /></Button>}
                 </div>

@@ -13,7 +13,7 @@ export default async function OwnerGroupsPage() {
   if (!user) redirect("/login?next=%2Fowner%2Fgroups");
 
   const ownerEmail = process.env.CELLARBOOK_OWNER_EMAIL?.trim().toLowerCase();
-  if (!ownerEmail || user.email.trim().toLowerCase() !== ownerEmail) notFound();
+  if (!ownerEmail || !user.emailVerified || user.email.trim().toLowerCase() !== ownerEmail) notFound();
 
   const [groups, memberships] = await Promise.all([
     db.select({

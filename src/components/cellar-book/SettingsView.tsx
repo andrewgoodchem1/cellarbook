@@ -12,19 +12,28 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { productLabel, roles, type PermissionAction } from "@/lib/cellar-data";
 import { downloadCsv, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
 
-const permissions: Array<{ action: PermissionAction; label: string }> = [
-  { action: "upload-any", label: "Upload any paperwork" },
-  { action: "upload-delivery", label: "Upload delivery notes" },
-  { action: "approve", label: "Approve & post stock" },
-  { action: "edit", label: "Edit documents, products & suppliers" },
-  { action: "view-prices", label: "View supplier prices" },
-  { action: "stock-take", label: "Run stock takes" },
-  { action: "transfer-stock", label: "Transfer stock between pubs" },
-  { action: "record-wastage", label: "Record wastage & line cleaning" },
-  { action: "manage-users", label: "Manage team members" },
-  { action: "view-sites", label: "View assigned pub details" },
-  { action: "view-team", label: "View team directory" },
+const permissions: Array<{ action: PermissionAction; label: string; detail: string }> = [
+  { action: "upload-any", label: "Upload all document types", detail: "Create/scan delivery notes, invoices and credit notes for assigned pubs. Also allows editing that paperwork; approval is separate." },
+  { action: "upload-delivery", label: "Upload delivery notes", detail: "Create/scan and edit delivery notes only. Redundant when Upload all document types is on." },
+  { action: "approve", label: "Approve & post stock", detail: "Approve matched paperwork and review existing drafts. Invoices record costs but do not change stock. Does not grant new uploads." },
+  { action: "edit", label: "Edit existing paperwork & draught setup", detail: "Edit existing paperwork/review drafts and configure draught lines for assigned pubs. Does not grant approval, new uploads or catalogue/staff management; use the separate checkboxes." },
+  { action: "view-prices", label: "View prices & financial reports", detail: "Reveal supplier/product costs and financial reports. Turning off hides prices; it does not remove access to stock quantities." },
+  { action: "stock-take", label: "Run stock takes", detail: "Record/complete counts and adjust opening stock and pub par levels. Mark paperwork checked; posting it still needs approval." },
+  { action: "transfer-stock", label: "Transfer stock", detail: "Move stock only between assigned pubs, or record internal kitchen handovers. Cannot transfer into an unassigned pub." },
+  { action: "record-wastage", label: "Wastage, cleaning & cocktail activity", detail: "Record wastage, line cleaning, prepared cocktail batches and serves. Creating/changing recipes stays Group Admin only." },
+  { action: "manage-users", label: "Manage staff & assigned pubs", detail: "Invite/remove non-admin staff and change roles/pub assignments within your own pubs. No self-edits, admin grants or roles exceeding your own access. Includes staff-directory access." },
+  { action: "manage-products", label: "Manage products", detail: "Add, edit, retire and restore shared catalogue products from suppliers serving your pubs. Requires View prices. Shared product details affect the whole organisation; other pubs’ stock balances are preserved." },
+  { action: "view-settings", label: "Open Settings & role summaries", detail: "Open Settings and read current role permissions. Changing permission rules, thresholds and organisation-wide exports remains Group Admin only." },
+  { action: "view-sites", label: "Open assigned pub profiles", detail: "Open the Sites page for assigned pubs. Other workflows still use assigned pubs when this is off; it is not a data-isolation switch." },
+  { action: "view-team", label: "View staff directory", detail: "See staff in assigned pubs, not manage their access. Directory access also follows delegated staff management." },
 ];
+const roleDescriptions = {
+  "Group Admin": "All organisation pubs and actions; catalogue, recipe, pub and staff administration. Fixed access.",
+  "Area Manager": "By default: approve paperwork, see prices/reports, transfer stock, view pubs/team, and record wastage/cleaning. New uploads and counts are off unless enabled.",
+  "Site Manager": "By default: upload/edit/approve paperwork, count and transfer stock, view prices/pubs/team, and record wastage/cleaning in assigned pubs.",
+  "Stock Taker": "By default: run counts, view prices/pubs/team and mark documents checked. Uploads, approvals, transfers and wastage are off unless enabled.",
+  "Bar Supervisor": "By default: delivery-note uploads plus wastage/cleaning/cocktail activity in assigned pubs. Directory is off by default and can be enabled separately or through staff management.",
+};
 
 export default function SettingsView() {
   const { data, role, groupName, setThreshold, canDo, canForRole, setRolePermission, allowedSiteIds } = useCellarBook();
@@ -38,6 +47,8 @@ export default function SettingsView() {
   const canUploadDocuments = canDo("upload-any") || canDo("upload-delivery");
   const exportAll = () => downloadCsv("cellarbook-documents.csv", [["Date", "Type", "Supplier", "Document number", "Site", "Status", "Total"], ...data.documents.map((document) => [document.date, document.type, supplierName(document.supplierId), document.number, siteName(document.siteId), document.status, document.total.toFixed(2)])]);
   const exportLedger = () => downloadCsv("cellarbook-stock-ledger.csv", [["Site", "Product", "Category", "Pack", "Opening", "On hand", "Current cost", "Stock value"], ...data.products.flatMap((product) => data.sites.map((site) => [site.name, productLabel(product), product.category, product.pack, product.opening[site.id] ?? 0, product.stock[site.id] ?? 0, product.cost.toFixed(2), ((product.stock[site.id] ?? 0) * product.cost).toFixed(2)]))]);
+
+  if (!canDo("view-settings")) return <p role="status" className="rounded-md border border-border p-5 text-sm">Settings access is not enabled for your role. Ask a Group Admin to enable Open Settings &amp; role summaries.</p>;
 
   return (
     <div className="space-y-5">
@@ -73,18 +84,20 @@ export default function SettingsView() {
             <div className="border-b border-border px-4 py-4 sm:px-5">
               <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><ShieldCheck size={14} /> Role access</div>
               <h2 className="mt-1 font-heading text-[24px]">Roles &amp; permissions</h2>
-              <p className="mt-1 text-xs text-muted-foreground">Choose which actions each role can use across your shared pub group.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Checked means allowed by the effective role settings. Every action is still limited to assigned pubs, except Group Admin access. Descriptions below distinguish default roles from your current overrides.</p>
             </div>
-            <div className="overflow-x-auto">
-              <Table className="min-w-[940px]">
-                <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader>
+            <div className="grid gap-3 border-b border-border p-4 sm:grid-cols-2 sm:p-5">{roles.map((item) => <article key={item} className="min-w-0 rounded-md border border-border p-3 [overflow-wrap:anywhere]"><h3 className="text-sm font-semibold">{item}</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">{roleDescriptions[item]}</p><p className="mt-2 text-xs"><strong>Currently allowed:</strong> {permissions.filter((permission) => canForRole(item, permission.action)).map((permission) => permission.label).join("; ") || "No optional capabilities"}.</p></article>)}</div>
+            <p className="border-b border-border px-5 py-3 text-xs leading-5 text-muted-foreground">Always Group Admin only: manage suppliers/recipes, add/remove pubs, assign pub managers, import sales and change role rules. Product and staff management follow their own checkboxes. A role name never grants access to unassigned pubs. Changes apply on the next server request; staff should refresh to update visible controls. Enable View prices alongside Manage products; without it product management stays unavailable.</p>
+            <div className="max-w-full overflow-x-auto" role="region" aria-label="Role permissions comparison" tabIndex={0}>
+              <Table className="min-w-[1040px] table-fixed">
+                <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 z-10 w-[320px] whitespace-normal bg-muted pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="w-36 whitespace-normal px-3 text-center">{item}</TableHead>)}</TableRow></TableHeader>
                 <TableBody>{permissions.map((permission) => <TableRow key={permission.action}>
-                  <TableCell className="sticky left-0 bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
-                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || (item === "Bar Supervisor" && permission.action === "view-team")} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
+                  <TableCell className="sticky left-0 z-10 w-[320px] whitespace-normal break-words bg-card pl-5 pr-4 text-xs font-medium">{permission.label}<p className="mt-1 max-w-sm text-[11px] font-normal leading-5 text-muted-foreground">{permission.detail}</p></TableCell>
+                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || (permission.action === "view-team" && canForRole(item, "manage-users"))} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
                 </TableRow>)}</TableBody>
               </Table>
             </div>
-            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Bar Supervisors can’t view the team directory; other roles follow these settings. Only Group Admins can change permissions, and changes are shared across your group.</p>
+            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Staff directory access follows its checkbox and is automatically included in staff management. Delegated staff managers cannot modify admins, themselves, unassigned pubs or grant stronger roles. Only Group Admins can change permissions, and changes are shared across your group. Checked boxes do not bypass document matching, site assignments or saved-record validation.</p>
           </section>
         </TabsContent>
 

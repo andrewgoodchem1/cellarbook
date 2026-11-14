@@ -49,7 +49,8 @@ const navigation = [
   { href: "/recipes", label: "Cocktail recipes", icon: BookOpen },
   { href: "/sites", label: "Sites", icon: Store, action: "view-sites" as const },
   { href: "/team", label: "People & access", icon: Users, action: "view-team" as const },
-  { href: "/settings", label: "Settings", icon: Settings2, action: "manage-users" as const },
+  { href: "/settings", label: "Settings", icon: Settings2, action: "view-settings" as const },
+  { href: "/organisations", label: "Organisations", icon: Building2 },
   { href: "/account", label: "Account & help", icon: BookOpen },
 ];
 
@@ -66,12 +67,13 @@ const pageTitles: Record<string, string> = {
   "/sites": "Sites",
   "/team": "People & access",
   "/settings": "Settings",
+  "/organisations": "Organisations",
   "/account": "Account & help",
 };
 
 export default function CellarBookShell({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
   return (
-    <CellarBookProvider snapshot={snapshot}>
+    <CellarBookProvider key={`${snapshot.groupId}:${snapshot.memberId}:${snapshot.role}:${snapshot.allowedSiteIds.join(",")}`} snapshot={snapshot}>
       <WorkspaceFrame>{children}</WorkspaceFrame>
       <Toaster position="bottom-right" richColors />
     </CellarBookProvider>
@@ -81,7 +83,7 @@ export default function CellarBookShell({ children, snapshot }: { children: Reac
 function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo } = useCellarBook();
+  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo, saveStatus, retrySave } = useCellarBook();
   const sites = data.sites;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -92,7 +94,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const filteredDocs = search.trim().length > 1
     ? data.documents.filter((document) => {
       const supplierName = data.suppliers.find((supplier) => supplier.id === document.supplierId)?.name ?? "";
-      return `${document.number} ${supplierName} ${document.type}`.toLowerCase().includes(search.toLowerCase());
+      return (siteId === "group" || document.siteId === siteId) && `${document.number} ${supplierName} ${document.type}`.toLowerCase().includes(search.toLowerCase());
     }).slice(0, 4)
     : [];
 
@@ -107,6 +109,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
       setSiteId(visibleSiteIds[0] ?? "");
       return;
     }
+    if (saveStatus !== "saved") { toast.error("Wait for Saved before changing pub."); return; }
+    if (value !== siteId && !window.confirm("Change pub? Open form fields will reset. Save or copy anything you still need before continuing.")) return;
     setSiteId(value);
   };
 
@@ -122,6 +126,11 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             aria-disabled={locked}
             title={locked ? `Unavailable for ${role}` : undefined}
             onClick={(event) => {
+              if (href === "/organisations" && saveStatus !== "saved") {
+                event.preventDefault();
+                toast.error("Save your changes before switching organisations", { description: "Wait for Saved, or retry the failed save first." });
+                return;
+              }
               if (locked) {
                 event.preventDefault();
                 toast.error(`${label} is locked for ${role}`, { description: "Ask a Group Admin if you need access to this area." });
@@ -196,6 +205,9 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             <p className="truncate text-xs font-medium text-muted-foreground">{groupName} <span className="mx-1.5">/</span> {pageTitles[pathname] ?? "Document"}</p>
             <h1 className="truncate font-heading text-[27px] leading-tight tracking-tight sm:text-[30px]">{pageTitles[pathname] ?? "Document details"}</h1>
           </div>
+          <div role="status" className="shrink-0 text-xs text-muted-foreground">
+            {saveStatus === "saved" ? "Saved" : saveStatus === "saving" ? "Saving…" : <Button variant="outline" size="sm" onClick={retrySave}>Retry save</Button>}
+          </div>
           <div className="relative hidden w-[min(27vw,270px)] md:block">
             <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -217,7 +229,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           <div className="hidden min-w-0 sm:block"><p className="max-w-[150px] truncate text-xs font-semibold">{memberName}</p><p className="max-w-[150px] truncate text-[10px] text-muted-foreground">{role} · {memberEmail}</p></div>
           <Button variant="outline" size="icon" className="shrink-0 sm:hidden" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /></Button>
         </header>
-        <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">{children}</main>
+        <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8"><div key={siteId}>{children}</div></main>
         {isPricesHidden && <div className="fixed right-4 bottom-4 z-10 hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium shadow-sm sm:flex"><ShieldCheck size={14} className="text-primary" /> Quantities-only view</div>}
       </div>
     </div>

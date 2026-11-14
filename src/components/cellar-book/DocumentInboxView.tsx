@@ -1,5 +1,6 @@
 "use client";
 
+
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -164,7 +165,7 @@ export default function DocumentInboxView() {
             </TabsList>
           </Tabs>
         </div>
-        <div className="grid gap-2 border-b border-border p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-[minmax(190px,1fr)_150px_175px_145px_140px_140px_auto]">
+        <div className="grid gap-2 border-b border-border p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-3 min-[1800px]:grid-cols-[minmax(190px,1fr)_150px_175px_145px_140px_140px_auto]">
           <div className="relative sm:col-span-2 xl:col-span-1"><Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search documents" className="h-9 pl-9" placeholder="Search supplier or document…" value={query} onChange={(event) => { setQuery(event.target.value); updateUrl("q", event.target.value); }} /></div>
           <Select value={siteFilter} onValueChange={(value) => { const next = value ?? "all"; setSiteFilter(next); updateUrl("site", next); }}><SelectTrigger aria-label="Filter by site" className="h-9 w-full"><SelectValue placeholder="All sites" /></SelectTrigger><SelectContent><SelectItem value="all">All sites</SelectItem>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select>
           <Popover>

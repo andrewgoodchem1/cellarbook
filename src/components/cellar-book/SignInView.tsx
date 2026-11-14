@@ -32,9 +32,13 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
         setError(result.error.message || "We couldn’t sign you in. Check your details and try again.");
         return;
       }
+      if (creatingAccount && nextPath.startsWith("/invite/accept?")) {
+        window.location.replace(nextPath);
+        return;
+      }
       if (creatingAccount) {
         setVerificationSent(true);
-        setVerificationNotice(`Check your inbox and spam folder for a confirmation link to ${email.trim()}. If it hasn’t arrived, request another one below.`);
+        setVerificationNotice(`Your account is created. If email delivery is configured, check ${email.trim()} for a confirmation link. You can also return to sign in now.`);
         return;
       }
       window.location.replace(nextPath);
@@ -54,7 +58,7 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
         setError(result.error.message || "We couldn’t send another confirmation link. Try again.");
         return;
       }
-      setVerificationNotice(`We’ve requested another confirmation link for ${email.trim()}. Check your inbox and spam folder.`);
+      setVerificationNotice(`A confirmation was requested for ${email.trim()}. Delivery depends on the email service being configured.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "We couldn’t send another confirmation link. Try again.");
     } finally {
@@ -95,7 +99,7 @@ export default function SignInView({ nextPath, googleEnabled }: { nextPath: stri
             <p role="status" className="rounded-md border border-border bg-muted/25 px-3 py-3 text-sm leading-6">{verificationNotice}</p>
             {error && <p role="alert" className="rounded-md border border-destructive/25 bg-destructive/5 px-3 py-2.5 text-sm text-destructive">{error}</p>}
             <Button type="button" variant="outline" className="w-full" onClick={resendVerification} disabled={resending}>{resending ? "Sending…" : "Resend confirmation email"}</Button>
-            <Button type="button" variant="ghost" className="w-full" onClick={() => { setVerificationSent(false); setError(""); }}>Use a different email</Button>
+            <Button type="button" className="w-full" onClick={() => { setVerificationSent(false); setCreatingAccount(false); setError(""); }}>Return to sign in</Button>
           </div> : <>
           <form className="space-y-4" onSubmit={submit}>
             {creatingAccount && <div className="space-y-2"><Label htmlFor="account-name">Your name</Label><Input id="account-name" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Full name" required maxLength={100} /></div>}

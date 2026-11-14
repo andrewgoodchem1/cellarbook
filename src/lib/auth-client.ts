@@ -15,12 +15,12 @@
 "use client";
 
 import { createAuthClient } from "better-auth/react";
-import { genericOAuthClient, magicLinkClient } from "better-auth/client/plugins";
+import { magicLinkClient } from "better-auth/client/plugins";
 
 import { describeAuthError } from "@/lib/errors";
 
 export const authClient = createAuthClient({
-  plugins: [magicLinkClient(), genericOAuthClient()],
+  plugins: [magicLinkClient()],
 });
 
 export const {
