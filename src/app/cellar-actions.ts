@@ -18,6 +18,7 @@ import { requireUser } from "@/lib/auth";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
 import { canManageProducts, canUseProductSupplier, productDetails } from "@/lib/cellar-product-access";
+import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { siteUrl } from "@/lib/site";
 import {
   emptyCellarPayload,
@@ -205,6 +206,20 @@ async function assertWorkspaceChanges(
   const nextCounts = incoming.data.counts.filter((count) => inScope(count.siteId));
   if (!same(currentCounts, nextCounts)) {
     if (!can(member.role, "stock-take", overrides)) fail("Your role can’t record stock takes.");
+    const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
+    for (const count of nextCounts) {
+      const previous = previousCounts.get(count.id);
+      if (previous) {
+        if (previous.siteId !== count.siteId) fail("An existing stocktake cannot be moved to a different pub.");
+        // Keep historical lines valid when a supplier is later removed from a pub.
+        const original = new Set([...Object.keys(previous.quantities), ...Object.keys(previous.expected)]);
+        if ([...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !original.has(id))) fail("Start a new stocktake to change its product list.");
+      } else {
+        if (!nextData.sites.some((site) => site.id === count.siteId)) fail("Choose a valid pub for this stocktake.");
+        const eligible = new Set(productsForSiteCount(nextData.products, nextData.suppliers, count.siteId).map((product) => product.id));
+        if ([...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !eligible.has(id))) fail("New stocktakes can only include products from active suppliers assigned to this pub.");
+      }
+    }
     nextData.counts = mergeScoped(stored.data.counts, nextCounts, (count) => inScope(count.siteId));
   }
 

@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+New full/spot/order stocktakes are scoped to non-retired ordinary products from active suppliers assigned to the selected pub. Server rejects foreign-supplier lines and changing existing sheet pub/product IDs; existing sheet histories retain original lines after supplier changes. No saved stock/count migration.
 Spirit bottle equivalents in wastage labels/reports now use two-decimal bottles rather than fractions (25ml of 700ml = 0.04 bottles). Uses saved container ml or inferred pack volume, with legacy 700ml fallback. Record quantities/costs unchanged; report/PDF/CSV labels share the formatter.
 In-progress stocktake quantity, full-case and loose-container inputs display zero values as blank. Clearing a field still saves numeric zero; non-zero entries and completed reports retain their values. No stored quantities, expected stock or counting calculations changed.
 New post-mix wastage is ml of finished drink after dilution, uses a required saved positive water:syrup ratio for cost, and records the ratio with a distinct ml poured unit. Earlier ml syrup records are not reinterpreted. Example 1:5 syrup:water: 600ml poured uses 100ml syrup. Record-only current-main wastage remains unchanged.
