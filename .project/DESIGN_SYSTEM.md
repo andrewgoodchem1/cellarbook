@@ -5,17 +5,17 @@ The **committed** visual direction. Build / Landing / Design MUST follow this so
 product stays consistent. Change it deliberately, and commit the change.
 
 ## Direction
-CellarBook: a working pub stock ledger on pale amber paper, with an amber rail, black writing and amber markers and neatly ruled records.
+CellarBook: a working pub stock ledger on pale amber paper, with a burnt-orange amber rail, black writing and neatly ruled records.
 
 ## Palette
 | Token | Value |
 |-------|-------|
-| background | #FFFBEB |
+| background | #FFF8EF |
 | surface | #FFFFFF |
 | text / muted | #000000 / #4B3B20 |
 | border | #D4A348 |
 | primary | #854D0E |
-| accent | #FDE68A |
+| accent | #F9BC70 |
 | success / warning / danger | #32694A / #805B18 / #A34235 |
 
 ## Typography
@@ -33,4 +33,4 @@ Plain, precise hospitality language. Keep stock actions explicit, label scanned 
 Recipe cards separate batch ingredients from per-serve mixers; stock actions use measured ml and the product’s bottle or case volume. Keep case counts explicit wherever a product quantity is shown.
 
 ## Amber and black theme
-Main text is black, muted text is dark brown. Navigation and action buttons use amber #FBBF24 with black text; hover uses #F59E0B. Primary semantic ink remains dark amber #854D0E for readable links and checked controls; their inverse control glyphs remain white where needed for contrast. Both root and legacy dark-class palettes retain amber/black reading surfaces. Status red/green/blue remain distinct; do not flatten errors into amber. Typography and layout unchanged.
+Main text is black, muted text is dark brown. Navigation and action buttons use deeper orange amber #E88916 with black text; hover uses #D9780B. Primary semantic ink remains dark amber #854D0E for readable links and checked controls; their inverse control glyphs remain white where needed for contrast. Both root and legacy dark-class palettes retain amber/black reading surfaces. Status red/green/blue remain distinct; do not flatten errors into amber. Typography and layout unchanged.
