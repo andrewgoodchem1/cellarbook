@@ -28,3 +28,16 @@ export function wastageStockQuantity(product: Product, quantity: number, unit: s
 export function wastageRecordStockQuantity(product: Product, record: Pick<WastageRecord, "quantity" | "unit">): number | null {
   return wastageStockQuantity(product, record.quantity, record.unit);
 }
+
+// UK imperial pint, Weights and Measures Act 1985 Schedule 1 Part IV.
+export const UK_PINT_ML = 568.26125;
+
+/** Draught form input is UK pints; records stay in ml for existing stock/report logic. */
+export function wastageInputQuantity(product: Product, quantity: number, unit: string): number {
+  return product.category === "Draught" ? quantity * UK_PINT_ML : unit === "ml" ? Math.round(quantity) : quantity;
+}
+
+export function draughtCostPerUkPint(product: Product): number | null {
+  const stockQuantity = wastageStockQuantity(product, UK_PINT_ML, "ml");
+  return stockQuantity === null || !Number.isFinite(product.cost) || product.cost < 0 ? null : product.cost * stockQuantity;
+}

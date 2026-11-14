@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Draught daily wastage now enters UK imperial pints (568.26125 ml), shows product name first with keg size as secondary context, and previews catalogue purchase cost per pint and total loss where price permission allows. Records remain ml, preserving existing stock deduction and historical records.
 Wastage can be recorded by authorised staff before stock is counted, including zero/missing balances or losses larger than recorded stock. Ordinary product and premix wastage retains the full stock-unit deduction and may produce negative balances. Pub/supplier, unit/packaging and duplicate safeguards remain; historical entries are unchanged.
 Dropdown options now wrap long labels inside their viewport instead of clipping single-line text. Wastage product selection also grows to show the full selected name, and wastage register names wrap. No product labels, IDs or stock values changed; authenticated visual verification remains dependent on Preview setup.
 Fractional quantity displays now use a shared two-decimal formatter in key stock/product/document/recipe/wastage/report views; integer item counts remain whole, editable values and raw export precision remain unchanged. Money stays two decimals. Broader rendered-page coverage remains unverified.
