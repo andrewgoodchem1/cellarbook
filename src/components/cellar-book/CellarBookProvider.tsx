@@ -1,5 +1,7 @@
 "use client";
 
+import { mayDeleteStockCount } from "@/lib/cellar-draught-count";
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draught-setup";
 import { toast } from "sonner";
@@ -101,6 +103,7 @@ interface CellarBookContextValue {
   addCount: (count: StockCount) => void;
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
+  deleteCount: (id: string) => boolean;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
   addSupplier: (supplier: Supplier) => boolean;
   updateSupplier: (supplier: Supplier) => boolean;
@@ -348,6 +351,12 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
 
   const addCount = (count: StockCount) => setData((current) => ({ ...current, counts: [count, ...current.counts] }));
   const updateCount = (count: StockCount) => setData((current) => ({ ...current, counts: current.counts.map((item) => item.id === count.id ? count : item) }));
+  const deleteCount = (id: string) => {
+    const count = data.counts.find((item) => item.id === id);
+    if (!count || !mayDeleteStockCount(role, allowedSiteIds, count)) return false;
+    setData((current) => ({ ...current, counts: current.counts.filter((item) => item.id !== id) }));
+    return true;
+  };
   const completeCount = (count: StockCount) => {
     setData((current) => ({
       ...current,
@@ -704,6 +713,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     addCount,
     updateCount,
     completeCount,
+    deleteCount,
     addStockTransfer,
     addSupplier,
     updateSupplier,

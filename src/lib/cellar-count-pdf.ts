@@ -1,3 +1,4 @@
+import { draughtPackGallons, draughtCountBreakdown } from "@/lib/cellar-draught-count";
 import { countSupplierSections } from "@/lib/cellar-count-sections";
 import { jsPDF } from "jspdf";
 import { productLabel, productUnitLabel, type Product, type StockCount, type Supplier } from "@/lib/cellar-data";
@@ -68,7 +69,10 @@ export function createStockCountPdf({ count, products, suppliers = [], siteName,
       const quantity = count.quantities[productId];
       const product = productById.get(productId);
       const name = product ? `${productLabel(product)}\n${productCategoryLabel(product)}` : `Unavailable product (${productId})`;
-      const pack = product ? `${product.pack}\nper ${productUnitLabel(product)}` : "Unknown pack";
+      const capacity = product ? draughtPackGallons(product) : null;
+      const breakdown = capacity ? draughtCountBreakdown(quantity, capacity) : null;
+      const draughtText = breakdown ? blank ? `\nFull ${product!.unit}s: ____\nUK gallons: ____` : `\nFull ${product!.unit}s: ${breakdown.full}\nUK gallons: ${formatQuantity(breakdown.gallons)}` : "";
+      const pack = product ? `${product.pack}\nper ${productUnitLabel(product)}${draughtText}` : "Unknown pack";
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(10);
       const nameLines: string[] = pdf.splitTextToSize(name, 270);

@@ -216,6 +216,8 @@ async function assertWorkspaceChanges(
   const nextCounts = incoming.data.counts.filter((count) => inScope(count.siteId));
   if (!same(currentCounts, nextCounts)) {
     if (!can(member.role, "stock-take", overrides)) fail("Your role can’t record stock takes.");
+    const nextCountIds = new Set(nextCounts.map((count) => count.id));
+    if (!admin && currentCounts.some((count) => !nextCountIds.has(count.id))) fail("Only Group Admins can delete stocktakes.");
     const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
     for (const count of nextCounts) {
       const previous = previousCounts.get(count.id);
