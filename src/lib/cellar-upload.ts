@@ -31,6 +31,17 @@ interface CreateReviewDraftInput {
   extraction?: SupplierDocumentExtraction;
 }
 
+// The supplier boundary applies before searching or matching by product name.
+export function productsForDocumentSupplier(products: Product[], supplierId: string, selectedId?: string | null): Product[] {
+  return products.filter((product) => product.supplierId === supplierId && !product.recipeId && (!product.archived || product.id === selectedId));
+}
+
+export function clearOtherSupplierMatches(lines: DocumentLine[], products: Product[], supplierId: string): DocumentLine[] {
+  return lines.map((line) => line.productId && !products.some((product) => product.id === line.productId && product.supplierId === supplierId && !product.recipeId)
+    ? { ...line, productId: null }
+    : line);
+}
+
 function normalizeProductName(value: string) {
   return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
@@ -71,8 +82,9 @@ export function createReviewDraft(input: CreateReviewDraftInput): UploadReviewDr
         || (normalizedName.length >= 5 && normalizedScannedSupplier.includes(normalizedName));
     })
     : undefined;
-  const supplier = matchedSupplier ?? input.suppliers.find((item) => item.id === input.supplierId);
-  const lines = input.manual || !extraction ? [] : createExtractedLines(extraction, input.products, input.type, seed);
+  const supplier = input.suppliers.find((item) => item.id === input.supplierId) ?? matchedSupplier;
+  const supplierProducts = productsForDocumentSupplier(input.products, supplier?.id ?? input.supplierId);
+  const lines = input.manual || !extraction ? [] : createExtractedLines(extraction, supplierProducts, input.type, seed);
   const direction = input.type === "Credit note" ? -1 : 1;
   const hasAllLineTotals = Boolean(extraction?.lines.length) && extraction?.lines.every((line) => line.lineTotal !== null);
   const calculatedSubtotal = Number(lines.reduce((sum, line) => sum + line.lineTotal, 0).toFixed(2));
@@ -86,6 +98,7 @@ export function createReviewDraft(input: CreateReviewDraftInput): UploadReviewDr
   if (extraction) {
     if (!extraction.supplierName) warnings.push("Supplier name could not be read; check the selected supplier.");
     else if (!matchedSupplier) warnings.push(`Supplier “${extraction.supplierName}” wasn’t matched to your supplier list; choose the correct supplier.`);
+    if (matchedSupplier && supplier && matchedSupplier.id !== supplier.id) warnings.push(`The scan suggests “${matchedSupplier.name}”, but “${supplier.name}” is selected. Check the supplier before matching products.`);
     if (!extraction.documentNumber) warnings.push("Document number could not be read.");
     if (!extraction.documentDate) warnings.push("Document date could not be read.");
     if (!extraction.deliveryDate) warnings.push("Delivery date could not be read.");
