@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+New post-mix wastage is ml of finished drink after dilution, uses a required saved positive water:syrup ratio for cost, and records the ratio with a distinct ml poured unit. Earlier ml syrup records are not reinterpreted. Example 1:5 syrup:water: 600ml poured uses 100ml syrup. Record-only current-main wastage remains unchanged.
 Draught wastage supports ml or fractional UK pints (568.26125ml), normalising new pint entries to ml for unchanged costing/report records. Unit changes clear quantity; historical ml/stock and existing cleaning conversion stay unchanged. Current-main wastage remains record-only.
 Packaged soft-drink wastage has explicit each/container or ml selection; post-mix litres use ml of syrup. Records keep selected units and cost estimates convert using saved case size/container volume. Legacy case records remain unchanged; this change does not add stock deduction to the current record-only wastage path.
 New spirit forms and bulk defaults count each bottle, with ml required and no case-size validation. Other individually counted drinks also skip case size; case products accept any positive whole-number pack size. Legacy spirit case edits retain their stock unit; copies reset cost/par and use each, requiring review. No existing balance conversion.

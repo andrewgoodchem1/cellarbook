@@ -9,6 +9,8 @@ export interface WastageRecord {
   quantity: number;
   unit: string;
   reason?: WastageReason;
+  /** Water parts per one syrup part at time of finished-drink wastage entry. */
+  postMixWaterParts?: number;
   recordedBy: string;
   notes: string;
 }
