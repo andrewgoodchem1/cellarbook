@@ -1,6 +1,7 @@
+import { productSections } from "@/lib/cellar-draught-types";
 import type { ReactNode } from "react";
 import { SelectGroup, SelectItem, SelectLabel } from "@/components/ui/select";
-import { productLabel, stockCategories, type Product } from "@/lib/cellar-data";
+import { productLabel, type Product } from "@/lib/cellar-data";
 
 interface ProductCategorySelectOptionsProps {
   products: Product[];
@@ -18,9 +19,8 @@ export default function ProductCategorySelectOptions({
   products,
   formatOption = (product) => `${productLabel(product)} · ${product.pack}`,
 }: ProductCategorySelectOptionsProps) {
-  return stockCategories.flatMap((category) => {
-    const productsInCategory = products
-      .filter((product) => product.category === category)
+  return productSections(products).flatMap(({ label: category, products: sectionProducts }) => {
+    const productsInCategory = [...sectionProducts]
       .sort((left, right) => productLabel(left).localeCompare(productLabel(right), "en-GB"));
 
     if (!productsInCategory.length) return [];

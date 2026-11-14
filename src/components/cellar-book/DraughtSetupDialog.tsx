@@ -1,5 +1,6 @@
 "use client";
 
+import { productSections } from "@/lib/cellar-draught-types";
 import { productsForPubDraught } from "@/lib/cellar-draught-setup";
 import Link from "next/link";
 import { useState } from "react";
@@ -61,7 +62,7 @@ export default function DraughtSetupDialog({ site, onClose }: DraughtSetupDialog
         </DialogHeader>
         {draughtProducts.length ? (
           <div className="max-h-[55vh] space-y-2 overflow-y-auto pr-1">
-            {draughtProducts.map((product) => {
+            {productSections(draughtProducts).map((section) => <section key={section.label} className="space-y-2" aria-label={section.label}><h3 className="text-sm font-semibold">{section.label}</h3>{section.products.map((product) => {
               const selected = cleaningPints[product.id] !== undefined;
               return (
                 <div key={product.id} className="flex min-w-0 items-center gap-3 rounded-md border border-border px-3 py-2.5">
@@ -73,7 +74,7 @@ export default function DraughtSetupDialog({ site, onClose }: DraughtSetupDialog
                   {selected && <div className="w-24 shrink-0 space-y-1"><Label htmlFor={`clean-pints-${product.id}`} className="text-[10px]">Pints drawn off</Label><Input id={`clean-pints-${product.id}`} type="number" min="0.1" step="0.1" value={cleaningPints[product.id]} onChange={(event) => setCleaningPints((current) => ({ ...current, [product.id]: event.target.value }))} /></div>}
                 </div>
               );
-            })}
+            })}</section>)}
           </div>
         ) : (
           <p className="rounded-md border border-dashed border-border bg-muted/40 p-4 text-sm text-muted-foreground">Assign an active supplier to this pub and add its draught products to the catalogue first. <Link href="/products" className="font-semibold text-primary underline underline-offset-4">Open Products</Link></p>

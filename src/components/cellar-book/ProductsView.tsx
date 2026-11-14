@@ -1,5 +1,6 @@
 "use client";
 
+import { draughtTypes, draughtTypeLabel, productCategoryLabel, type DraughtType } from "@/lib/cellar-draught-types";
 import { formatQuantity } from "@/lib/cellar-utils";
 
 import { useMemo, useState } from "react";
@@ -58,7 +59,7 @@ export default function ProductsView() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [copyingProduct, setCopyingProduct] = useState(false);
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
-  const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
+  const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, draughtType: "" as DraughtType | "", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
   const canEdit = canDo("manage-products") && showPrices;
   const canRetire = role === "Group Admin";
@@ -79,11 +80,12 @@ export default function ProductsView() {
     const supplier = data.suppliers.find((item) => item.id === product.supplierId);
     return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
   }), [data.products, data.suppliers, activeSiteIds]);
-  const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${product.category}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
+  const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${productCategoryLabel(product)}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
   const formFromProduct = (product: Product) => ({
     name: product.name,
     flavour: product.flavour ?? "",
     category: product.category,
+    draughtType: product.draughtType ?? "",
     pack: product.pack,
     unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit,
     caseSize: String(product.bottlesPerCase ?? (usesContainerDetails(product.category, product.unit) ? inferCaseSize(product.pack) : undefined) ?? ""),
@@ -114,7 +116,7 @@ export default function ProductsView() {
     }
     setEditingProduct(null);
     setCopyingProduct(false);
-    setForm({ name: "", flavour: "", category: "Draught", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
+    setForm({ name: "", flavour: "", category: "Draught", draughtType: "", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
   };
 
@@ -146,7 +148,8 @@ export default function ProductsView() {
       toast.error("Complete the product details", { description: "Choose a supplier and add a name, valid packaging details, and a valid par level before saving." });
       return;
     }
-    const { sitePars, caseSize, containerMl, postMixWaterParts, ...productFields } = form;
+    const { sitePars, caseSize, containerMl, postMixWaterParts, draughtType, ...productFields } = form;
+    const draughtDetails = { draughtType: form.category === "Draught" && draughtType ? draughtType : undefined };
     const flavour = form.flavour.trim() || undefined;
     const parBySite = Object.fromEntries(Object.entries(sitePars).flatMap(([id, value]) => value.trim() === "" ? [] : [[id, Number(value)]]));
     const packDetails = tracksLiquidVolume ? {
@@ -158,7 +161,7 @@ export default function ProductsView() {
       : { postMixWaterParts: undefined };
     const pack = tracksLiquidVolume ? form.unit === "case" ? `${caseSize} × ${containerMl}ml` : `${containerMl}ml each` : form.pack.trim();
     if (editingProduct) {
-      if (!updateProduct({ ...editingProduct, ...productFields, ...packDetails, ...mixDetails, name: form.name.trim(), flavour, pack, par: Number(form.par), parBySite, cost: Number(form.cost) })) {
+      if (!updateProduct({ ...editingProduct, ...productFields, ...packDetails, ...mixDetails, ...draughtDetails, name: form.name.trim(), flavour, pack, par: Number(form.par), parBySite, cost: Number(form.cost) })) {
         toast.error("Product changes weren’t saved", { description: "Enable Manage products and View supplier prices, and choose a supplier serving your assigned pubs." });
         return;
       }
@@ -166,7 +169,7 @@ export default function ProductsView() {
     } else {
       const id = crypto.randomUUID();
       const stock = Object.fromEntries(sites.map((site) => [site.id, 0]));
-      if (!addProduct({ id, ...productFields, ...packDetails, ...mixDetails, name: form.name.trim(), flavour, pack, par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } })) {
+      if (!addProduct({ id, ...productFields, ...packDetails, ...mixDetails, ...draughtDetails, name: form.name.trim(), flavour, pack, par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } })) {
         toast.error("Product wasn’t added", { description: "Check the supplier and your catalogue access, then try again." });
         return;
       }
@@ -250,8 +253,8 @@ export default function ProductsView() {
             <TableBody>
               {products.map((product) => (
                 <TableRow key={product.id}>
-                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.recipeId ? "Cocktail recipe · wastage tracking" : product.category}</span></TableCell>
-                  <TableCell>{product.category}</TableCell>
+                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.recipeId ? "Cocktail recipe · wastage tracking" : productCategoryLabel(product)}</span></TableCell>
+                  <TableCell>{productCategoryLabel(product)}</TableCell>
                   <TableCell><span className="block text-xs">{productContainerDetails(product)?.volume ?? product.pack}</span><span className="text-[10px] text-muted-foreground">{productContainerDetails(product)?.case ?? `per ${productUnitLabel(product)}`}</span></TableCell>
                   <TableCell className="text-right tabular-nums">{product.recipeId ? "—" : parLabel(product)}</TableCell>
                   {showPrices && <TableCell className="text-right font-semibold tabular-nums">{product.postMixWaterParts ? <span className="block">{money(product.cost)} / L syrup<span className="block text-[10px] font-normal text-muted-foreground">{money(product.cost / postMixDilutionFactor(product))} / L poured</span></span> : money(product.cost)}</TableCell>}
@@ -270,7 +273,7 @@ export default function ProductsView() {
               <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><PackagePlus size={16} /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{product.category} · {productPackagingSummary(product)}</p></div>
+                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{productCategoryLabel(product)} · {productPackagingSummary(product)}</p></div>
                   {canEdit && !product.recipeId && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button>{canRetire && <Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button>}</div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -287,7 +290,7 @@ export default function ProductsView() {
         <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId)} · low stock highlights when on hand falls below par</div>
       </section>
 
-      {canRetire && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{formatQuantity(archivedProducts.length)}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{product.category} · {productPackagingSummary(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}
+      {canRetire && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{formatQuantity(archivedProducts.length)}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{productCategoryLabel(product)} · {productPackagingSummary(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}
 
       <BulkPasteProductsDialog open={bulkPasteOpen} suppliers={suppliers} products={activeProducts.filter((product) => !product.recipeId)} sites={sites} showPrices={showPrices} onOpenChange={setBulkPasteOpen} onAddProduct={addProduct} />
       <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
@@ -321,6 +324,7 @@ export default function ProductsView() {
                 <SelectContent>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
               </Select>
             </div>
+            {form.category === "Draught" && <div className="space-y-1.5"><Label htmlFor="product-draught-type">Draught type</Label><Select value={form.draughtType || "automatic"} onValueChange={(value) => value && setForm({ ...form, draughtType: value === "automatic" ? "" : value as DraughtType })}><SelectTrigger id="product-draught-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="automatic">From pack · {draughtTypeLabel({ pack: form.pack, unit: form.unit })}</SelectItem>{draughtTypes.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">Beer, cider and cask share draught counting/wastage. This label does not change keg or cask sizes.</p></div>}
             {!usesContainerDetails(form.category, form.unit) && <div className="space-y-1.5">
               <Label htmlFor="product-pack">Pack / format</Label>
               {form.category === "Draught" ? (

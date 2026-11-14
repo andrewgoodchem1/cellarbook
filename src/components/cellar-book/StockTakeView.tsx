@@ -1,5 +1,6 @@
 "use client";
 
+import { productSections, productCategoryLabel } from "@/lib/cellar-draught-types";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { formatQuantity } from "@/lib/cellar-utils";
 
@@ -98,7 +99,7 @@ export default function StockTakeView() {
     downloadCsv(`stock-take-${selectedCount.date}.csv`, [["Product", "Category", "Expected", "Counted", "Variance", "Value impact", "Unit"], ...countProducts.map((product) => {
       const expected = selectedCount.expected[product.id] ?? 0;
       const counted = selectedCount.quantities[product.id] ?? 0;
-      return [productLabel(product), product.category, expected, counted, counted - expected, ((counted - expected) * product.cost).toFixed(2), productUnitLabel(product)];
+      return [productLabel(product), productCategoryLabel(product), expected, counted, counted - expected, ((counted - expected) * product.cost).toFixed(2), productUnitLabel(product)];
     })]);
   };
 
@@ -138,7 +139,7 @@ export default function StockTakeView() {
         <section className="overflow-hidden rounded-md border border-border bg-card">
           <div className="flex flex-col gap-2 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">{selectedCount.status === "Complete" ? "Variance report" : "Live count sheet"}</p><h3 className="mt-1 font-heading text-[22px]">{siteName(selectedCount.siteId)} · {selectedCount.type} count</h3></div><p className="text-xs text-muted-foreground">{dateLabel(selectedCount.date)} <span className="mx-1">·</span> by {selectedCount.takenBy}</p></div>
           <div className="divide-y divide-border">
-            {categories.filter((category) => countProducts.some((product) => product.category === category)).map((category) => <div key={category}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{category}</div>{countProducts.filter((product) => product.category === category).map((product) => {
+            {productSections(countProducts).map(({ label, products }) => <div key={label}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{label}</div>{products.map((product) => {
               const expected = selectedCount.expected[product.id] ?? 0;
               const counted = selectedCount.quantities[product.id] ?? 0;
               const variance = counted - expected;

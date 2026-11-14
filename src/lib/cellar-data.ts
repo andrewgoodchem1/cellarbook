@@ -49,6 +49,7 @@ export interface Product {
   flavour?: string;
   archived?: boolean;
   category: StockCategory;
+  draughtType?: "Draught beer" | "Draught cider" | "Cask ale";
   pack: string;
   unit: string;
   bottlesPerCase?: number;
