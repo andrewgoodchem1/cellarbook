@@ -19,6 +19,7 @@ import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
 import { canManageProducts, canUseProductSupplier, productDetails } from "@/lib/cellar-product-access";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
+import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draught-setup";
 import { siteUrl } from "@/lib/site";
 import {
   emptyCellarPayload,
@@ -178,6 +179,15 @@ async function assertWorkspaceChanges(
     const savedRecipeIds = new Set(stored.data.cocktailRecipes.map((recipe) => recipe.id));
     if (incoming.data.cocktailRecipes.some((recipe) => !savedRecipeIds.has(recipe.id))) fail("Only the Group Admin can add cocktail recipes.");
     nextData.cocktailRecipes = mergeScopedRecipes(stored.data.cocktailRecipes, incoming.data.cocktailRecipes, allowedSiteIds);
+  }
+
+  for (const site of nextData.sites) {
+    const previous = stored.data.sites.find((item) => item.id === site.id);
+    if (same(previous?.draughtLines ?? [], site.draughtLines ?? [])) continue;
+    const eligibleIds = new Set(productsForPubDraught(nextData.products, nextData.suppliers, site.id).map((product) => product.id));
+    if (!validPubDraughtSetup(site.draughtLines ?? [], previous?.draughtLines ?? [], eligibleIds)) {
+      fail("Draught setup can only select active draught products from suppliers assigned to this pub. Review supplier assignments before adding a line.");
+    }
   }
 
   const currentDocs = stored.data.documents.filter((document) => inScope(document.siteId));

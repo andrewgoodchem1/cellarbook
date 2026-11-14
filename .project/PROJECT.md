@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Draught setup new selections use only active non-recipe draught products from active suppliers assigned to the target pub. Picker/provider/server share eligibility; staff pub/Edit checks retained, duplicate/nonpositive lines rejected. Prior ineligible setup lines appear separately for review/removal and can stay unchanged, avoiding silent deletion. No historical setup or stock correction.
 Theme refinement warms the amber navigation/actions to deeper orange #E88916 with #D9780B hover, black writing, peach-amber highlights and light cream background. Contrast tested; colour-only, no data or permission changes.
 Amber/black theme uses pale-amber workspace backgrounds, amber sidebar/action buttons and black main text, with dark amber links/focus and contrasting status colours. Shared tokens and action-button styles updated; legacy dark class uses matching readable amber surfaces. No business logic/data changes.
 New full/spot/order stocktakes are scoped to non-retired ordinary products from active suppliers assigned to the selected pub. Server rejects foreign-supplier lines and changing existing sheet pub/product IDs; existing sheet histories retain original lines after supplier changes. No saved stock/count migration.

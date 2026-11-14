@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draught-setup";
 import { toast } from "sonner";
 import { canManageProducts, canUseProductSupplier } from "@/lib/cellar-product-access";
 import { mergeCellarChanges } from "@/lib/cellar-merge";
@@ -584,16 +585,13 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const updateSiteDraughtLines = (siteId: string, lines: SiteDraughtLine[]) => {
-    if (!can(role, "edit", rolePermissionOverrides) || !data.sites.some((site) => site.id === siteId)) return false;
-    const validLines = lines.filter((line, index) =>
-      lines.findIndex((candidate) => candidate.productId === line.productId) === index
-      && data.products.some((product) => product.id === line.productId && product.category === "Draught" && !product.archived)
-      && Number.isFinite(line.cleaningPints)
-      && line.cleaningPints > 0,
-    );
+    const site = data.sites.find((item) => item.id === siteId);
+    if (!site || !allowedSiteIds.includes(siteId) || !can(role, "edit", rolePermissionOverrides)) return false;
+    const eligibleIds = new Set(productsForPubDraught(data.products, data.suppliers, siteId).map((product) => product.id));
+    if (!validPubDraughtSetup(lines, site.draughtLines ?? [], eligibleIds)) return false;
     setData((current) => ({
       ...current,
-      sites: current.sites.map((site) => site.id === siteId ? { ...site, draughtLines: validLines } : site),
+      sites: current.sites.map((item) => item.id === siteId ? { ...item, draughtLines: lines } : item),
     }));
     return true;
   };
