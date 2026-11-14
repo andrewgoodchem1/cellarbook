@@ -14,7 +14,7 @@ export function productCategoryLabel(product: Product): string {
 }
 
 export function productSections(products: Product[]): Array<{ label: string; products: Product[] }> {
-  return stockCategories.flatMap((category) => {
+  return stockCategories.flatMap<{ label: string; products: Product[] }>((category) => {
     const items = products.filter((product) => product.category === category);
     if (category === "Draught") return draughtTypes.flatMap((label) => {
       const matching = items.filter((product) => draughtTypeLabel(product) === label);

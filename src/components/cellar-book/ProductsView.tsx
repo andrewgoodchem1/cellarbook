@@ -85,7 +85,7 @@ export default function ProductsView() {
     name: product.name,
     flavour: product.flavour ?? "",
     category: product.category,
-    draughtType: product.draughtType ?? "",
+    draughtType: product.draughtType ?? ("" as const),
     pack: product.pack,
     unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit,
     caseSize: String(product.bottlesPerCase ?? (usesContainerDetails(product.category, product.unit) ? inferCaseSize(product.pack) : undefined) ?? ""),
