@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Supplier scanning on current main parses completed Responses API output message text instead of the SDK-only output_text convenience field. Single-file and combined multi-page scans send explicit pub/group IDs and enforce authenticated membership/upload permissions before API calls; 60s timeout and store:false are set. Product-save conflict recovery remains in the same targeted PR; storage/mobile scanning unchanged. Live extraction still needs a real signed-in document test.
 Workspace saves preserve unsaved edits and show Saving/Saved/Retry. Revision conflicts return only the authenticated membership snapshot; independent record changes merge and retry, same-field conflicts stop without reload/overwrite. In-flight local edits are retained and roster-only changes do not rewrite the workspace. Save requests are bound to the rendered group ID. This targeted patch is based on current main and preserves mobile document scanning.
 <!-- Kept current by the Build agent after each build -->
 Group Admins can edit supplier pub assignments and share suppliers across selected pubs. The supplier and product catalogues can be filtered by pub, with product visibility following its supplier’s assignments.

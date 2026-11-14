@@ -65,6 +65,7 @@ function recipeProduct(recipe: CocktailRecipe, products: Product[], canSeePrices
 }
 
 interface CellarBookContextValue {
+  groupId: string;
   data: CellarState;
   role: Role;
   siteId: string;
@@ -681,6 +682,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     reviewDrafts,
     lastSupplierId,
     ready,
+    groupId,
     saveStatus,
     retrySave,
     canDo: (action) => can(role, action, rolePermissionOverrides),
@@ -722,7 +724,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, saveStatus, retrySave]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, groupId, saveStatus, retrySave]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }
