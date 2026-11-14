@@ -15,6 +15,7 @@ Pub groups, site managers, area managers, stock takers and bar supervisors.
 - Repo: —
 
 ## What exists today
+Manage products is restored as an explicit role permission on current main. Site Managers default to it when Edit is enabled unless overridden; View prices is also required. Assigned active supplier access is enforced in UI/provider/server; managers cannot retire/restore or add non-zero opening stock and other-pub balances are preserved. Stock scope and shared-catalogue edits are explained in role settings. No production permission values changed.
 Supplier scanning on current main parses completed Responses API output message text instead of the SDK-only output_text convenience field. Single-file and combined multi-page scans send explicit pub/group IDs and enforce authenticated membership/upload permissions before API calls; 60s timeout and store:false are set. Product-save conflict recovery remains in the same targeted PR; storage/mobile scanning unchanged. Live extraction still needs a real signed-in document test.
 Workspace saves preserve unsaved edits and show Saving/Saved/Retry. Revision conflicts return only the authenticated membership snapshot; independent record changes merge and retry, same-field conflicts stop without reload/overwrite. In-flight local edits are retained and roster-only changes do not rewrite the workspace. Save requests are bound to the rendered group ID. This targeted patch is based on current main and preserves mobile document scanning.
 <!-- Kept current by the Build agent after each build -->

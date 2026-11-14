@@ -16,7 +16,8 @@ const permissions: Array<{ action: PermissionAction; label: string }> = [
   { action: "upload-any", label: "Upload any paperwork" },
   { action: "upload-delivery", label: "Upload delivery notes" },
   { action: "approve", label: "Approve & post stock" },
-  { action: "edit", label: "Edit documents, products & suppliers" },
+  { action: "edit", label: "Edit paperwork & pub setup" },
+  { action: "manage-products", label: "Add & edit products (View supplier prices required)" },
   { action: "view-prices", label: "View supplier prices" },
   { action: "stock-take", label: "Run stock takes" },
   { action: "transfer-stock", label: "Transfer stock between pubs" },
@@ -73,13 +74,13 @@ export default function SettingsView() {
             <div className="border-b border-border px-4 py-4 sm:px-5">
               <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><ShieldCheck size={14} /> Role access</div>
               <h2 className="mt-1 font-heading text-[24px]">Roles &amp; permissions</h2>
-              <p className="mt-1 text-xs text-muted-foreground">Choose which actions each role can use across your shared pub group.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Choose which actions each role can use across your shared pub group. Product names, packaging and costs are shared; stock stays pub-specific. Supplier changes and retiring/restoring products remain Group Admin-only.</p>
             </div>
             <div className="overflow-x-auto">
               <Table className="min-w-[940px]">
                 <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader>
                 <TableBody>{permissions.map((permission) => <TableRow key={permission.action}>
-                  <TableCell className="sticky left-0 bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
+                  <TableCell className="sticky left-0 max-w-72 whitespace-normal break-words bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
                   {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || (item === "Bar Supervisor" && permission.action === "view-team")} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
                 </TableRow>)}</TableBody>
               </Table>

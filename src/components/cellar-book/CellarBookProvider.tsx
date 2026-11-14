@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { canManageProducts, canUseProductSupplier } from "@/lib/cellar-product-access";
 import { mergeCellarChanges } from "@/lib/cellar-merge";
 import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
@@ -422,14 +423,15 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const addProduct = (product: Product) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId && !supplier.archived)) return false;
-    if (data.products.some((item) => item.id === product.id)) return false;
+    if (!canManageProducts(role, rolePermissionOverrides) || !canUseProductSupplier(data.suppliers, product.supplierId, allowedSiteIds) || product.recipeId) return false;
+    if (data.products.some((item) => item.id === product.id) || Object.values(product.stock).some((value) => value !== 0) || Object.values(product.opening).some((value) => value !== 0)) return false;
     setData((current) => ({ ...current, products: [...current.products, product] }));
     return true;
   };
   const updateProduct = (product: Product) => {
-    if (role !== "Group Admin" || !can(role, "edit", rolePermissionOverrides) || !data.suppliers.some((supplier) => supplier.id === product.supplierId)) return false;
-    if (!data.products.some((item) => item.id === product.id)) return false;
+    if (!canManageProducts(role, rolePermissionOverrides) || !canUseProductSupplier(data.suppliers, product.supplierId, allowedSiteIds) || product.recipeId) return false;
+    const previous = data.products.find((item) => item.id === product.id);
+    if (!previous || previous.recipeId || !canUseProductSupplier(data.suppliers, previous.supplierId, allowedSiteIds) || Boolean(previous.archived) !== Boolean(product.archived)) return false;
     setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
     return true;
   };

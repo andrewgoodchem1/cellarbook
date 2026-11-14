@@ -17,6 +17,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
+import { canManageProducts, canUseProductSupplier, productDetails } from "@/lib/cellar-product-access";
 import { siteUrl } from "@/lib/site";
 import {
   emptyCellarPayload,
@@ -148,6 +149,28 @@ async function assertWorkspaceChanges(
     if (productBaselineChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t change opening stock or par levels.");
     if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update stock records.");
     nextData.products = mergeProductSiteValues(stored.data.products, incoming.data.products, allowedSiteIds, can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides));
+    const savedProducts = new Map(stored.data.products.map((product) => [product.id, product]));
+    const incomingProducts = new Map(incoming.data.products.map((product) => [product.id, product]));
+    if (incomingProducts.size !== incoming.data.products.length) fail("Product IDs must be unique.");
+    const managesProducts = canManageProducts(member.role, overrides);
+    const accessible = (supplierId: string) => canUseProductSupplier(stored.data.suppliers, supplierId, [...allowedSiteIds]);
+    for (const product of stored.data.products) {
+      if (accessible(product.supplierId) && !incomingProducts.has(product.id)) fail("Product removal is restricted to Group Admins.");
+    }
+    nextData.products = nextData.products.map((product) => {
+      const previous = savedProducts.get(product.id)!;
+      const updated = incomingProducts.get(product.id);
+      if (!updated || same(productDetails(previous), productDetails(updated))) return product;
+      if (!managesProducts || previous.recipeId || updated.recipeId || !accessible(previous.supplierId) || !accessible(updated.supplierId)) fail("Enable Manage products and View supplier prices; only suppliers serving assigned pubs are eligible.");
+      if (Boolean(previous.archived) !== Boolean(updated.archived)) fail("Only Group Admins can retire or restore products.");
+      return { ...updated, stock: product.stock, opening: product.opening, parBySite: { ...product.parBySite, ...Object.fromEntries(Object.entries(updated.parBySite ?? {}).filter(([id]) => inScope(id))) } };
+    });
+    for (const product of incoming.data.products.filter((item) => !savedProducts.has(item.id))) {
+      if (!managesProducts || product.recipeId || product.archived || !accessible(product.supplierId)) fail("Enable Manage products and View supplier prices, and choose a supplier serving assigned pubs.");
+      if (Object.values(product.stock).some((value) => value !== 0) || Object.values(product.opening).some((value) => value !== 0)) fail("New products must start with zero stock; count opening balances separately.");
+      const scoped = (values: Record<string, number> | undefined) => Object.fromEntries(Object.entries(values ?? {}).filter(([id]) => inScope(id)));
+      nextData.products.push({ ...product, stock: scoped(product.stock), opening: scoped(product.opening), parBySite: scoped(product.parBySite) });
+    }
     if (!same(stored.data.suppliers, incoming.data.suppliers)) fail("Only the Group Admin can update supplier details.");
     const recipesChanged = !same(scopedRecipeActivity(stored.data.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(incoming.data.cocktailRecipes, allowedSiteIds));
     if (recipesChanged && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update cocktail records.");

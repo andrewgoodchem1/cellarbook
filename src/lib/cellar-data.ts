@@ -281,6 +281,7 @@ export const permissionActions = [
   "upload-delivery",
   "edit",
   "manage-users",
+  "manage-products",
   "stock-take",
   "transfer-stock",
   "record-wastage",
@@ -543,6 +544,7 @@ export function can(role: Role, action: PermissionAction, overrides?: RolePermis
   if (role === "Bar Supervisor" && action === "view-team") return false;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;
+  if (action === "manage-products") return role === "Site Manager" && can(role, "edit", overrides);
   if (action === "record-wastage") return role !== "Stock Taker";
   if (role === "Area Manager") return ["approve", "transfer-stock", "view-prices", "view-sites", "view-team"].includes(action);
   if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "transfer-stock", "view-prices", "view-sites", "view-team"].includes(action);
