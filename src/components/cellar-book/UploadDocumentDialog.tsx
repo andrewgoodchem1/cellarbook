@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Camera, Check, FilePlus2, FileText, ImagePlus, Info, LoaderCircle, ScanLine, Trash2, UploadCloud } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Check, FilePlus2, FileText, ImagePlus, Info, LoaderCircle, ScanLine, Trash2, UploadCloud } from "lucide-react";
+import { jsPDF } from "jspdf";
 import { scanSupplierDocument } from "@/app/actions";
 import { startCellarPhotoUpload } from "@/app/cellar-actions";
 import { Button } from "@/components/ui/button";
@@ -94,6 +95,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
   const [type, setType] = useState<DocumentType>("Delivery note");
   const [dragOver, setDragOver] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [combinePages, setCombinePages] = useState(false);
   const previewUrls = useRef<string[]>([]);
   const preparedFiles = useRef(new Map<string, File>());
   const fileInput = useRef<HTMLInputElement>(null);
@@ -174,11 +176,23 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
     });
   };
 
+  const moveFile = (id: string, direction: -1 | 1) => {
+    setFiles((current) => {
+      const index = current.findIndex((file) => file.id === id);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= current.length) return current;
+      const next = [...current];
+      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+      return next;
+    });
+  };
+
   const clearFiles = () => {
     previewUrls.current.forEach((url) => URL.revokeObjectURL(url));
     previewUrls.current = [];
     preparedFiles.current.clear();
     setFiles([]);
+    setCombinePages(false);
     setScanCards([]);
     setExtractedDrafts({});
   };
@@ -219,7 +233,72 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
     router.push("/inbox/review");
   };
 
+  const scanMultiplePages = async () => {
+    if (files.length < 2 || scanning) return;
+    setScanning(true);
+    setScanCards(files.map((selected) => ({ id: selected.id, name: selected.file.name, status: "Scanning", progress: 10 })));
+    try {
+      const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
+      for (let index = 0; index < files.length; index += 1) {
+        const selected = files[index];
+        const imageFile = await prepareDocumentFile(selected.file);
+        if (!imageFile.type.startsWith("image/")) throw new Error(`${selected.file.name} is not an image page.`);
+        if (index === 0) preparedFiles.current.set(selected.id, imageFile);
+        const bitmap = await createImageBitmap(imageFile);
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const context = canvas.getContext("2d");
+        if (!context) { bitmap.close(); throw new Error("Your browser could not prepare one of the scanned pages."); }
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const imageData = canvas.toDataURL("image/jpeg", 0.88);
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        const scale = Math.min(pageWidth / canvas.width, pageHeight / canvas.height);
+        const width = canvas.width * scale;
+        const height = canvas.height * scale;
+        if (index > 0) pdf.addPage();
+        pdf.addImage(imageData, "JPEG", (pageWidth - width) / 2, (pageHeight - height) / 2, width, height, undefined, "FAST");
+        setScanCards((current) => current.map((card) => card.id === selected.id ? { ...card, progress: Math.round(((index + 1) / files.length) * 65) } : card));
+      }
+      const blob = pdf.output("blob");
+      if (blob.size > maxDocumentBytes) throw new Error("The combined PDF is over 8 MB. Use fewer pages or smaller photos.");
+      const pdfFile = new File([blob], `cellarbook-${Date.now()}-${files.length}-pages.pdf`, { type: "application/pdf" });
+      const formData = new FormData();
+      formData.append("file", pdfFile);
+      formData.append("documentType", type);
+      const result = await scanSupplierDocument(formData);
+      if ("error" in result) throw new Error(result.error);
+      const draft = createReviewDraft({
+        filename: `Multi-page scan (${files.length} pages).pdf`,
+        supplierId,
+        siteId: targetSite,
+        type,
+        products: data.products.filter((product) => !product.archived),
+        suppliers,
+        sequence: 0,
+        extraction: result.extraction,
+      });
+      draft.document.sourcePhotoId = files[0].id;
+      setScanCards((current) => current.map((card) => ({ ...card, status: "Extracted", progress: 100, error: undefined })));
+      await storeAndReview([draft]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The pages could not be combined. Try again or upload them separately.";
+      setScanCards((current) => current.map((card) => ({ ...card, status: "Failed", progress: 0, error: message })));
+      toast.error("The multi-page scan could not be completed", { description: message });
+    } finally {
+      setScanning(false);
+    }
+  };
+
   const scanDocuments = async () => {
+    if (combinePages) {
+      await scanMultiplePages();
+      return;
+    }
     if (!files.length || scanning) return;
     const pendingFiles = files.filter((selected) => !extractedDrafts[selected.id]);
     if (!pendingFiles.length) {
@@ -318,14 +397,16 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
           </div>
 
           {files.length > 0 && <section aria-label="Selected files" className="space-y-2">
-            <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Selected files <span className="text-muted-foreground">({files.length})</span></h3>{!scanning && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={clearFiles}>Clear all</Button>}</div>
+            <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-xs font-semibold">Selected pages / files <span className="text-muted-foreground">({files.length})</span></h3>{!scanning && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={clearFiles}>Clear all</Button>}</div>
+            {files.length > 1 && files.every((selected) => documentMimeType(selected.file).startsWith("image/")) && <label className="flex cursor-pointer items-start gap-2 rounded-sm border border-primary/20 bg-accent/25 px-3 py-2.5 text-xs"><input type="checkbox" className="mt-0.5 accent-primary" checked={combinePages} onChange={(event) => setCombinePages(event.target.checked)} disabled={scanning || scanStarted} /><span><span className="block font-semibold">Combine photos into one multi-page PDF</span><span className="mt-0.5 block text-muted-foreground">Keep these pages together as one supplier document, in the order shown below.</span></span></label>}
             <div className="grid gap-2 sm:grid-cols-2">
               {visibleScanCards.map((card) => {
                 const selected = files.find((file) => file.id === card.id);
                 return <article key={card.id} className="flex min-w-0 items-center gap-3 rounded-sm border border-border bg-card px-3 py-2.5">
                   <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-sm bg-muted text-primary">{selected?.preview ? <Image src={selected.preview} alt="" width={40} height={40} unoptimized className="size-full object-cover" /> : <FileText size={18} />}</span>
                   <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold" title={card.name}>{card.name}</span><span className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground"><span className="inline-flex items-center gap-1 rounded-full bg-accent px-1.5 py-0.5 font-semibold text-accent-foreground"><ScanLine size={10} /> Paperwork scan</span><span>{card.status === "Failed" ? "Needs retry" : card.status}</span></span>{card.status === "Scanning" && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${card.progress}%` }} /></span>}{card.error && <span className="mt-1 block text-[10px] leading-4 text-destructive">{card.error}</span>}</span>
-                  {card.status === "Extracted" ? <Check size={15} className="shrink-0 text-success" /> : !scanning && selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${card.name}`} onClick={() => removeFile(selected)}><Trash2 size={14} /></Button> : card.status === "Scanning" ? <LoaderCircle size={15} className="shrink-0 animate-spin text-primary" /> : null}
+                  {!scanning && selected && <div className="flex shrink-0 items-center gap-0.5">{!scanStarted && <><Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${card.name} up`} disabled={files[0]?.id === selected.id} onClick={() => moveFile(selected.id, -1)}><ArrowUp size={13} /></Button><Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${card.name} down`} disabled={files[files.length - 1]?.id === selected.id} onClick={() => moveFile(selected.id, 1)}><ArrowDown size={13} /></Button></>}<Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${card.name}`} onClick={() => removeFile(selected)}><Trash2 size={14} /></Button></div>}
+                  {card.status === "Extracted" && <Check size={15} className="shrink-0 text-success" />}{card.status === "Scanning" && <LoaderCircle size={15} className="shrink-0 animate-spin text-primary" />}
                 </article>;
               })}
             </div>
@@ -337,7 +418,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
 
         <DialogFooter className="flex-col-reverse gap-2 border-t border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
           <Button type="button" variant="link" className="h-auto justify-start px-0 text-xs" onClick={enterManually} disabled={scanStarted || !canUpload}><FilePlus2 size={14} className="mr-1.5" /> Enter manually</Button>
-          <div className="flex flex-wrap justify-end gap-2">{scanStarted && Object.keys(extractedDrafts).length > 0 && !scanning && <Button type="button" variant="outline" onClick={reviewExtracted}>Review extracted</Button>}<Button type="button" variant="outline" onClick={() => close(false)} disabled={scanning}>Cancel</Button><Button type="button" onClick={scanDocuments} disabled={!files.some((selected) => !extractedDrafts[selected.id]) || scanning || !canUpload} className="gap-2">{scanning ? <><LoaderCircle size={15} className="animate-spin" /> Reading paperwork</> : <><ScanLine size={15} /> {scanCards.some((card) => card.status === "Failed") ? "Retry failed scans" : "Scan documents"}</>}</Button></div>
+          <div className="flex flex-wrap justify-end gap-2">{scanStarted && Object.keys(extractedDrafts).length > 0 && !scanning && <Button type="button" variant="outline" onClick={reviewExtracted}>Review extracted</Button>}<Button type="button" variant="outline" onClick={() => close(false)} disabled={scanning}>Cancel</Button><Button type="button" onClick={scanDocuments} disabled={!files.some((selected) => !extractedDrafts[selected.id]) || scanning || !canUpload} className="gap-2">{scanning ? <><LoaderCircle size={15} className="animate-spin" /> {combinePages ? "Combining and reading pages" : "Reading paperwork"}</> : <><ScanLine size={15} /> {combinePages ? "Combine & scan as one PDF" : scanCards.some((card) => card.status === "Failed") ? "Retry failed scans" : "Scan documents"}</>}</Button></div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
