@@ -3,7 +3,7 @@
 import { draughtTypes, draughtTypeLabel, productCategoryLabel, type DraughtType } from "@/lib/cellar-draught-types";
 import { formatQuantity } from "@/lib/cellar-utils";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Archive, ArchiveRestore, ClipboardPaste, Copy, Download, PackagePlus, Pencil, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import BulkPasteProductsDialog from "@/components/cellar-book/BulkPasteProductsDialog";
@@ -18,6 +18,7 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { bottledDrinkCategories, inferCaseSize, inferContainerMl, parForSite, postMixDilutionFactor, productLabel, productUnitLabel, stockCategories, type Product, type StockCategory } from "@/lib/cellar-data";
 import { downloadCsv, money, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
 import { toast } from "sonner";
+import { newProductSize, normalizedPack, productSizeGroups } from "@/lib/cellar-product-sizes";
 
 const categories = stockCategories;
 const draughtPackSizes = ["30L keg", "50L keg", "11 gallon keg", "9 gallon cask", "18 gallon cask"];
@@ -50,6 +51,8 @@ export default function ProductsView() {
   const sites = data.sites;
   const siteName = (id: string) => getSiteName(id, sites);
   const supplierName = (id: string) => getSupplierName(id, data.suppliers);
+  const [sizeSource, setSizeSource] = useState<Product | null>(null);
+  const [sizeForm, setSizeForm] = useState({ pack: "50L keg", cost: "", par: "0" });
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [supplierFilter, setSupplierFilter] = useState("all");
@@ -81,6 +84,32 @@ export default function ProductsView() {
     return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
   }), [data.products, data.suppliers, activeSiteIds]);
   const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${productCategoryLabel(product)}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
+  const productGroups = useMemo(() => productSizeGroups(products), [products]);
+  const openSize = (source: Product) => {
+    setSizeSource(source);
+    setSizeForm({ pack: source.unit === "cask" ? "9 gallon cask" : "50L keg", cost: "", par: "0" });
+  };
+  const saveSize = () => {
+    if (!sizeSource) return;
+    const pack = sizeForm.pack.trim();
+    const cost = Number(sizeForm.cost);
+    const par = Number(sizeForm.par);
+    if (!pack || !sizeForm.cost.trim() || !sizeForm.par.trim() || !Number.isFinite(cost) || cost < 0 || !Number.isFinite(par) || par < 0) {
+      toast.error("Enter a pack size, price and non-negative par level.");
+      return;
+    }
+    const siblings = productSizeGroups(data.products).find((group) => group.products.some((item) => item.id === sizeSource.id))?.products ?? [];
+    if (siblings.some((item) => normalizedPack(item.pack) === normalizedPack(pack))) {
+      toast.error("This size already exists", { description: "Edit its price, or restore it if it has been retired." });
+      return;
+    }
+    if (!addProduct(newProductSize(sizeSource, pack, cost, par, sites.map((site) => site.id), crypto.randomUUID()))) {
+      toast.error("Size wasn’t added", { description: "Check your catalogue access and supplier assignment." });
+      return;
+    }
+    setSizeSource(null);
+    toast.success("Size added", { description: "This size has its own price and starts with zero stock. Existing stock is unchanged." });
+  };
   const formFromProduct = (product: Product) => ({
     name: product.name,
     flavour: product.flavour ?? "",
@@ -201,7 +230,7 @@ export default function ProductsView() {
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Product catalogue</p>
-          <p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Filter stock items by pub; each pub sees products from its assigned suppliers.</p>
+          <p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Filter stock items by pub; each pub sees products from its assigned suppliers. Draught sizes share a name, but keep their own price and stock count.</p>
           {canEdit && role !== "Group Admin" && <p className="mt-2 text-xs text-muted-foreground">Names, packaging and costs are shared across the organisation. Other pubs’ stock balances are kept unchanged. Only Group Admins can retire products.</p>}
           {!canEdit && role !== "Group Admin" && <p className="mt-2 text-xs text-muted-foreground">Adding products needs both Manage products and View supplier prices enabled by your Group Admin.</p>}
           {canEdit && !suppliers.length && <p className="mt-2 text-xs text-warning">Ask a Group Admin to assign an active supplier to this pub before adding products.</p>}
@@ -218,7 +247,7 @@ export default function ProductsView() {
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Stock catalogue</p>
-            <h3 className="mt-1 font-heading text-[22px]">{formatQuantity(products.length)} products</h3>
+            <h3 className="mt-1 font-heading text-[22px]">{formatQuantity(productGroups.length)} products · {formatQuantity(products.length)} stock items</h3>
           </div>
           <div className={`grid gap-2 ${allowedSiteIds.length > 1 ? "sm:grid-cols-[minmax(190px,1fr)_150px_150px_170px]" : "sm:grid-cols-[minmax(190px,1fr)_150px_170px]"}`}>
             <div className="relative">
@@ -251,30 +280,34 @@ export default function ProductsView() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {products.map((product) => (
+              {productGroups.map((group) => <Fragment key={group.id}>
+                {group.products[0].category === "Draught" && <TableRow className="bg-muted/30"><TableCell colSpan={5 + activeSiteIds.length + Number(showPrices) + Number(canEdit)} className="pl-5"><div className="flex items-center justify-between gap-3"><span><strong>{group.label}</strong><span className="ml-2 text-xs text-muted-foreground">{supplierName(group.products[0].supplierId)} · prices and stock per size</span></span>{canEdit && <Button variant="outline" size="sm" className="gap-1" onClick={() => openSize(group.products[0])}><Plus size={14} /> Add size</Button>}</div></TableCell></TableRow>}
+                {group.products.map((product) => (
                 <TableRow key={product.id}>
-                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.recipeId ? "Cocktail recipe · wastage tracking" : productCategoryLabel(product)}</span></TableCell>
+                  <TableCell className="max-w-[220px] pl-5"><span className="block truncate font-semibold">{product.category === "Draught" ? product.pack : productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{product.recipeId ? "Cocktail recipe · wastage tracking" : productCategoryLabel(product)}</span></TableCell>
                   <TableCell>{productCategoryLabel(product)}</TableCell>
                   <TableCell><span className="block text-xs">{productContainerDetails(product)?.volume ?? product.pack}</span><span className="text-[10px] text-muted-foreground">{productContainerDetails(product)?.case ?? `per ${productUnitLabel(product)}`}</span></TableCell>
                   <TableCell className="text-right tabular-nums">{product.recipeId ? "—" : parLabel(product)}</TableCell>
                   {showPrices && <TableCell className="text-right font-semibold tabular-nums">{product.postMixWaterParts ? <span className="block">{money(product.cost)} / L syrup<span className="block text-[10px] font-normal text-muted-foreground">{money(product.cost / postMixDilutionFactor(product))} / L poured</span></span> : money(product.cost)}</TableCell>}
                   {activeSiteIds.map((id) => <TableCell key={id} className={`text-right font-semibold tabular-nums ${!product.recipeId && (product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{product.recipeId ? "—" : formatQuantity(product.stock[id] ?? 0)}</TableCell>)}
                   <TableCell className="max-w-[150px] truncate text-xs">{supplierName(product.supplierId)}</TableCell>
-                  {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button>{canRetire && <Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button>}</div>}</TableCell>}
+                  {canEdit && <TableCell>{!product.recipeId && <div className="flex items-center"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)} · ${product.pack}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)} · ${product.pack}`} onClick={() => openCopy(product)}><Copy size={14} /></Button>{canRetire && <Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)} · ${product.pack}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button>}</div>}</TableCell>}
                 </TableRow>
-              ))}
+              ))}</Fragment>)}
             </TableBody>
           </Table>
         </div>
 
         <div className="divide-y divide-border md:hidden">
-          {products.map((product) => (
+          {productGroups.map((group) => <Fragment key={group.id}>
+            {group.products[0].category === "Draught" && <div className="flex items-center justify-between gap-3 bg-muted/30 p-4"><span className="min-w-0"><strong className="block text-sm">{group.label}</strong><span className="text-xs text-muted-foreground">{supplierName(group.products[0].supplierId)} · stock per size</span></span>{canEdit && <Button variant="outline" size="sm" className="shrink-0 gap-1" onClick={() => openSize(group.products[0])}><Plus size={14} /> Add size</Button>}</div>}
+            {group.products.map((product) => (
             <article key={product.id} className="flex min-w-0 items-start gap-3 p-4">
               <span className="grid size-9 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><PackagePlus size={16} /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{productCategoryLabel(product)} · {productPackagingSummary(product)}</p></div>
-                  {canEdit && !product.recipeId && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)}`} onClick={() => openCopy(product)}><Copy size={14} /></Button>{canRetire && <Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button>}</div>}
+                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{product.category === "Draught" ? product.pack : productLabel(product)}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{productCategoryLabel(product)} · {productPackagingSummary(product)}</p></div>
+                  {canEdit && !product.recipeId && <div className="flex shrink-0"><Button variant="ghost" size="icon-xs" aria-label={`Edit ${productLabel(product)} · ${product.pack}`} onClick={() => openEdit(product)}><Pencil size={14} /></Button><Button variant="ghost" size="icon-xs" aria-label={`Copy ${productLabel(product)} · ${product.pack}`} onClick={() => openCopy(product)}><Copy size={14} /></Button>{canRetire && <Button variant="ghost" size="icon-xs" aria-label={`Remove ${productLabel(product)} · ${product.pack}`} onClick={() => setProductToArchive(product)}><Archive size={14} /></Button>}</div>}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {!product.recipeId && activeSiteIds.map((id) => <span key={id} className="rounded-sm bg-muted/55 px-2 py-1 text-[10px] text-muted-foreground">{sites.find((site) => site.id === id)?.town}: <strong className={`text-foreground tabular-nums ${(product.stock[id] ?? 0) < parForSite(product, id) ? "text-warning" : ""}`}>{formatQuantity(product.stock[id] ?? 0)}</strong><span> / {formatQuantity(parForSite(product, id))} par</span></span>)}
@@ -284,7 +317,7 @@ export default function ProductsView() {
                 <p className="mt-2 truncate text-[10px] text-muted-foreground">{product.recipeId ? "House-made recipe" : `Supplier · ${supplierName(product.supplierId)}`}</p>
               </div>
             </article>
-          ))}
+          ))}</Fragment>)}
         </div>
         {products.length === 0 && <div className="grid min-h-56 place-items-center px-5 text-center"><div><p className="font-heading text-2xl">No products found</p><p className="mt-1 text-sm text-muted-foreground">Change your search or clear a filter.</p></div></div>}
         <div className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">{siteId === "group" ? `${activeSiteIds.length} assigned pub sites` : siteName(siteId)} · low stock highlights when on hand falls below par</div>
@@ -292,6 +325,12 @@ export default function ProductsView() {
 
       {canRetire && archivedProducts.length > 0 && <section className="rounded-md border border-border bg-muted/20 p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Retired products</p><h3 className="mt-1 font-heading text-xl">History kept</h3><p className="mt-1 max-w-[64ch] text-xs leading-5 text-muted-foreground">These products are hidden from new stock entries. Existing counts, paperwork and reports still use their saved details.</p></div><span className="rounded-sm bg-muted px-2 py-1 text-[10px] font-semibold text-muted-foreground">{formatQuantity(archivedProducts.length)}</span></div><div className="mt-3 divide-y divide-border rounded-md border border-border bg-card">{archivedProducts.map((product) => <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block truncate text-xs font-semibold">{productLabel(product)}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{productCategoryLabel(product)} · {productPackagingSummary(product)}</span></span><Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => restoreProduct(product)}><ArchiveRestore size={14} /> Restore</Button></div>)}</div></section>}
 
+      <Dialog open={Boolean(sizeSource)} onOpenChange={(open) => { if (!open) setSizeSource(null); }}>
+        <DialogContent className="max-w-md"><DialogHeader><DialogTitle>Add size · {sizeSource ? productLabel(sizeSource) : ""}</DialogTitle><DialogDescription>Same product and supplier, separate price, par and stock count. Existing sizes and balances stay unchanged.</DialogDescription></DialogHeader>
+          <div className="space-y-3"><div className="space-y-1.5"><Label htmlFor="size-pack">Pack / size</Label><Input id="size-pack" value={sizeForm.pack} onChange={(event) => setSizeForm({ ...sizeForm, pack: event.target.value })} placeholder={sizeSource?.unit === "cask" ? "e.g. 18 gallon cask" : "e.g. 30L keg"} /><p className="text-xs text-muted-foreground">Counted per {sizeSource?.unit}. Include the volume and format.</p></div><div className="space-y-1.5"><Label htmlFor="size-cost">Price (£ per {sizeSource?.unit})</Label><Input id="size-cost" type="number" min="0" step="0.01" value={sizeForm.cost} onChange={(event) => setSizeForm({ ...sizeForm, cost: event.target.value })} /></div><div className="space-y-1.5"><Label htmlFor="size-par">Default par for this size</Label><Input id="size-par" type="number" min="0" step="1" value={sizeForm.par} onChange={(event) => setSizeForm({ ...sizeForm, par: event.target.value })} /></div></div>
+          <DialogFooter><Button variant="outline" onClick={() => setSizeSource(null)}>Cancel</Button><Button onClick={saveSize}>Add size</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <BulkPasteProductsDialog open={bulkPasteOpen} suppliers={suppliers} products={activeProducts.filter((product) => !product.recipeId)} sites={sites} showPrices={showPrices} onOpenChange={setBulkPasteOpen} onAddProduct={addProduct} />
       <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
         <DialogContent className="max-w-lg">

@@ -1,3 +1,4 @@
+import { normalizedPack } from "@/lib/cellar-product-sizes";
 import { productLabel, type CellarDocument, type DocumentLine, type DocumentType, type Product, type Supplier, type UploadReviewDraft } from "@/lib/cellar-data";
 
 export interface ExtractedSupplierLine {
@@ -51,7 +52,10 @@ function createExtractedLines(extraction: SupplierDocumentExtraction, products: 
   return extraction.lines.map((line, index) => {
     const normalizedDescription = normalizeProductName(line.description);
     const matches = products.filter((product) => normalizeProductName(productLabel(product)) === normalizedDescription);
-    const match = matches.length === 1 ? matches[0] : undefined;
+    // Never guess between sizes: use the scanned pack when one is supplied.
+    const scannedPack = line.pack ? normalizedPack(line.pack) : "";
+    const sizedMatches = scannedPack ? matches.filter((product) => normalizedPack(product.pack) === scannedPack) : matches;
+    const match = sizedMatches.length === 1 ? sizedMatches[0] : undefined;
     const quantity = Math.abs(line.quantity ?? 0) * direction;
     const unitCost = Math.abs(line.unitCost ?? 0);
     const sourceLineTotal = line.lineTotal ?? (line.quantity !== null && line.unitCost !== null ? line.quantity * line.unitCost : 0);
