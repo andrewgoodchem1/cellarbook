@@ -81,7 +81,7 @@ export default function CellarBookShell({ children, snapshot }: { children: Reac
 function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo } = useCellarBook();
+  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo, saveStatus, retrySave } = useCellarBook();
   const sites = data.sites;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -217,7 +217,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           <div className="hidden min-w-0 sm:block"><p className="max-w-[150px] truncate text-xs font-semibold">{memberName}</p><p className="max-w-[150px] truncate text-[10px] text-muted-foreground">{role} · {memberEmail}</p></div>
           <Button variant="outline" size="icon" className="shrink-0 sm:hidden" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /></Button>
         </header>
-        <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">{children}</main>
+        <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+          <div role="status" aria-live="polite" className="mb-3 flex items-center justify-end gap-2 text-xs text-muted-foreground">{saveStatus === "saved" ? "Saved" : saveStatus === "saving" ? "Saving…" : <><span>Changes not saved — keep this page open.</span><Button variant="outline" size="sm" onClick={retrySave}>Retry save</Button></>}</div>{children}</main>
         {isPricesHidden && <div className="fixed right-4 bottom-4 z-10 hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium shadow-sm sm:flex"><ShieldCheck size={14} className="text-primary" /> Quantities-only view</div>}
       </div>
     </div>

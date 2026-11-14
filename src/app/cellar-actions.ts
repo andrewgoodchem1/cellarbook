@@ -274,10 +274,11 @@ export async function getCellarSnapshot() {
   return readCellarSnapshot(member, currentUser.id);
 }
 
-export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision: number) {
+export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision: number, expectedGroupId: string) {
   const currentUser = await requireUser();
   const member = await getCellarMembership(currentUser.id);
   if (!member) fail("Your staff access is no longer active.");
+  if (member.groupId !== expectedGroupId) fail("Your pub group changed. Copy any unsaved edits before reopening this workspace.");
   if (!Number.isInteger(expectedRevision) || expectedRevision < 0) fail("Refresh CellarBook before saving these changes.");
   if (jsonSize(payloadValue) > 850_000) fail("These records are too large to save together.");
 
@@ -285,7 +286,7 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
   const rows = await db.select({ payload: cellarWorkspace.payload, revision: cellarWorkspace.revision })
     .from(cellarWorkspace).where(eq(cellarWorkspace.groupId, member.groupId)).limit(1);
   const row = rows[0];
-  if ((row?.revision ?? 0) !== expectedRevision) fail("Newer changes were saved by another teammate. Refresh to load them before continuing.");
+  if ((row?.revision ?? 0) !== expectedRevision) return { conflict: await readCellarSnapshot(member, currentUser.id) };
   const stored = normaliseCellarPayload(row?.payload);
   if (member.role !== "Group Admin") incoming.data.suppliers = stored.data.suppliers;
   if (!can(member.role, "view-prices", stored.rolePermissionOverrides)) {
@@ -336,7 +337,7 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
       .values({ groupId: member.groupId, payload: merged as unknown as Record<string, unknown>, revision: nextRevision })
       .onConflictDoNothing({ target: cellarWorkspace.groupId })
       .returning({ revision: cellarWorkspace.revision });
-    if (!inserted.length) fail("Newer changes were saved by another teammate. Refresh to load them before continuing.");
+    if (!inserted.length) return { conflict: await readCellarSnapshot(member, currentUser.id) };
     return { revision: nextRevision };
   }
 
@@ -344,7 +345,7 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
     .set({ payload: merged as unknown as Record<string, unknown>, revision: nextRevision, updatedAt: new Date() })
     .where(and(eq(cellarWorkspace.groupId, member.groupId), eq(cellarWorkspace.revision, expectedRevision)))
     .returning({ revision: cellarWorkspace.revision });
-  if (!updated.length) fail("Newer changes were saved by another teammate. Refresh to load them before continuing.");
+  if (!updated.length) return { conflict: await readCellarSnapshot(member, currentUser.id) };
   return { revision: nextRevision };
 }
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { mergeCellarChanges } from "@/lib/cellar-merge";
 import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
   can,
@@ -76,6 +77,8 @@ interface CellarBookContextValue {
   reviewDrafts: UploadReviewDraft[];
   lastSupplierId: string;
   ready: boolean;
+  saveStatus: "saving" | "saved" | "error";
+  retrySave: () => void;
   canDo: (action: Parameters<typeof can>[1]) => boolean;
   canForRole: (role: Role, action: PermissionAction) => boolean;
   rolePermissionOverrides: RolePermissionOverrides;
@@ -134,29 +137,93 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   const groupName = snapshot.groupName;
   const ready = true;
   const revision = useRef(snapshot.revision);
-  const firstSave = useRef(true);
+  const groupId = snapshot.groupId;
+  // Membership/roster changes are saved by their own actions, not the workspace.
+  const payloadJson = useMemo(() => JSON.stringify({
+    data: { ...data, users: [] }, reviewDrafts, operations, rolePermissionOverrides,
+  }), [data, reviewDrafts, operations, rolePermissionOverrides]);
+  const [savedPayload, setSavedPayload] = useState(payloadJson);
+  const [failedPayload, setFailedPayload] = useState<string | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  const lastQueued = useRef<string | null>(payloadJson);
+  const persistedBase = useRef(payloadJson);
+  const latestPayload = useRef(payloadJson);
+  latestPayload.current = payloadJson;
+  const applyingRemote = useRef<string | null>(null);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const saveStatus = savedPayload === payloadJson ? "saved" : failedPayload === payloadJson ? "error" : "saving";
+  const retrySave = useCallback(() => {
+    setFailedPayload(null);
+    setRetryAttempt((attempt) => attempt + 1);
+  }, []);
 
   useEffect(() => {
-    if (firstSave.current) {
-      firstSave.current = false;
+    if (applyingRemote.current === payloadJson) {
+      applyingRemote.current = null;
+      lastQueued.current = payloadJson;
       return;
     }
+    if (lastQueued.current === payloadJson) return;
     const timer = window.setTimeout(() => {
-      const payload = { data, reviewDrafts, operations, rolePermissionOverrides };
+      lastQueued.current = payloadJson;
       saveQueue.current = saveQueue.current.then(async () => {
         try {
-          const result = await saveCellarSnapshot(payload, revision.current);
-          revision.current = result.revision;
+          if (latestPayload.current === persistedBase.current) return;
+          const requested = latestPayload.current;
+          let target = JSON.parse(requested);
+          let base = JSON.parse(persistedBase.current);
+          let completed = false;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const result = await saveCellarSnapshot(target, revision.current, groupId);
+            if ("conflict" in result && result.conflict) {
+              const remote = { data: { ...result.conflict.data, users: [] }, reviewDrafts: result.conflict.reviewDrafts, operations: result.conflict.operations, rolePermissionOverrides: result.conflict.rolePermissionOverrides };
+              const reconciled = mergeCellarChanges(base, target, remote);
+              if (reconciled.conflicts.length) throw new Error(`Another session changed the same fields: ${reconciled.conflicts.slice(0, 3).join(", ")}. Your edits are still on screen; do not refresh until you have copied them.`);
+              revision.current = result.conflict.revision;
+              base = remote;
+              target = reconciled.value;
+              continue;
+            }
+            if (typeof result.revision !== "number") throw new Error("The save could not be confirmed.");
+            revision.current = result.revision;
+            persistedBase.current = JSON.stringify(target);
+            const pending = mergeCellarChanges(JSON.parse(requested), JSON.parse(latestPayload.current), target);
+            if (pending.conflicts.length) throw new Error("The saved records changed while you were editing. Your newer edits remain visible; copy them before refreshing.");
+            const nextJson = JSON.stringify(pending.value);
+            setSavedPayload(JSON.stringify(target));
+            setFailedPayload(null);
+            if (latestPayload.current !== nextJson) {
+              if (nextJson === JSON.stringify(target)) applyingRemote.current = nextJson;
+              setData((current) => ({ ...pending.value.data, users: current.users }));
+              setReviewDraftsState(pending.value.reviewDrafts);
+              setOperations(pending.value.operations);
+              setRolePermissionOverrides(pending.value.rolePermissionOverrides);
+            }
+            completed = true;
+            break;
+          }
+          if (!completed) throw new Error("The workspace is changing too quickly. Your edits are kept; retry in a moment.");
         } catch (error) {
+          lastQueued.current = null;
+          setFailedPayload(latestPayload.current);
           const message = error instanceof Error ? error.message : "Your changes couldn’t be saved.";
           toast.error("CellarBook couldn’t save that change", { description: message });
-          if (message.includes("Newer changes were saved")) window.setTimeout(() => window.location.reload(), 1200);
+          // Keep unsaved edits visible; never reload and discard them automatically.
         }
       });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [data, reviewDrafts, operations, rolePermissionOverrides]);
+  }, [payloadJson, retryAttempt, groupId]);
+
+  useEffect(() => {
+    if (saveStatus === "saved") return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [saveStatus]);
 
   const setSiteId = (nextSiteId: string) => {
     if (nextSiteId === DEFAULT_SITE && role === "Group Admin") setSiteState(nextSiteId);
@@ -614,6 +681,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     reviewDrafts,
     lastSupplierId,
     ready,
+    saveStatus,
+    retrySave,
     canDo: (action) => can(role, action, rolePermissionOverrides),
     canForRole: (targetRole, action) => can(targetRole, action, rolePermissionOverrides),
     rolePermissionOverrides,
@@ -653,7 +722,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, saveStatus, retrySave]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

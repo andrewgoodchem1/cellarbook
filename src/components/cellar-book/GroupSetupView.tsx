@@ -86,12 +86,13 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
       if (photoUrls.size) {
         const snapshot = await getCellarSnapshot();
         const updatePhoto = (document: CellarDocument) => ({ ...document, sourcePhotoId: document.sourcePhotoId ? photoUrls.get(document.sourcePhotoId) ?? document.sourcePhotoId : undefined });
-        await saveCellarSnapshot({
+        const result = await saveCellarSnapshot({
           data: { ...snapshot.data, documents: snapshot.data.documents.map(updatePhoto) },
           reviewDrafts: snapshot.reviewDrafts.map((draft) => ({ ...draft, document: updatePhoto(draft.document) })),
           operations: snapshot.operations,
           rolePermissionOverrides: snapshot.rolePermissionOverrides,
-        }, snapshot.revision);
+        }, snapshot.revision, snapshot.groupId);
+        if (result.conflict) throw new Error("New changes arrived during import. Your browser records have been kept; retry the import before clearing them.");
       }
       if (!failedPhotoTransfers && importedData) {
         window.localStorage.removeItem(savedDataKey);

@@ -26,6 +26,7 @@ export interface CellarPayload {
 }
 
 export interface CellarSnapshot extends CellarPayload {
+  groupId: string;
   revision: number;
   groupName: string;
   role: Role;
@@ -254,6 +255,7 @@ export async function readCellarSnapshot(member: CellarMembershipRecord, userId:
   const scoped = scopeCellarPayload(basePayload, member, roster);
   return {
     ...scoped.payload,
+    groupId: member.groupId,
     revision: rows[0]?.revision ?? 0,
     groupName: member.groupName,
     role: member.role,
