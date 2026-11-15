@@ -806,3 +806,59 @@ test('serving two individual cocktails deducts 100ml premix and two per-cocktail
   assert.equal(state.cocktailRecipes[0].serves[0].servings, 2);
   assert.equal(recipe.premixStockMlBySite.pub, 500, 'source recipe/historical state is not mutated');
 }));
+
+test('copied suppliers remain visible to admins before pub assignment and survive ordinary saves', () => withFixture(async f => {
+  await catalogueFixture(f); f.as('admin');
+  await f.actions.copyCellarCatalogue('group', 'other');
+  let snapshot = await f.actions.getCellarSnapshot('other');
+  assert.equal(snapshot.data.suppliers.length, 1, 'unassigned supplier must not be filtered out of admin snapshot');
+  const [supplier] = snapshot.data.suppliers;
+  assert.equal(supplier.name, 'Test supplier'); assert.deepEqual(supplier.sites, []);
+  assert.equal(snapshot.data.products[0].supplierId, supplier.id);
+  const productBefore = structuredClone(snapshot.data.products[0]);
+  snapshot.data.threshold += 1;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'other');
+  snapshot = await f.actions.getCellarSnapshot('other');
+  assert.equal(snapshot.data.suppliers[0].id, supplier.id);
+  assert.deepEqual(snapshot.data.products[0], productBefore);
+  const staleClient = structuredClone(snapshot); staleClient.data.suppliers = [];
+  await f.actions.saveCellarSnapshot(staleClient, snapshot.revision, 'other');
+  snapshot = await f.actions.getCellarSnapshot('other');
+  assert.equal(snapshot.data.suppliers[0].id, supplier.id, 'older tab cannot delete a supplier referenced by products');
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'otherStaff', groupId: 'other', userId: 'staff', role: 'Stock Taker', siteIds: ['dive-pub'] });
+  f.as('staff');
+  assert.equal((await f.actions.getCellarSnapshot('other')).data.suppliers.length, 0, 'unassigned supplier is admin-only until assigned');
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('other');
+  snapshot.data.suppliers[0].sites = ['dive-pub'];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'other');
+  f.as('staff'); const staff = await f.actions.getCellarSnapshot('other');
+  assert.equal(staff.data.suppliers[0].id, supplier.id);
+  assert.equal(staff.data.products[0].supplierId, supplier.id);
+}));
+
+test('supplier UI offers pub assignment for copied unassigned accounts instead of empty state', () => {
+  const supplier = { id: 'copied', name: 'Copied brewer', categories: ['Draught'], sites: [], accountNumber: '', spend: 0, lastDelivery: '' };
+  const View = component('SuppliersView', {
+    '@/lib/cellar-data': { stockCategories: ['Draught'] },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, money: String },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [{ id: 'pub', name: 'Pub' }], suppliers: [supplier], products: [], documents: [] }, role: 'Group Admin', siteId: 'group', allowedSiteIds: ['pub'], canDo: () => true }) },
+  });
+  const tree = View(); const text = JSON.stringify(tree);
+  assert.ok(nodes(tree).some(n => n.props?.['aria-label'] === 'Suppliers needing pub assignment'));
+  assert.match(text, /Copied brewer/); assert.match(text, /Assign pubs/); assert.doesNotMatch(text, /No supplier accounts found/);
+});
+
+test('Products resolves unassigned copied supplier names and includes the supplier filter for admins', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  const View = component('ProductsView', {
+    '@/lib/cellar-data': lib,
+    '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
+    '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
+    '@/lib/cellar-product-sizes': f.load('@/lib/cellar-product-sizes'),
+    '@/lib/cellar-utils': { formatQuantity: String, money: String, siteName: () => 'Pub', supplierName: f.load('@/lib/cellar-utils').supplierName },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { counts: [], documents: [], products: [{ id: 'beer', name: 'Ruin Pils', category: 'Draught', pack: '11 gallon keg', unit: 'keg', supplierId: 'copied', stock: {}, opening: {}, cost: 75, par: 0 }], suppliers: [{ id: 'copied', name: 'Correct brewer', sites: [] }], sites: [{ id: 'pub', name: 'Pub' }] }, role: 'Group Admin', siteId: 'group', canDo: () => true, allowedSiteIds: ['pub'] }) },
+  });
+  const tree = View(); const text = JSON.stringify(tree);
+  assert.match(text, /Correct brewer/); assert.match(text, /Ruin Pils/); assert.doesNotMatch(text, /Unknown supplier/);
+  assert.ok(nodes(tree).some(n => n.props?.value === 'copied' && n.props?.children === 'Correct brewer'));
+}));

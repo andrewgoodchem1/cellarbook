@@ -198,7 +198,7 @@ export function scopeCellarPayload(
     ...payload.data,
     sites: payload.data.sites.filter((site) => siteSet.has(site.id)),
     suppliers: payload.data.suppliers
-      .filter((supplier) => supplier.sites.some((siteId) => siteSet.has(siteId)))
+      .filter((supplier) => member.role === "Group Admin" || supplier.sites.some((siteId) => siteSet.has(siteId)))
       .map((supplier) => ({ ...supplier, sites: supplier.sites.filter((siteId) => siteSet.has(siteId)), spend: maySeePrices ? supplier.spend : 0 })),
     documents: payload.data.documents
       .filter((document) => siteSet.has(document.siteId))

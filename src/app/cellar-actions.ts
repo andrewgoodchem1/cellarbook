@@ -142,7 +142,12 @@ async function assertWorkspaceChanges(
 
   if (admin) {
     nextData.products = incoming.data.products;
-    nextData.suppliers = incoming.data.suppliers;
+    // Older clients omitted unassigned suppliers from admin snapshots. Retain any
+    // still-referenced supplier rather than silently orphaning catalogue products.
+    const incomingSupplierIds = new Set(incoming.data.suppliers.map((supplier) => supplier.id));
+    const referencedSupplierIds = new Set(incoming.data.products.map((product) => product.supplierId));
+    nextData.suppliers = [...incoming.data.suppliers, ...stored.data.suppliers.filter((supplier) =>
+      !incomingSupplierIds.has(supplier.id) && referencedSupplierIds.has(supplier.id))];
     nextData.cocktailRecipes = incoming.data.cocktailRecipes;
   } else {
     const productStockChanged = stored.data.products.some((product) => {

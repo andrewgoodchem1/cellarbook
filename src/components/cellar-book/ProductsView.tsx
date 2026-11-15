@@ -73,18 +73,18 @@ export default function ProductsView() {
     : allowedSiteIds.includes(pubFilter)
       ? [pubFilter]
       : siteId === "group" ? allowedSiteIds : [siteId], [allowedSiteIds, pubFilter, siteId]);
-  const suppliers = useMemo(() => data.suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id))), [data.suppliers, activeSiteIds]);
+  const suppliers = useMemo(() => data.suppliers.filter((supplier) => !supplier.archived && (supplier.sites.some((id) => activeSiteIds.includes(id)) || (role === "Group Admin" && supplier.sites.length === 0))), [data.suppliers, activeSiteIds, role]);
   const activeProducts = useMemo(() => data.products.filter((product) => {
     if (product.archived) return false;
     if (product.recipeId) return true;
     const supplier = data.suppliers.find((item) => item.id === product.supplierId);
-    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
-  }), [data.products, data.suppliers, activeSiteIds]);
+    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id)) || (role === "Group Admin" && supplier.sites.length === 0);
+  }), [data.products, data.suppliers, activeSiteIds, role]);
   const archivedProducts = useMemo(() => data.products.filter((product) => {
     if (!product.archived || product.recipeId) return false;
     const supplier = data.suppliers.find((item) => item.id === product.supplierId);
-    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id));
-  }), [data.products, data.suppliers, activeSiteIds]);
+    return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id)) || (role === "Group Admin" && supplier.sites.length === 0);
+  }), [data.products, data.suppliers, activeSiteIds, role]);
   const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${productCategoryLabel(product)}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
   const catalogueSections = useMemo(() => productSections(products).map((section) => ({ ...section, groups: productSizeGroups(section.products) })), [products]);
   const pendingEntries = data.counts.filter((count) => allowedSiteIds.includes(count.siteId) && activeSiteIds.includes(count.siteId))
@@ -282,6 +282,7 @@ export default function ProductsView() {
         </div>
       </section>
 
+      {role === "Group Admin" && data.suppliers.some((supplier) => !supplier.archived && supplier.sites.length === 0) && <p className="rounded-md border border-warning/40 bg-card p-4 text-sm">Some suppliers are not assigned to a pub yet. Their product links are retained. <Link href="/suppliers" className="font-semibold text-primary underline">Open Suppliers to assign their pubs</Link> before counting or ordering their products.</p>}
       {pendingEntries.length > 0 && <section aria-label="Products needing setup" className="space-y-3 rounded-md border border-warning/40 bg-card p-4"><div><h2 className="text-sm font-semibold">Needs setup · {pendingEntries.length} unlisted stocktake items</h2><p className="mt-1 text-xs text-muted-foreground">These items were counted but are not in the main catalogue. A Group Admin must confirm the exact size, supplier and cost price. Recorded quantities stay in the same unit and return to the original stocktake; stock is posted only when that count is completed.</p></div>{pendingEntries.map(({ count, item }) => <div key={`${count.id}:${item.id}`} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"><div className="text-xs"><p className="font-semibold">{item.name} · {item.pack}</p><p className="text-muted-foreground">{siteName(count.siteId)} · {count.date} · {formatQuantity(unlistedItemTotal(item))} {item.unit} · Needs supplier &amp; price</p></div>{role === "Group Admin" && showPrices ? <Button size="sm" variant="outline" onClick={() => openPending(count.id, item.id)}>Set up product</Button> : <span className="text-xs text-muted-foreground">Awaiting Group Admin</span>}</div>)}</section>}
       <section className="overflow-hidden rounded-md border border-border bg-card">
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">

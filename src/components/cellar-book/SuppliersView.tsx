@@ -42,8 +42,8 @@ export default function SuppliersView() {
     : allowedSiteIds.includes(pubFilter)
       ? [pubFilter]
       : siteId === "group" ? allowedSiteIds : [siteId], [allowedSiteIds, pubFilter, siteId]);
-  const accounts = useMemo(() => suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id)) && supplier.name.toLowerCase().includes(query.trim().toLowerCase())), [suppliers, activeSiteIds, query]);
-  const archivedSuppliers = suppliers.filter((supplier) => supplier.archived && supplier.sites.some((id) => activeSiteIds.includes(id)));
+  const accounts = useMemo(() => suppliers.filter((supplier) => !supplier.archived && (supplier.sites.some((id) => activeSiteIds.includes(id)) || (canManageSuppliers && supplier.sites.length === 0)) && supplier.name.toLowerCase().includes(query.trim().toLowerCase())), [suppliers, activeSiteIds, query, canManageSuppliers]);
+  const archivedSuppliers = suppliers.filter((supplier) => supplier.archived && (supplier.sites.some((id) => activeSiteIds.includes(id)) || (canManageSuppliers && supplier.sites.length === 0)));
 
   const archiveSupplier = () => {
     if (!supplierToArchive) return;
@@ -131,6 +131,7 @@ export default function SuppliersView() {
         </div>
       </section>
       {allowedSiteIds.length > 1 && <div className="flex justify-end"><Select value={pubFilter} onValueChange={(value) => setPubFilter(value ?? "all")}><SelectTrigger aria-label="Filter suppliers by pub" className="h-9 w-full sm:w-52"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All pubs</SelectItem>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem>)}</SelectContent></Select></div>}
+      {canManageSuppliers && suppliers.some((supplier) => !supplier.archived && supplier.sites.length === 0) && <section aria-label="Suppliers needing pub assignment" className="space-y-2 rounded-md border border-warning/40 bg-card p-4"><h2 className="text-sm font-semibold">Copied suppliers · assign pubs</h2><p className="text-xs text-muted-foreground">These suppliers and their products are linked, but are not assigned to pubs in this organisation yet. Choose the pubs each supplier serves. This does not change stock or prices.</p>{suppliers.filter((supplier) => !supplier.archived && supplier.sites.length === 0).map((supplier) => <div key={supplier.id} className="flex items-center justify-between gap-2 border-t border-border pt-2"><span className="text-sm">{supplier.name}</span><Button size="sm" variant="outline" onClick={() => editSupplier(supplier)}>Assign pubs</Button></div>)}</section>}
       <section className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         {accounts.map((supplier) => {
           const stats = statsFor(supplier);
@@ -138,7 +139,7 @@ export default function SuppliersView() {
             <div className="flex items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><Building2 size={19} /></span><span className="min-w-0 flex-1"><span className="block truncate font-heading text-[23px] leading-tight">{supplier.name}</span><span className="mt-1 block truncate text-[10px] uppercase tracking-[0.1em] text-muted-foreground">Account {supplier.accountNumber}</span></span><span className="rounded-sm bg-muted px-2 py-1 text-[9px] font-semibold text-muted-foreground">{formatQuantity(supplier.categories.length)} categories</span></div>
             <div className="mt-4 flex flex-wrap gap-1.5">{supplier.categories.map((category) => <span key={category} className="rounded-sm border border-border px-2 py-1 text-[10px] text-muted-foreground">{category}</span>)}</div>
             <div className="mt-4 grid grid-cols-3 gap-2 border-t border-border pt-3"><span><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Docs</span><strong className="mt-1 block text-sm tabular-nums">{formatQuantity(stats.docs.length)}</strong></span><span><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">QTD spend</span><strong className="mt-1 block truncate text-sm tabular-nums">{showPrices ? money(stats.spend) : "••••••"}</strong></span><span><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Last delivery</span><strong className="mt-1 block truncate text-sm tabular-nums">{dateLabel(stats.latestDelivery)}</strong></span></div>
-            <div className="mt-3 flex items-center justify-between gap-2"><span className="min-w-0 truncate text-[10px] text-muted-foreground">{supplier.sites.filter((id) => activeSiteIds.includes(id)).map(siteName).join(" · ")}</span>{stats.alert && <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-warning/10 px-2 py-1 text-[9px] font-semibold text-warning"><TriangleAlert size={12} /> Attention</span>}</div>
+            <div className="mt-3 flex items-center justify-between gap-2"><span className="min-w-0 truncate text-[10px] text-muted-foreground">{supplier.sites.filter((id) => activeSiteIds.includes(id)).map(siteName).join(" · ") || "Not assigned to a pub yet"}</span>{stats.alert && <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-warning/10 px-2 py-1 text-[9px] font-semibold text-warning"><TriangleAlert size={12} /> Attention</span>}</div>
             {stats.alert && <p className="mt-2 truncate text-[11px] font-medium text-warning">{stats.alert}</p>}
           </button>;
         })}
