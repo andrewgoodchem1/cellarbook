@@ -19,6 +19,7 @@ import { requireUser } from "@/lib/auth";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
 import { canManageProducts, canUseProductSupplier, productDetails } from "@/lib/cellar-product-access";
+import { validIndividualTransfer } from "@/lib/cellar-transfer-units";
 import { validUnlistedItems } from "@/lib/cellar-unlisted-count";
 import { validCountLocations } from "@/lib/cellar-count-locations";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
@@ -260,6 +261,13 @@ async function assertWorkspaceChanges(
   const nextTransfers = incoming.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
   if (!same(currentTransfers, nextTransfers)) {
     if (!can(member.role, "transfer-stock", overrides)) fail("Your role can’t transfer stock.");
+    const previousTransfers = new Map(stored.data.transfers.map((record) => [record.id, record]));
+    for (const transfer of nextTransfers) {
+      if (same(previousTransfers.get(transfer.id), transfer)) continue;
+      const product = nextData.products.find((item) => item.id === transfer.productId);
+      if (!Number.isFinite(transfer.quantity) || transfer.quantity <= 0 || !validIndividualTransfer(transfer, product)
+        || (transfer.itemQuantity !== undefined && !product)) fail("Individual transfers require a valid whole container count and matching case size.");
+    }
     nextData.transfers = mergeScoped(stored.data.transfers, nextTransfers, (record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
   }
 

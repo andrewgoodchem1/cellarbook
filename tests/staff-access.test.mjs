@@ -862,3 +862,85 @@ test('Products resolves unassigned copied supplier names and includes the suppli
   assert.match(text, /Correct brewer/); assert.match(text, /Ruin Pils/); assert.doesNotMatch(text, /Unknown supplier/);
   assert.ok(nodes(tree).some(n => n.props?.value === 'copied' && n.props?.children === 'Correct brewer'));
 }));
+
+test('individual can transfers use exact case equivalents and preserve historical unit display', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-transfer-units');
+  const product = { category: 'Bottled Beer', unit: 'case', pack: '24 × 330ml', bottlesPerCase: 24 };
+  assert.equal(lib.individualTransferQuantity(product, 1), 1 / 24);
+  assert.equal(lib.individualTransferQuantity(product, 24), 1);
+  for (const qty of [0, -1, .5, NaN, Infinity]) assert.equal(lib.individualTransferQuantity(product, qty), null);
+  assert.equal(lib.transferCaseSize({ ...product, bottlesPerCase: undefined, pack: '12 x 330ml' }), 12);
+  assert.equal(lib.transferCaseSize({ ...product, bottlesPerCase: undefined, pack: 'unknown case' }), null);
+  assert.equal(lib.transferCaseSize({ ...product, category: 'Food' }), null, 'do not guess a container size for food cases');
+  const row = { quantity: 1 / 24, unit: 'case of 24', itemQuantity: 1, itemsPerCase: 24 };
+  assert.equal(lib.validIndividualTransfer(row, product), true);
+  assert.equal(lib.validIndividualTransfer({ ...row, quantity: 1 }, product), false);
+  assert.deepEqual(lib.transferDisplay(row), { quantity: 1, unit: 'individual cans/bottles' });
+  assert.deepEqual(lib.transferDisplay({ quantity: 2, unit: 'case of 24' }), { quantity: 2, unit: 'case of 24' });
+}));
+
+test('real transfer provider records one can internally and converts inter-pub balances without whole-case rounding', () => withFixture(async f => {
+  const data = f.workspace.emptyCellarPayload().data;
+  data.sites = [{ id: 'pub' }, { id: 'other' }];
+  data.products = [{ id: 'beer', name: 'Beer', category: 'Bottled Beer', pack: '24 x 330ml', unit: 'case', bottlesPerCase: 24, stock: { pub: 1, other: 0 }, opening: {} }];
+  const snapshot = { data, operations: {}, reviewDrafts: [], role: 'Group Admin', allowedSiteIds: ['pub', 'other'], rolePermissionOverrides: {}, memberName: 'Admin', revision: 1, groupId: 'group' };
+  let state = data;
+  const Provider = component('CellarBookProvider', {
+    react: { createContext: () => ({ Provider: 'Provider' }), useState: initial => [initial, next => { if (typeof next === 'function') state = next(state); }], useMemo: fn => fn(), useRef: current => ({ current }), useCallback: fn => fn, useEffect: () => {} },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-transfer-units': f.load('@/lib/cellar-transfer-units'),
+  });
+  const api = Provider({ snapshot, children: null }).props.value;
+  const input = { fromSiteId: 'pub', toSiteId: 'pub', fromLocation: 'Pub stock', toLocation: 'Hop Pole Kitchen', productId: 'beer', quantity: 1 / 24, itemQuantity: 1, date: '2026-11-15', notes: '' };
+  const saved = api.addStockTransfer(input);
+  assert.equal(saved.itemQuantity, 1); assert.equal(saved.itemsPerCase, 24); assert.equal(saved.quantity, 1 / 24);
+  assert.equal(state.products[0].stock.pub, 1, 'same-pub kitchen handover does not change pub total');
+  assert.equal(api.addStockTransfer({ ...input, quantity: 1 }), null, 'one-can metadata cannot transfer a full case');
+  const cross = api.addStockTransfer({ ...input, toSiteId: 'other' });
+  assert.ok(cross); assert.ok(Math.abs(state.products[0].stock.pub - 23 / 24) < 1e-9); assert.ok(Math.abs(state.products[0].stock.other - 1 / 24) < 1e-9);
+  assert.equal(api.addStockTransfer({ ...input, toSiteId: 'foreign' }), null);
+  assert.equal(api.addStockTransfer({ ...input, quantity: 25 / 24, itemQuantity: 25 }), null);
+}));
+
+test('transfer dialog defaults a case of beer to individual cans and passes one-can stock equivalent', () => withFixture(async f => {
+  const states = []; let index = 0, submitted;
+  const product = { id: 'beer', name: 'Beer', category: 'Bottled Beer', pack: '24 x 330ml', unit: 'case', bottlesPerCase: 24, stock: { pub: 1 } };
+  const Dialog = component('SiteTransferDialog', {
+    react: { useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = value; }]; } },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-transfer-units': f.load('@/lib/cellar-transfer-units'),
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ addStockTransfer: input => { submitted = input; return { ...input, unit: 'case of 24', itemsPerCase: 24 }; } }) },
+    sonner: { toast: { success: () => {}, error: () => {} } },
+  });
+  const render = () => { index = 0; return Dialog({ sites: [{ id: 'pub', name: 'Pub' }], products: [product], defaultFromSiteId: 'pub', onClose: () => {} }); };
+  let tree = render();
+  const selectFor = id => nodes(tree).find(n => n.props?.children && nodes(n).some(c => c.props?.id === id) && typeof n.props?.onValueChange === 'function');
+  selectFor('transfer-product').props.onValueChange('beer'); tree = render();
+  selectFor('transfer-to-location').props.onValueChange('Hop Pole Kitchen'); tree = render();
+  let input = nodes(tree).find(n => n.props?.id === 'transfer-quantity');
+  assert.equal(input.props.step, '1'); assert.equal(input.props.max, 24);
+  input.props.onChange({ target: { value: '1' } }); tree = render();
+  const button = nodes(tree).find(n => n.props?.children === 'Record handover');
+  assert.equal(button.props.disabled, false); button.props.onClick();
+  assert.equal(submitted.quantity, 1 / 24); assert.equal(submitted.itemQuantity, 1);
+  tree = render(); assert.match(JSON.stringify(tree), /individual cans\/bottles/);
+}));
+
+test('server saves one-can handovers and rejects mismatched case conversion', () => withFixture(async f => {
+  f.as('admin'); let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.products = [{ id: 'beer', name: 'Beer', category: 'Bottled Beer', unit: 'case', pack: '24 x 330ml', bottlesPerCase: 24, stock: { pub: 1 }, opening: {}, supplierId: 'supplier', cost: 24, par: 1 }];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  const transfer = { id: 'one-can', date: '2026-11-15', fromSiteId: 'pub', toSiteId: 'pub', fromLocation: 'Pub stock', toLocation: 'Kitchen', productId: 'beer', quantity: 1 / 24, unit: 'case of 24', itemQuantity: 1, itemsPerCase: 24, transferredBy: 'Admin', notes: '' };
+  const bad = structuredClone(snapshot); bad.data.transfers = [{ ...transfer, quantity: 1 }];
+  await assert.rejects(f.actions.saveCellarSnapshot(bad, snapshot.revision, 'group'), /matching case size/);
+  snapshot.data.transfers = [transfer];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.transfers[0].itemQuantity, 1); assert.equal(snapshot.data.products[0].stock.pub, 1);
+  snapshot.data.products[0].bottlesPerCase = 12;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.transfers[0].itemsPerCase, 24, 'historical pack conversion must remain unchanged');
+}));

@@ -253,6 +253,9 @@ export interface StockCount {
 }
 
 export interface StockTransfer {
+  /** Optional original individual-container entry; quantity remains canonical stock units. */
+  itemQuantity?: number;
+  itemsPerCase?: number;
   id: string;
   date: string;
   fromSiteId: string;

@@ -1,5 +1,6 @@
 "use client";
 
+import { transferCaseSize, individualTransferQuantity } from "@/lib/cellar-transfer-units";
 import { cocktailsPerMeasure, premixMlPerCocktail } from "@/lib/cellar-cocktail-portions";
 import { pendingCountItems, resolveUnlistedItem } from "@/lib/cellar-unlisted-count";
 import { mayDeleteStockCount } from "@/lib/cellar-draught-count";
@@ -377,9 +378,15 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (!allowedSiteIds.includes(input.fromSiteId) || !allowedSiteIds.includes(input.toSiteId)) return null;
     if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return null;
     const product = data.products.find((item) => item.id === input.productId);
-    if (!product || product.archived || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return null;
+    if (!product || product.archived || (product.stock[input.fromSiteId] ?? 0) + 1e-9 < input.quantity) return null;
+    if (input.itemQuantity !== undefined) {
+      const converted = individualTransferQuantity(product, input.itemQuantity);
+      if (converted === null || Math.abs(converted - input.quantity) > 1e-10) return null;
+    }
     const transfer: StockTransfer = {
       ...input,
+      itemQuantity: input.itemQuantity,
+      itemsPerCase: input.itemQuantity !== undefined ? transferCaseSize(product)! : undefined,
       fromLocation,
       toLocation,
       id: crypto.randomUUID(),
@@ -389,7 +396,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     };
     setData((current) => {
       const currentProduct = current.products.find((item) => item.id === transfer.productId);
-      if (!currentProduct || currentProduct.archived || (currentProduct.stock[transfer.fromSiteId] ?? 0) < transfer.quantity) return current;
+      if (!currentProduct || currentProduct.archived || (currentProduct.stock[transfer.fromSiteId] ?? 0) + 1e-9 < transfer.quantity) return current;
       if (internalMove) return { ...current, transfers: [transfer, ...current.transfers] };
       const sourceBalance = currentProduct.stock[transfer.fromSiteId] ?? 0;
       const destinationBalance = currentProduct.stock[transfer.toSiteId] ?? 0;
@@ -400,8 +407,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
           ...item,
           stock: {
             ...item.stock,
-            [transfer.fromSiteId]: Number((sourceBalance - transfer.quantity).toFixed(4)),
-            [transfer.toSiteId]: Number((destinationBalance + transfer.quantity).toFixed(4)),
+            [transfer.fromSiteId]: Number(Math.max(0, sourceBalance - transfer.quantity).toFixed(10)),
+            [transfer.toSiteId]: Number((destinationBalance + transfer.quantity).toFixed(10)),
           },
         }),
       };

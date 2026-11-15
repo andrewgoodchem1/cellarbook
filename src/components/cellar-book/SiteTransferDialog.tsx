@@ -1,5 +1,6 @@
 "use client";
 
+import { individualTransferQuantity, transferCaseSize, transferDisplay } from "@/lib/cellar-transfer-units";
 import { formatQuantity } from "@/lib/cellar-utils";
 
 import { useState } from "react";
@@ -32,15 +33,21 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
   const [fromLocation, setFromLocation] = useState("Pub stock");
   const [toLocation, setToLocation] = useState("Pub stock");
   const [productId, setProductId] = useState("");
+  const [quantityMode, setQuantityMode] = useState("individual");
   const [quantity, setQuantity] = useState("");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
   const [savedTransfer, setSavedTransfer] = useState<StockTransfer | null>(null);
   const product = products.find((item) => item.id === productId);
   const available = product?.stock[fromSiteId] ?? 0;
-  const amount = Number(quantity);
+  const caseSize = product ? transferCaseSize(product) : null;
+  const individual = Boolean(caseSize && quantityMode === "individual");
+  const enteredAmount = Number(quantity);
+  const amount = individual && product ? individualTransferQuantity(product, enteredAmount) ?? NaN : enteredAmount;
+  const displayUnit = individual ? "individual cans/bottles" : product ? productUnitLabel(product) : "";
+  const availableEntry = individual ? Math.floor((available * caseSize!) + 1e-8) : available;
   const internalMove = fromSiteId === toSiteId;
-  const canSubmit = Boolean(product && fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date && Number.isFinite(amount) && amount > 0 && amount <= available);
+  const canSubmit = Boolean(product && fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date && Number.isFinite(amount) && amount > 0 && amount <= available + 1e-9);
 
   const downloadSheet = (transfer: StockTransfer) => {
     const transferProduct = products.find((item) => item.id === transfer.productId);
@@ -53,8 +60,8 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
       toLocation: transfer.toLocation ?? "Pub stock",
       product: transferProduct ? productLabel(transferProduct) : "Removed product",
       pack: transferProduct?.pack ?? "",
-      quantity: transfer.quantity,
-      unit: transfer.unit,
+      quantity: transferDisplay(transfer).quantity,
+      unit: transferDisplay(transfer).unit,
       transferredBy: transfer.transferredBy,
       notes: transfer.notes,
     });
@@ -62,13 +69,13 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
 
   const saveTransfer = () => {
     if (!product || !canSubmit) return;
-    const saved = addStockTransfer({ fromSiteId, fromLocation, toSiteId, toLocation, productId, quantity: amount, date, notes });
+    const saved = addStockTransfer({ fromSiteId, fromLocation, toSiteId, toLocation, productId, quantity: amount, ...(individual ? { itemQuantity: enteredAmount } : {}), date, notes });
     if (!saved) {
       toast.error("This transfer couldn’t be saved", { description: "Check the sending pub’s available stock and try again." });
       return;
     }
     setSavedTransfer(saved);
-    toast.success("Stock transfer recorded", { description: internalMove ? "The pub-wide balance stays the same for an internal move." : `${amount} ${productUnitLabel(product)} moved between pub stock balances.` });
+    toast.success("Stock transfer recorded", { description: internalMove ? "The pub-wide balance stays the same for an internal move." : `${enteredAmount} ${displayUnit} moved between pub stock balances.` });
   };
 
   return (
@@ -84,7 +91,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
               <div><p className="text-xs text-muted-foreground">From</p><p className="mt-1 font-semibold">{sites.find((site) => site.id === savedTransfer.fromSiteId)?.name} · {savedTransfer.fromLocation}</p></div>
               <div><p className="text-xs text-muted-foreground">To</p><p className="mt-1 font-semibold">{sites.find((site) => site.id === savedTransfer.toSiteId)?.name} · {savedTransfer.toLocation}</p></div>
               <div><p className="text-xs text-muted-foreground">Stock item</p><p className="mt-1 font-semibold">{product ? productLabel(product) : "Removed product"}</p></div>
-              <div><p className="text-xs text-muted-foreground">Quantity · date</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(savedTransfer.quantity)} {savedTransfer.unit} · {savedTransfer.date}</p></div>
+              <div><p className="text-xs text-muted-foreground">Quantity · date</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(transferDisplay(savedTransfer).quantity)} {transferDisplay(savedTransfer).unit} · {savedTransfer.date}</p></div>
             </div>
             {savedTransfer.notes && <p className="border-t border-border pt-3 text-xs leading-5 text-muted-foreground">{savedTransfer.notes}</p>}
           </div>
@@ -128,24 +135,25 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
           </div>
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="transfer-product">Product</Label>
-            <Select value={productId || "choose-product"} items={{ "choose-product": "Choose a product", ...getProductCategorySelectItems(products, (item) => `${productLabel(item)} · ${item.pack}`) }} onValueChange={(value) => { if (value) { setProductId(value === "choose-product" ? "" : value); setQuantity(""); } }}>
+            <Select value={productId || "choose-product"} items={{ "choose-product": "Choose a product", ...getProductCategorySelectItems(products, (item) => `${productLabel(item)} · ${item.pack}`) }} onValueChange={(value) => { if (value) { setProductId(value === "choose-product" ? "" : value); setQuantity(""); setQuantityMode("individual"); } }}>
               <SelectTrigger id="transfer-product" className="w-full"><SelectValue placeholder="Choose a product" /></SelectTrigger>
               <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem><ProductCategorySelectOptions products={products} formatOption={(item) => `${productLabel(item)} · ${item.pack}`} /></SelectContent>
             </Select>
           </div>
+          {caseSize && <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="transfer-unit">Transfer quantity unit</Label><Select value={quantityMode} onValueChange={(value) => { if (value) { setQuantityMode(value); setQuantity(""); } }}><SelectTrigger id="transfer-unit" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="individual">Individual cans / bottles</SelectItem><SelectItem value="stock">Cases of {caseSize}</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">{caseSize} containers per case. Enter 1 for one can or bottle in individual mode; stock stays recorded in case equivalents.</p></div>}
           <div className="space-y-1.5">
-            <Label htmlFor="transfer-quantity">Quantity {product ? `(${productUnitLabel(product)})` : ""}</Label>
-            <Input id="transfer-quantity" type="number" min="0.01" step="0.01" max={available} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
+            <Label htmlFor="transfer-quantity">Quantity {product ? `(${displayUnit})` : ""}</Label>
+            <Input id="transfer-quantity" type="number" min={individual ? "1" : "0.01"} step={individual ? "1" : "any"} max={availableEntry} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="transfer-date">Transfer date</Label>
             <Input id="transfer-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </div>
           {product && !internalMove && <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2">
-            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(available)} {productUnitLabel(product)}</p></div>
+            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(availableEntry)} {displayUnit}</p></div>
             <div><p className="text-muted-foreground">Receiving balance after transfer</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity((product.stock[toSiteId] ?? 0) + (Number.isFinite(amount) ? amount : 0))} {productUnitLabel(product)}</p></div>
           </div>}
-          {product && internalMove && <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Internal move · {formatQuantity(available)} {productUnitLabel(product)} in {sites.find((site) => site.id === fromSiteId)?.name}</p><p className="mt-1 leading-5 text-muted-foreground">The sheet records the handover between areas; the pub-wide stock total stays unchanged.</p></div>}
+          {product && internalMove && <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Internal move · {formatQuantity(availableEntry)} {displayUnit} in {sites.find((site) => site.id === fromSiteId)?.name}</p><p className="mt-1 leading-5 text-muted-foreground">The sheet records the handover between areas; the pub-wide stock total stays unchanged.</p></div>}
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="transfer-notes">Note <span className="font-normal text-muted-foreground">(optional)</span></Label>
             <Textarea id="transfer-notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add a reason or handover detail" rows={2} />

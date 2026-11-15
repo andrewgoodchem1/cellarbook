@@ -1,3 +1,4 @@
+import { transferDisplay } from "@/lib/cellar-transfer-units";
 import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
 import { productLabel } from "@/lib/cellar-data";
@@ -396,7 +397,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     siteNames.get(transfer.fromSiteId) ?? "Unknown pub",
     siteNames.get(transfer.toSiteId) ?? "Unknown pub",
     productNames.get(transfer.productId) ?? "Removed product",
-    `${quantity(transfer.quantity)} ${transfer.unit}`,
+    `${quantity(transferDisplay(transfer).quantity)} ${transferDisplay(transfer).unit}`,
     transfer.transferredBy,
     transfer.notes,
   ]);
