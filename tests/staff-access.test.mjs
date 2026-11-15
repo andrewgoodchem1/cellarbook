@@ -151,7 +151,7 @@ function component(name, overrides) {
   const source = fs.readFileSync(path.join(root, 'src/components/cellar-book', name + '.tsx'), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } });
   new Function('require', 'module', 'exports', outputText)(requireMock, compiledModule, compiledModule.exports);
-  return compiledModule.exports.default;
+  return compiledModule.exports.default ?? compiledModule.exports.CellarBookProvider;
 }
 function nodes(tree) {
   if (!tree || typeof tree !== 'object') return [];
@@ -715,4 +715,94 @@ test('Products flags unlisted items and requires an explicit price before admin 
   assert.equal(resolved[0], 'count'); assert.equal(resolved[1], 'item');
   assert.equal(resolved[2].supplierId, 'supplier'); assert.equal(resolved[2].cost, 7.5);
   assert.equal(resolved[2].unit, 'bottle'); assert.equal(resolved[2].stock.pub, 0);
+}));
+
+test('100ml deal makes two cocktails: portion, ingredient cost and explicit overrides', () => withFixture(async f => {
+  const { premixMlPerCocktail, cocktailsPerMeasure, cocktailIngredientCost } = f.load('@/lib/cellar-cocktail-portions');
+  const products = [{ id: 'spirit', category: 'Spirits', unit: 'bottle', containerMl: 1000, cost: 20 }, { id: 'juice', category: 'Soft Drinks', unit: 'litre', cost: 2 }];
+  const recipe = { measureMl: 100, premixIngredients: [{ productId: 'spirit', quantityMl: 1000 }], servingIngredients: [{ productId: 'juice', quantityMl: 100 }] };
+  assert.equal(cocktailsPerMeasure(recipe), 2);
+  assert.equal(premixMlPerCocktail(recipe), 50);
+  assert.equal(cocktailIngredientCost(recipe, products), 1.2, '50ml premix £1 plus 100ml per-cocktail mixer £0.20');
+  assert.equal(premixMlPerCocktail({ measureMl: 50 }), 50, 'existing single 50ml cocktails remain unchanged');
+  assert.equal(premixMlPerCocktail({ measureMl: 100, cocktailsPerMeasure: 1 }), 100, 'explicit old-style single pour retained');
+  assert.equal(premixMlPerCocktail({ measureMl: 150, cocktailsPerMeasure: 3 }), 50);
+  const before = structuredClone(recipe); cocktailIngredientCost(recipe, products); assert.deepEqual(recipe, before);
+}));
+
+test('ledger only lists products relevant to the selected site and retains real history', () => withFixture(async f => {
+  const { productsForLedger } = f.load('@/lib/cellar-ledger-products');
+  const product = (id, supplierId, stock = {}, opening = {}) => ({ id, supplierId, stock, opening });
+  const data = {
+    suppliers: [{ id: 'a', sites: ['pub-a'] }, { id: 'b', sites: ['pub-b'] }],
+    products: [product('a-only', 'a'), product('b-only', 'b', { 'pub-b': 9 }), product('remaining', 'b', { 'pub-a': 2 }), product('history', 'b'), product('invoice-only', 'b'), { ...product('recipe', 'a'), recipeId: 'mix' }],
+    documents: [{ siteId: 'pub-a', type: 'Delivery note', status: 'Approved', lines: [{ productId: 'history' }] }, { siteId: 'pub-a', type: 'Invoice', status: 'Approved', lines: [{ productId: 'invoice-only' }] }], counts: [], transfers: [],
+  };
+  assert.deepEqual(productsForLedger(data, ['pub-a']).map(p => p.id), ['a-only', 'remaining', 'history']);
+  assert.deepEqual(productsForLedger(data, []).map(p => p.id), [], 'invalid/inaccessible site cannot fall back to a different pub');
+  assert.ok(productsForLedger(data, ['pub-b']).some(p => p.id === 'b-only'));
+  assert.equal(productsForLedger(data, ['pub-b']).some(p => p.id === 'a-only'), false);
+}));
+
+test('ledger UI, summary and CSV follow selected-site changes; controls share aligned grid', () => withFixture(async f => {
+  let currentSite = 'a', csv;
+  const data = { sites: [{ id: 'a', name: 'Pub A' }, { id: 'b', name: 'Pub B' }], suppliers: [{ id: 'sa', name: 'Supplier A', sites: ['a'] }, { id: 'sb', name: 'Supplier B', sites: ['b'] }],
+    products: [{ id: 'pa', name: 'Alpha', supplierId: 'sa', stock: { a: 2 }, opening: { a: 3 }, category: 'Wine', unit: 'bottle', pack: '750ml', cost: 5, par: 4 }, { id: 'pb', name: 'Beta', supplierId: 'sb', stock: { b: 20 }, opening: { b: 25 }, category: 'Wine', unit: 'bottle', pack: '750ml', cost: 8, par: 30 }], documents: [], counts: [], transfers: [] };
+  const View = component('StockLedgerView', {
+    react: { useState: initial => [initial, () => {}], useEffect: () => {} },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-ledger-products': f.load('@/lib/cellar-ledger-products'),
+    '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, money: n => `£${n}`, supplierName: id => id, downloadCsv: (...args) => { csv = args; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: currentSite, allowedSiteIds: ['a', 'b'], canDo: () => true }) },
+  });
+  let tree = View(); let text = JSON.stringify(tree);
+  assert.match(text, /Alpha/); assert.doesNotMatch(text, /Beta/); assert.match(text, /£10/); assert.doesNotMatch(text, /£160/);
+  nodes(tree).find(n => [n.props?.children].flat().some(c => typeof c === 'string' && c.trim() === 'Export CSV')).props.onClick();
+  assert.equal(csv[1].length, 2); assert.equal(csv[1][1][0], 'Alpha'); assert.equal(csv[1][1][8], 2);
+  const input = nodes(tree).find(n => n.props?.['aria-label'] === 'Search products');
+  const trigger = nodes(tree).find(n => n.props?.['aria-label'] === 'Filter by category');
+  assert.match(input.props.className, /h-9/); assert.match(trigger.props.className, /data-\[size=default\]:h-9/);
+  assert.ok(nodes(tree).some(n => n.props?.className?.includes('grid-cols-[minmax(0,1fr)_135px]')));
+  currentSite = 'b'; tree = View(); text = JSON.stringify(tree);
+  assert.match(text, /Beta/); assert.doesNotMatch(text, /Alpha/); assert.match(text, /£160/);
+}));
+
+test('recipe card displays 50ml and cost per cocktail for the two-cocktail 100ml deal', () => withFixture(async f => {
+  const recipe = { id: 'mix', name: 'Deal mix', measureMl: 100, premixIngredients: [{ productId: 'spirit', quantityMl: 1000 }], servingIngredients: [{ productId: 'juice', quantityMl: 100 }], premixStockMlBySite: { pub: 500 }, batches: [], serves: [] };
+  const View = component('CocktailRecipesView', {
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-cocktail-portions': f.load('@/lib/cellar-cocktail-portions'),
+    '@/lib/cellar-utils': { formatQuantity: String, money: n => `£${n}`, siteName: () => 'Pub' },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [{ id: 'pub', name: 'Pub' }], products: [{ id: 'spirit', category: 'Spirits', unit: 'bottle', containerMl: 1000, cost: 20 }, { id: 'juice', category: 'Soft Drinks', unit: 'litre', cost: 2 }], cocktailRecipes: [recipe] }, role: 'Group Admin', siteId: 'pub', allowedSiteIds: ['pub'], ready: true, canDo: () => true }) },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => [] },
+  });
+  const tree = View(); const text = JSON.stringify(tree);
+  assert.match(text, /£1.2/); assert.match(text, /ml premix per cocktail/); assert.match(text, /Cocktails ready/);
+  assert.equal(nodes(tree).find(n => n.props?.id === 'recipe-measure').props.value, '100');
+  assert.equal(nodes(tree).find(n => n.props?.id === 'recipe-cocktails-per-pour').props.value, '2');
+}));
+
+test('serving two individual cocktails deducts 100ml premix and two per-cocktail mixers only at selected pub', () => withFixture(async f => {
+  const recipe = { id: 'mix', name: 'Mix', measureMl: 100, premixYieldMl: 1000, premixIngredients: [{ productId: 'spirit', quantityMl: 1000 }], servingIngredients: [{ productId: 'juice', quantityMl: 100 }], premixStockMlBySite: { pub: 500, other: 800 }, batches: [], serves: [] };
+  const data = f.workspace.emptyCellarPayload().data;
+  data.sites = [{ id: 'pub' }, { id: 'other' }];
+  data.cocktailRecipes = [recipe];
+  data.products = [{ id: 'juice', name: 'Juice', category: 'Soft Drinks', unit: 'litre', cost: 2, stock: { pub: 2, other: 3 }, opening: {} }];
+  const snapshot = { data, operations: {}, reviewDrafts: [], role: 'Group Admin', allowedSiteIds: ['pub'], rolePermissionOverrides: {}, memberName: 'Admin', revision: 1, groupId: 'group' };
+  let state = data;
+  const Provider = component('CellarBookProvider', {
+    react: { createContext: () => ({ Provider: 'Provider' }), useState: initial => [initial, next => { if (typeof next === 'function') state = next(state); }], useMemo: fn => fn(), useRef: current => ({ current }), useCallback: fn => fn, useEffect: () => {} },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-cocktail-portions': f.load('@/lib/cellar-cocktail-portions'),
+  });
+  const api = Provider({ snapshot, children: null }).props.value;
+  assert.equal(api.recordCocktailServings('mix', 'other', 2), false);
+  assert.equal(api.recordCocktailServings('mix', 'pub', 2), true);
+  assert.equal(state.cocktailRecipes[0].premixStockMlBySite.pub, 400);
+  assert.equal(state.cocktailRecipes[0].premixStockMlBySite.other, 800);
+  assert.equal(state.products[0].stock.pub, 1.8);
+  assert.equal(state.products[0].stock.other, 3);
+  assert.equal(state.cocktailRecipes[0].serves[0].servings, 2);
+  assert.equal(recipe.premixStockMlBySite.pub, 500, 'source recipe/historical state is not mutated');
 }));

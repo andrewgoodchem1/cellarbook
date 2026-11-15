@@ -1,5 +1,6 @@
 "use client";
 
+import { cocktailsPerMeasure, premixMlPerCocktail } from "@/lib/cellar-cocktail-portions";
 import { pendingCountItems, resolveUnlistedItem } from "@/lib/cellar-unlisted-count";
 import { mayDeleteStockCount } from "@/lib/cellar-draught-count";
 
@@ -461,7 +462,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const saveCocktailRecipe = (recipe: CocktailRecipe) => {
-    if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0) return false;
+    if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0 || !Number.isInteger(cocktailsPerMeasure(recipe)) || cocktailsPerMeasure(recipe) < 1 || cocktailsPerMeasure(recipe) > 20) return false;
     const savedRecipe = { ...recipe, name: recipe.name.trim(), premixYieldMl: cocktailPremixYieldMl(recipe, data.products) };
     setData((current) => {
       const linkedProduct = recipeProduct(savedRecipe, current.products, can(role, "view-prices", rolePermissionOverrides));
@@ -529,7 +530,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   const recordCocktailServings = (recipeId: string, targetSiteId: string, servings: number) => {
     if (!can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId) || !Number.isInteger(servings) || servings <= 0) return false;
     const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
-    if (!recipe || (recipe.premixStockMlBySite[targetSiteId] ?? 0) < recipe.measureMl * servings) return false;
+    if (!recipe || (recipe.premixStockMlBySite[targetSiteId] ?? 0) < premixMlPerCocktail(recipe) * servings) return false;
     const mixerIngredients = recipe.servingIngredients.map((ingredient) => ({ ...ingredient, quantityMl: ingredient.quantityMl * servings }));
     const changes = recipeStockChanges(mixerIngredients);
     if (!changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
@@ -543,7 +544,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       }),
       cocktailRecipes: current.cocktailRecipes.map((item) => item.id !== recipeId ? item : {
         ...item,
-        premixStockMlBySite: { ...item.premixStockMlBySite, [targetSiteId]: Math.max(0, (item.premixStockMlBySite[targetSiteId] ?? 0) - recipe.measureMl * servings) },
+        premixStockMlBySite: { ...item.premixStockMlBySite, [targetSiteId]: Math.max(0, (item.premixStockMlBySite[targetSiteId] ?? 0) - premixMlPerCocktail(recipe) * servings) },
         serves: [serve, ...item.serves],
       }),
     }));

@@ -147,6 +147,7 @@ export interface CocktailRecipe {
   premixYieldMl: number;
   premixIngredients: RecipeIngredient[];
   measureMl: number;
+  cocktailsPerMeasure?: number;
   servingIngredients: RecipeIngredient[];
   premixStockMlBySite: Record<string, number>;
   batches: CocktailBatchRecord[];

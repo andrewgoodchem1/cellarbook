@@ -1,9 +1,10 @@
 "use client";
 
+import { productsForLedger } from "@/lib/cellar-ledger-products";
 import { productSections, productCategoryLabel } from "@/lib/cellar-draught-types";
 import { formatQuantity } from "@/lib/cellar-utils";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowDownRight, ArrowRightLeft, ArrowUpRight, Boxes, ChevronRight, Download, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,24 +22,27 @@ import SiteTransferDialog from "@/components/cellar-book/SiteTransferDialog";
 const categories = stockCategories;
 
 export default function StockLedgerView() {
-  const { data, siteId, role, canDo, allowedSiteIds } = useCellarBook();
+  const { data, siteId, canDo, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unknown pub";
   const supplierName = (id: string) => getSupplierName(id, data.suppliers);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedProductChoice, setSelectedProduct] = useState<Product | null | undefined>(undefined);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [linkedProductId, setLinkedProductId] = useState("");
   useEffect(() => {
-    const productId = new URLSearchParams(window.location.search).get("product");
-    if (productId) setSelectedProduct(data.products.find((product) => product.id === productId && !product.recipeId) ?? null);
-  }, [data.products]);
+    const timer = window.setTimeout(() => setLinkedProductId(new URLSearchParams(window.location.search).get("product") ?? ""), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const showPrices = canDo("view-prices");
-  const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [allowedSiteIds[0]];
+  const activeSiteIds = siteId === "group" ? allowedSiteIds : allowedSiteIds.includes(siteId) ? [siteId] : [];
+  const siteProducts = productsForLedger(data, activeSiteIds);
+  const selectedProduct = siteProducts.find((product) => product.id === (selectedProductChoice === undefined ? linkedProductId : selectedProductChoice?.id)) ?? null;
   const transferSites = sites.filter((site) => allowedSiteIds.includes(site.id));
-  const filteredProducts = useMemo(() => data.products.filter((product) => {
+  const filteredProducts = siteProducts.filter((product) => {
     return !product.recipeId && (category === "all" || product.category === category) && `${productLabel(product)} ${product.category} ${product.pack}`.toLowerCase().includes(query.trim().toLowerCase());
-  }), [data.products, category, query]);
+  });
   const ledgerSections = productSections(filteredProducts);
   const selectedMovements = selectedProduct ? data.documents.flatMap((document) => {
     if (!activeSiteIds.includes(document.siteId) || document.status !== "Approved" || document.type === "Invoice") return [];
@@ -92,15 +96,15 @@ export default function StockLedgerView() {
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex flex-wrap gap-2">{canDo("transfer-stock") && transferSites.length > 0 && <Button variant="outline" className="h-9 gap-2" onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} /> Transfer stock</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
 
       <section className="grid gap-3 sm:grid-cols-3">
-        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Products on ledger</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(data.products.length)}</p><p className="mt-1 text-[10px] text-muted-foreground">Across {formatQuantity(activeSiteIds.length)} {activeSiteIds.length === 1 ? "site" : "sites"}</p></article>
-        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Units in stock</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(data.products.reduce((sum, product) => sum + activeSiteIds.reduce((siteSum, id) => siteSum + (product.stock[id] ?? 0), 0), 0))}</p><p className="mt-1 text-[10px] text-muted-foreground">Current on-hand quantities</p></article>
-        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Stock value on hand</p><p className="mt-2 font-heading text-3xl tabular-nums">{showPrices ? money(data.products.reduce((sum, product) => sum + metrics(product).value, 0)) : "••••••"}</p><p className="mt-1 text-[10px] text-muted-foreground">{showPrices ? "At latest catalogue cost" : "Hidden for this role"}</p></article>
+        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Products on ledger</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(siteProducts.length)}</p><p className="mt-1 text-[10px] text-muted-foreground">Across {formatQuantity(activeSiteIds.length)} {activeSiteIds.length === 1 ? "site" : "sites"}</p></article>
+        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Units in stock</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(siteProducts.reduce((sum, product) => sum + activeSiteIds.reduce((siteSum, id) => siteSum + (product.stock[id] ?? 0), 0), 0))}</p><p className="mt-1 text-[10px] text-muted-foreground">Current on-hand quantities</p></article>
+        <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Stock value on hand</p><p className="mt-2 font-heading text-3xl tabular-nums">{showPrices ? money(siteProducts.reduce((sum, product) => sum + metrics(product).value, 0)) : "••••••"}</p><p className="mt-1 text-[10px] text-muted-foreground">{showPrices ? "At latest catalogue cost" : "Hidden for this role"}</p></article>
       </section>
 
       <section className="overflow-hidden rounded-md border border-border bg-card">
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Stock movement ledger</p><h3 className="mt-1 font-heading text-[22px]">{siteId === "group" ? "All selected pubs" : siteName(siteId)}</h3></div>
-          <div className="flex gap-2"><div className="relative min-w-0 flex-1 sm:w-[220px]"><Search size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search products" placeholder="Find a product…" value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 pl-9" /></div><Select value={category} onValueChange={(value) => setCategory(value ?? "all")}><SelectTrigger aria-label="Filter by category" className="h-9 w-[135px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></div>
+          <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_135px] items-center gap-2 sm:w-auto sm:grid-cols-[minmax(160px,220px)_135px]"><div className="relative flex h-9 min-w-0 items-center"><Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 shrink-0 text-muted-foreground" /><Input aria-label="Search products" placeholder="Find a product…" value={query} onChange={(event) => setQuery(event.target.value)} className="h-9 pl-9" /></div><Select value={category} onValueChange={(value) => setCategory(value ?? "all")}><SelectTrigger aria-label="Filter by category" className="h-9 w-full data-[size=default]:h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></div>
         </div>
 
         <div className="hidden overflow-x-auto xl:block">
