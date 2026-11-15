@@ -206,6 +206,57 @@ textarea {
   --sidebar-ring: #713f12;
 }
 
+/* Organisation-local brand. Body coverage includes portalled dialogs/menus;
+   the workspace boundary applies immediately on the first render. */
+[data-cellar-theme="dive-bars"] {
+  --background: #f7f7f8;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+  --primary: #b91c1c;
+  --primary-foreground: #ffffff;
+  --brand-amber: #b91c1c;
+  --brand-amber-hover: #991b1b;
+  --brand-action-foreground: #ffffff;
+  --secondary: #eeeeef;
+  --secondary-foreground: #171717;
+  --muted: #eeeeef;
+  --muted-foreground: #52525b;
+  --accent: #fee2e2;
+  --accent-foreground: #7f1d1d;
+  --destructive: #991b1b;
+  --info: #365d7a;
+  --success: #32694a;
+  --warning: #805b18;
+  --border: #d4d4d8;
+  --input: #71717a;
+  --ring: #b91c1c;
+  --chart-1: #b91c1c;
+  --chart-2: #18181b;
+  --chart-3: #71717a;
+  --chart-4: #9f1239;
+  --chart-5: #365d7a;
+  --brass: #b91c1c;
+  --green-950: #171717;
+  --green-800: #3f3f46;
+  --paper-line: #e4e4e7;
+  --sidebar: #151515;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #b91c1c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #3f1717;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #52525b;
+  --sidebar-ring: #fca5a5;
+}
+
+/* Lighter links on the black navigation; body text keeps deep red on white. */
+[data-cellar-theme="dive-bars"] .bg-sidebar {
+  --brass: #fca5a5;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

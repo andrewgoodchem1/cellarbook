@@ -92,3 +92,9 @@ The reviewed migration migrations/0001_multiple_organisations.sql replaces the
 legacy one-membership-per-user index without deleting rows; it must be inspected
 and applied separately to production if that index is still unique. No schema
 migration or customer organisation is created merely by deploying this code.
+
+World Famous Dive Bars pubs has a name-scoped black/white/deep-red workspace
+palette with black navigation, white cards and readable red accents. Other
+organisations remain amber. Dialog/menu portals inherit the organisation palette,
+and leaving/switching organisations removes it. This is branding only: no saved
+records, permissions, memberships or index definitions change.

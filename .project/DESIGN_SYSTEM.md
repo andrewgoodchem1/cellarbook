@@ -34,3 +34,13 @@ Recipe cards separate batch ingredients from per-serve mixers; stock actions use
 
 ## Amber and black theme
 Main text is black, muted text is dark brown. Navigation and action buttons use deeper orange amber #E88916 with black text; hover uses #D9780B. Primary semantic ink remains dark amber #854D0E for readable links and checked controls; their inverse control glyphs remain white where needed for contrast. Both root and legacy dark-class palettes retain amber/black reading surfaces. Status red/green/blue remain distinct; do not flatten errors into amber. Typography and layout unchanged.
+
+## World Famous Dive Bars pubs
+Only the organisation whose normalized name is `world famous dive bars pubs`
+uses the dive-bars palette. Black navigation (#151515), white cards, near-white
+page canvas, charcoal text and deep-red (#B91C1C) primary controls/links. Buttons
+use white text, red hover darkens to #991B1B, and sidebar accent links use light
+red for contrast. Body copy is never red-on-black. Success/warning/info keep
+separate accessible semantic colours and text labels. Existing organisations keep
+the amber palette. Theme boundary covers portalled menus/dialogs/mobile sheets and
+is cleaned up when leaving the workspace; no data, role or membership changes.

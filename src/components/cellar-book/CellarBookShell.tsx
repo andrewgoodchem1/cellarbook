@@ -1,5 +1,6 @@
 "use client";
 
+import OrganisationTheme from "@/components/cellar-book/OrganisationTheme";
 import { formatQuantity } from "@/lib/cellar-utils";
 
 import Link from "next/link";
@@ -73,10 +74,12 @@ const pageTitles: Record<string, string> = {
 
 export default function CellarBookShell({ children, snapshot }: { children: React.ReactNode; snapshot: CellarSnapshot }) {
   return (
-    <CellarBookProvider snapshot={snapshot}>
-      <WorkspaceFrame>{children}</WorkspaceFrame>
-      <Toaster position="bottom-right" richColors />
-    </CellarBookProvider>
+    <OrganisationTheme groupName={snapshot.groupName}>
+      <CellarBookProvider snapshot={snapshot}>
+        <WorkspaceFrame>{children}</WorkspaceFrame>
+        <Toaster position="bottom-right" richColors />
+      </CellarBookProvider>
+    </OrganisationTheme>
   );
 }
 
@@ -103,7 +106,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const siteOptions = role === "Group Admin" ? [{ id: "group", name: "All sites", town: "Group" }, ...sites] : allowedSites;
   const selectedSite = siteOptions.find((site) => site.id === siteId);
 
-  const organisationLink = <Button nativeButton={false} variant="outline" className="mt-2 w-full text-xs" render={<Link href="/organisations" onClick={(event) => { if (saveStatus !== "saved") { event.preventDefault(); window.alert("Wait for your changes to save before switching organisations. Use Retry if saving failed."); } }} />}>Switch organisation</Button>;
+  const organisationLink = <Button nativeButton={false} variant="outline" className="mt-2 w-full text-xs text-foreground" render={<Link href="/organisations" onClick={(event) => { if (saveStatus !== "saved") { event.preventDefault(); window.alert("Wait for your changes to save before switching organisations. Use Retry if saving failed."); } }} />}>Switch organisation</Button>;
 
   const handleSiteChange = (value: string | null) => {
     if (!value) return;

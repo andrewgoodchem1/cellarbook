@@ -349,3 +349,66 @@ test('scanning rejects missing or inaccessible organisations before any external
   form.set('groupId', 'other');
   assert.match((await f.scanActions.scanSupplierDocument(form)).error, /Join a pub group/);
 }));
+
+test('Dive Bars theme applies immediately, reaches portals and cleans up for the amber organisation', () => {
+  let cleanup;
+  const attrs = new Map();
+  const previousDocument = global.document;
+  global.document = { body: {
+    getAttribute: key => attrs.get(key) ?? null,
+    setAttribute: (key, value) => attrs.set(key, value),
+    removeAttribute: key => attrs.delete(key),
+  } };
+  const Theme = component('OrganisationTheme', { react: { useEffect: fn => { cleanup = fn(); } } });
+  try {
+    const dive = Theme({ groupName: ' World Famous Dive Bars pubs ', children: 'workspace' });
+    assert.equal(dive.props['data-cellar-theme'], 'dive-bars');
+    assert.equal(attrs.get('data-cellar-theme'), 'dive-bars', 'body portals must use the active brand');
+    cleanup();
+    assert.equal(attrs.has('data-cellar-theme'), false, 'brand must not leak after unmount');
+    const amber = Theme({ groupName: 'Existing pub group', children: 'workspace' });
+    assert.equal(amber.props['data-cellar-theme'], 'amber');
+    assert.equal(attrs.get('data-cellar-theme'), 'amber');
+    cleanup();
+    const unrelated = Theme({ groupName: 'World Famous Dive Bars pubs customer', children: 'workspace' });
+    assert.equal(unrelated.props['data-cellar-theme'], 'amber', 'only the exact normalized organisation name is branded');
+    cleanup();
+  } finally { global.document = previousDocument; }
+});
+
+test('actual Dive Bars CSS tokens meet text and control contrast thresholds without overriding amber root', () => {
+  const css = fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8');
+  const block = css.match(/\[data-cellar-theme="dive-bars"\]\s*\{([^}]+)\}/)[1];
+  const tokens = Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6});/g)].map(match => [match[1], match[2]]));
+  function luminance(hex) {
+    const channels = hex.slice(1).match(/../g).map(c => parseInt(c, 16) / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+    return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+  }
+  function contrast(fg, bg) { const a = luminance(fg), b = luminance(bg); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); }
+  for (const [fg, bg] of [
+    ['--foreground', '--background'], ['--card-foreground', '--card'],
+    ['--muted-foreground', '--muted'], ['--popover-foreground', '--popover'],
+    ['--primary', '--card'], ['--brand-action-foreground', '--brand-amber'],
+    ['--brand-action-foreground', '--brand-amber-hover'], ['--sidebar-foreground', '--sidebar'],
+    ['--sidebar-accent-foreground', '--sidebar-accent'], ['--accent-foreground', '--accent'],
+  ]) assert.ok(contrast(tokens[fg], tokens[bg]) >= 4.5, `${fg} / ${bg} needs 4.5:1`);
+  assert.ok(contrast(tokens['--input'], tokens['--card']) >= 3);
+  assert.ok(contrast('#fca5a5', tokens['--sidebar']) >= 4.5);
+  assert.equal((css.match(/:root\s*\{/g) ?? []).length, 1);
+  const rootBlock = css.match(/:root\s*\{([^}]+)\}/)[1];
+  assert.match(rootBlock, /--brand-amber: #e88916;/, 'existing organisation amber must remain unchanged');
+  const button = fs.readFileSync(path.join(root, 'src/components/ui/button.tsx'), 'utf8');
+  assert.ok(button.includes('var(--brand-action-foreground,var(--foreground))'), 'red buttons need white text, amber buttons keep existing foreground fallback');
+});
+
+test('workspace shell mounts the theme boundary with the authenticated snapshot organisation name', () => {
+  const Boundary = Symbol('OrganisationTheme');
+  const Shell = component('CellarBookShell', {
+    '@/components/cellar-book/OrganisationTheme': { __esModule: true, default: Boundary },
+  });
+  for (const groupName of ['World Famous Dive Bars pubs', 'Existing pub group']) {
+    const tree = Shell({ snapshot: { groupName }, children: 'stock book' });
+    assert.equal(tree.type, Boundary);
+    assert.equal(tree.props.groupName, groupName);
+  }
+});
