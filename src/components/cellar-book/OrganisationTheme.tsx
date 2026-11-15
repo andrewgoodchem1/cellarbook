@@ -4,7 +4,8 @@ import { useEffect } from "react";
 
 /** Name-scoped branding only; never changes organisation membership or records. */
 export function organisationTheme(groupName: string): "dive-bars" | "amber" {
-  return groupName.trim().toLowerCase() === "world famous dive bars pubs" ? "dive-bars" : "amber";
+  const name = groupName.trim().toLowerCase();
+  return ["world famous dive bars", "world famous dive bars pubs"].includes(name) ? "dive-bars" : "amber";
 }
 
 export default function OrganisationTheme({ groupName, children }: { groupName: string; children: React.ReactNode }) {

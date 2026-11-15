@@ -361,11 +361,14 @@ test('Dive Bars theme applies immediately, reaches portals and cleans up for the
   } };
   const Theme = component('OrganisationTheme', { react: { useEffect: fn => { cleanup = fn(); } } });
   try {
-    const dive = Theme({ groupName: ' World Famous Dive Bars pubs ', children: 'workspace' });
+    const dive = Theme({ groupName: ' World Famous Dive Bars ', children: 'workspace' });
     assert.equal(dive.props['data-cellar-theme'], 'dive-bars');
     assert.equal(attrs.get('data-cellar-theme'), 'dive-bars', 'body portals must use the active brand');
     cleanup();
     assert.equal(attrs.has('data-cellar-theme'), false, 'brand must not leak after unmount');
+    const longer = Theme({ groupName: 'WORLD FAMOUS DIVE BARS PUBS', children: 'workspace' });
+    assert.equal(longer.props['data-cellar-theme'], 'dive-bars');
+    cleanup();
     const amber = Theme({ groupName: 'Existing pub group', children: 'workspace' });
     assert.equal(amber.props['data-cellar-theme'], 'amber');
     assert.equal(attrs.get('data-cellar-theme'), 'amber');
@@ -406,7 +409,7 @@ test('workspace shell mounts the theme boundary with the authenticated snapshot 
   const Shell = component('CellarBookShell', {
     '@/components/cellar-book/OrganisationTheme': { __esModule: true, default: Boundary },
   });
-  for (const groupName of ['World Famous Dive Bars pubs', 'Existing pub group']) {
+  for (const groupName of ['World Famous Dive Bars', 'World Famous Dive Bars pubs', 'Existing pub group']) {
     const tree = Shell({ snapshot: { groupName }, children: 'stock book' });
     assert.equal(tree.type, Boundary);
     assert.equal(tree.props.groupName, groupName);

@@ -98,3 +98,7 @@ palette with black navigation, white cards and readable red accents. Other
 organisations remain amber. Dialog/menu portals inherit the organisation palette,
 and leaving/switching organisations removes it. This is branding only: no saved
 records, permissions, memberships or index definitions change.
+
+The Dive Bars palette matches both World Famous Dive Bars (the actual saved
+organisation name confirmed in the customer screenshot) and World Famous Dive
+Bars pubs. Other names still use amber; no organisation rename is needed.
