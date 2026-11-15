@@ -1,3 +1,4 @@
+import { globalAdminCandidates } from "@/lib/cellar-global-access";
 import { canManageCustomerOrganisations } from "@/lib/cellar-owner";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
@@ -18,6 +19,7 @@ export default async function OrganisationsPage({ searchParams }: { searchParams
   const canManage = canManageCustomerOrganisations(currentUser);
   return <OrganisationsView
     organisations={memberships.map(({ groupId, groupName, role }) => ({ id: groupId, name: groupName, role }))}
+    globalAdmins={canManage ? await globalAdminCandidates() : null}
     activeId={active?.groupId ?? null}
     canCreate={!memberships.length || canManage}
     ownerNeedsVerification={isOwner && !currentUser.emailVerified && !canManage}

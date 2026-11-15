@@ -213,6 +213,7 @@ export interface UploadReviewDraft {
 }
 
 export interface TeamMember {
+  allOrganisations?: boolean;
   id: string;
   name: string;
   email: string;

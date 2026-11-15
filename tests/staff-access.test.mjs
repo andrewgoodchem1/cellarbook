@@ -52,6 +52,7 @@ async function fixture() {
   `);
   // Apply the same additive migration used by the previous live approval version.
   await pg.exec(fs.readFileSync(path.join(root, 'migrations/0002_admin_join_requests.sql'), 'utf8'));
+  await pg.exec(fs.readFileSync(path.join(root, 'migrations/0003_global_admin_access.sql'), 'utf8'));
   const workspace = load('@/lib/cellar-workspace');
   const actions = load('@/app/cellar-actions');
   const accounts = ['admin', 'staff', 'otherAdmin', 'wrongEmail'].map(id => ({ id, name: id, email: `${id}@example.test`, emailVerified: false }));
@@ -1023,3 +1024,194 @@ test('dashboard clock ticks, refreshes on focus/visibility and cleans up', t => 
     global.document = previousDocument;
   }
 });
+
+test('only configured owner can grant existing admins global access; directory is explicit and audited', () => withFixture(f => withOwner('admin', async () => {
+  f.as('otherAdmin');
+  await assert.rejects(f.actions.setGlobalAdminAccess('otherAdmin', true), /Only the configured platform owner/);
+  f.as('staff');
+  await assert.rejects(f.actions.setGlobalAdminAccess('staff', true), /Only the configured platform owner/);
+  f.as('admin');
+  await assert.rejects(f.actions.setGlobalAdminAccess('staff', true), /existing Group Admin/);
+  await assert.rejects(f.actions.setGlobalAdminAccess('unknown', true), /no longer exists/);
+  await assert.rejects(f.actions.setGlobalAdminAccess('otherAdmin', 'true'), /valid Group Admin/);
+  assert.equal((await f.workspace.getCellarMemberships('otherAdmin')).length, 1);
+  const before = await f.db.select().from(f.schema.cellarMembership);
+  const candidates = await f.actions.setGlobalAdminAccess('otherAdmin', true);
+  assert.equal(candidates.find(account => account.id === 'otherAdmin').enabled, true);
+  assert.equal(candidates.some(account => account.id === 'staff'), false);
+  assert.deepEqual(await f.db.select().from(f.schema.cellarMembership), before, 'grant must not rewrite memberships');
+  await f.actions.setGlobalAdminAccess('otherAdmin', true);
+  const grants = await f.db.select().from(f.schema.cellarGlobalAdminGrant);
+  assert.equal(grants.length, 1, 'enable is idempotent');
+  assert.equal(grants[0].grantedBy, 'admin');
+  assert.equal(grants[0].userId, 'otherAdmin');
+  assert.equal(grants[0].revokedAt, null);
+  f.as('otherAdmin');
+  await assert.rejects(f.actions.setGlobalAdminAccess('admin', true), /Only the configured platform owner/);
+  await assert.rejects(f.actions.createCellarGroup('Not allowed'), /configured platform owner/);
+  f.as('admin');
+  const disabled = await f.actions.setGlobalAdminAccess('otherAdmin', false);
+  assert.equal(disabled.find(account => account.id === 'otherAdmin').enabled, false);
+  const [revoked] = await f.db.select().from(f.schema.cellarGlobalAdminGrant);
+  assert.equal(revoked.revokedBy, 'admin');
+  assert.ok(revoked.revokedAt instanceof Date);
+  await f.actions.setGlobalAdminAccess('otherAdmin', true);
+  assert.equal((await f.db.select().from(f.schema.cellarGlobalAdminGrant)).length, 2, 're-enable retains the earlier audit row');
+})));
+
+test('global grant covers future groups, approvals and scoped saves; revocation rejects stale sessions', () => withFixture(f => withOwner('admin', async () => {
+  f.as('admin');
+  await f.actions.setGlobalAdminAccess('otherAdmin', true);
+  const membershipsBefore = await f.db.select().from(f.schema.cellarMembership);
+  f.as('otherAdmin');
+  await f.actions.switchCellarOrganisation('group');
+  const snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.role, 'Group Admin');
+  assert.deepEqual(snapshot.allowedSiteIds, ['pub', 'privatePub']);
+  assert.ok(snapshot.data.users.some(person => person.email === 'otherAdmin@example.test' && person.allOrganisations));
+  snapshot.data.threshold = 7;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  await f.actions.switchCellarOrganisation('other');
+  assert.equal((await f.actions.getCellarSnapshot('other')).groupId, 'other');
+  await assert.rejects(f.actions.updateCellarMember({ id: 'global:otherAdmin:group', role: 'Bar Supervisor', siteIds: ['pub'] }, 'group'), /platform owner/);
+  await assert.rejects(f.actions.removeCellarMember('global:otherAdmin:group', 'group'), /platform owner/);
+  f.as('staff');
+  await f.actions.acceptCellarInvite(f.token);
+  f.as('otherAdmin');
+  const [request] = await f.actions.listCellarJoinRequests('group');
+  await f.actions.reviewCellarJoinRequest('group', request.id, true);
+  assert.equal((await f.workspace.getCellarMembership('staff', 'group')).role, 'Bar Supervisor');
+  f.as('admin');
+  const future = await f.actions.createCellarGroup('Future customer');
+  f.as('otherAdmin');
+  assert.equal((await f.actions.getCellarSnapshot(future.groupId)).role, 'Group Admin');
+  assert.equal((await f.workspace.getCellarMemberships('otherAdmin')).length, 3);
+  const stale = await f.actions.getCellarSnapshot('group');
+  f.as('admin');
+  await f.actions.setGlobalAdminAccess('otherAdmin', false);
+  f.as('otherAdmin');
+  await assert.rejects(f.actions.getCellarSnapshot('group'), /access|belong|joined|Set up your pub group/i);
+  await assert.rejects(f.actions.switchCellarOrganisation('group'), /access|belong|joined|Set up your pub group/i);
+  await assert.rejects(f.actions.saveCellarSnapshot(stale, stale.revision, 'group'), /access|belong|joined|Set up your pub group/i);
+  await assert.rejects(f.actions.startCellarPhotoUpload({ filename: 'x.jpg', contentType: 'image/jpeg', size: 10, siteId: 'pub', documentType: 'Delivery note' }, 'group'), /Join your pub group before uploading/);
+  await assert.rejects(f.actions.listCellarJoinRequests('group'), /Only a Group Admin/);
+  assert.equal((await f.actions.getCellarSnapshot('other')).role, 'Group Admin');
+  assert.equal(await f.workspace.getCellarMembership('otherAdmin', future.groupId), null);
+  assert.deepEqual((await f.db.select().from(f.schema.cellarMembership)).filter(row => row.userId === 'otherAdmin'), membershipsBefore.filter(row => row.userId === 'otherAdmin'));
+})));
+
+test('global grant revocation restores a lower local role and its original pub scope', () => withFixture(f => withOwner('admin', async () => {
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'otherLimited', userId: 'otherAdmin', groupId: 'group', role: 'Bar Supervisor', siteIds: ['pub'] });
+  f.as('admin');
+  await f.actions.setGlobalAdminAccess('otherAdmin', true);
+  f.as('otherAdmin');
+  assert.equal((await f.actions.getCellarSnapshot('group')).role, 'Group Admin');
+  f.as('admin');
+  await assert.rejects(f.actions.updateCellarMember({ id: 'otherLimited', role: 'Site Manager', siteIds: ['pub'] }, 'group'), /platform owner/);
+  await assert.rejects(f.actions.removeCellarMember('otherLimited', 'group'), /platform owner/);
+  await f.actions.setGlobalAdminAccess('otherAdmin', false);
+  f.as('otherAdmin');
+  const after = await f.actions.getCellarSnapshot('group');
+  assert.equal(after.role, 'Bar Supervisor');
+  assert.deepEqual(after.allowedSiteIds, ['pub']);
+  assert.equal(after.data.users.some(person => person.allOrganisations), false);
+})));
+
+test('global access panel confirms scope, calls authenticated action and keeps failed changes unchecked', async () => {
+  let states = [];
+  let index = 0;
+  let calls = [];
+  let confirmed = false;
+  const previousWindow = global.window;
+  global.window = { confirm: message => { assert.match(message, /existing and future organisations/); return confirmed; } };
+  const initialAdmins = [{ id: 'account', name: 'Alex', email: 'alex@example.test', enabled: false }];
+  const Panel = component('GlobalAdminAccessPanel', {
+    react: { useState: initial => { const n = index++; if (!(n in states)) states[n] = initial; return [states[n], value => { states[n] = value; }]; } },
+    '@/app/cellar-actions': { setGlobalAdminAccess: async (...args) => { calls.push(args); return [{ ...initialAdmins[0], enabled: true }]; } },
+  });
+  const render = () => { index = 0; return Panel({ initialAdmins }); };
+  try {
+    let toggle = nodes(render()).find(node => node.props?.id === 'global-access-account');
+    await toggle.props.onCheckedChange(true);
+    assert.equal(calls.length, 0);
+    assert.equal(nodes(render()).find(node => node.props?.id === 'global-access-account').props.checked, false);
+    confirmed = true;
+    await toggle.props.onCheckedChange(true);
+    assert.deepEqual(calls, [['account', true]]);
+    assert.equal(nodes(render()).find(node => node.props?.id === 'global-access-account').props.checked, true);
+    assert.ok(nodes(render()).some(node => node.props?.role === 'status'));
+  } finally { global.window = previousWindow; }
+});
+
+test('only owner organisations page loads or exposes the cross-organisation admin directory', async () => {
+  const source = fs.readFileSync(path.join(root, 'src/app/organisations/page.tsx'), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  let owner = false;
+  let directoryReads = 0;
+  const mocks = {
+    '@/lib/cellar-owner': { canManageCustomerOrganisations: () => owner },
+    '@/lib/cellar-global-access': { globalAdminCandidates: async () => { directoryReads++; return [{ id: 'secret-admin', name: 'Admin', email: 'admin@example.test', enabled: false }]; } },
+    '@/lib/auth': { getUser: async () => ({ id: 'member', email: 'member@example.test', emailVerified: true }) },
+    '@/lib/cellar-workspace': { getCellarMemberships: async () => [], getCellarMembership: async () => null },
+    '@/components/cellar-book/OrganisationsView': { __esModule: true, default: 'OrganisationsView' },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'next/navigation': { redirect: () => { throw Error('redirect'); } },
+  };
+  const mod = { exports: {} };
+  new Function('require', 'module', 'exports', compiled)(id => mocks[id], mod, mod.exports);
+  const regular = await mod.exports.default({ searchParams: Promise.resolve({}) });
+  assert.equal(regular.props.globalAdmins, null);
+  assert.equal(directoryReads, 0, 'ordinary and globally granted admins must not query the cross-customer account directory');
+  owner = true;
+  const ownerPage = await mod.exports.default({ searchParams: Promise.resolve({}) });
+  assert.equal(ownerPage.props.globalAdmins[0].id, 'secret-admin');
+  assert.equal(directoryReads, 1);
+});
+
+test('failed global access change never displays an enabled switch or success notice', async () => {
+  let states = [];
+  let index = 0;
+  const previousWindow = global.window;
+  global.window = { confirm: () => true };
+  const initialAdmins = [{ id: 'account', name: 'Alex', email: 'alex@example.test', enabled: false }];
+  const Panel = component('GlobalAdminAccessPanel', {
+    react: { useState: initial => { const n = index++; if (!(n in states)) states[n] = initial; return [states[n], value => { states[n] = value; }]; } },
+    '@/app/cellar-actions': { setGlobalAdminAccess: async () => { throw Error('Only the configured platform owner'); } },
+  });
+  const render = () => { index = 0; return Panel({ initialAdmins }); };
+  try {
+    await nodes(render()).find(node => node.props?.id === 'global-access-account').props.onCheckedChange(true);
+    const tree = render();
+    assert.equal(nodes(tree).find(node => node.props?.id === 'global-access-account').props.checked, false);
+    assert.ok(nodes(tree).some(node => node.props?.role === 'alert'));
+    assert.equal(nodes(tree).some(node => node.props?.role === 'status'), false);
+  } finally { global.window = previousWindow; }
+});
+
+test('global admins can copy catalogues without local membership and lose that power on revocation', () => withFixture(f => withOwner('admin', async () => {
+  await catalogueFixture(f);
+  f.as('otherAdmin');
+  assert.match((await f.actions.copyCellarCatalogue('group', 'other')).error, /Group Admin in both/);
+  f.as('admin');
+  await f.actions.setGlobalAdminAccess('otherAdmin', true);
+  f.as('otherAdmin');
+  assert.deepEqual(await f.actions.copyCellarCatalogue('group', 'other'), { suppliers: 1, products: 1, skipped: 1 });
+  const copied = (await f.actions.getCellarSnapshot('other')).data.products;
+  assert.equal(copied.length, 1);
+  assert.equal(copied[0].cost, 125.75);
+  f.as('admin');
+  await f.actions.setGlobalAdminAccess('otherAdmin', false);
+  f.as('otherAdmin');
+  assert.match((await f.actions.copyCellarCatalogue('group', 'other')).error, /Group Admin in both/);
+})));
+
+test('missing grant schema fails closed and migration never enables users automatically', () => withFixture(async f => {
+  assert.equal((await f.db.select().from(f.schema.cellarGlobalAdminGrant)).length, 0);
+  assert.equal(await f.workspace.getCellarMembership('otherAdmin', 'group'), null);
+  await f.pg.exec('DROP TABLE cellar_global_admin_grant');
+  await assert.rejects(f.workspace.getCellarMembership('otherAdmin', 'group'));
+  await f.pg.exec(fs.readFileSync(path.join(root, 'migrations/0003_global_admin_access.sql'), 'utf8'));
+  await f.pg.exec(fs.readFileSync(path.join(root, 'migrations/0003_global_admin_access.sql'), 'utf8'));
+  assert.equal((await f.db.select().from(f.schema.cellarGlobalAdminGrant)).length, 0);
+  assert.equal(await f.workspace.getCellarMembership('otherAdmin', 'group'), null);
+}));

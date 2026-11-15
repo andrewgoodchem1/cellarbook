@@ -1,11 +1,12 @@
 "use server";
 
+import { globalAdminCandidates, hasGlobalAdminAccess } from "@/lib/cellar-global-access";
 import { canManageCustomerOrganisations } from "@/lib/cellar-owner";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
-import { cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
+import { cellarGlobalAdminGrant, cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
 import {
   can,
   normaliseRolePermissionOverrides,
@@ -322,11 +323,13 @@ export async function copyCellarCatalogue(sourceId: string, destinationId: strin
   if (!sourceId?.trim() || !destinationId?.trim() || sourceId === destinationId) return { error: "Choose two different organisations." };
   return db.transaction(async (tx) => {
     // Stable lock order also protects against two simultaneous reverse copies.
+    const grants = await tx.select().from(cellarGlobalAdminGrant)
+      .where(and(eq(cellarGlobalAdminGrant.userId, currentUser.id), isNull(cellarGlobalAdminGrant.revokedAt))).for("update");
     const groups = [sourceId, destinationId].sort();
     for (const groupId of groups) {
       const members = await tx.select().from(cellarMembership)
         .where(and(eq(cellarMembership.userId, currentUser.id), eq(cellarMembership.groupId, groupId))).for("update");
-      if (!members.some((member) => member.role === "Group Admin")) return { error: "You must be a Group Admin in both organisations." };
+      if (!grants.length && !members.some((member) => member.role === "Group Admin")) return { error: "You must be a Group Admin in both organisations." };
     }
     const saved = new Map<string, { payload: Record<string, unknown>; revision: number }>();
     for (const groupId of groups) {
@@ -578,8 +581,10 @@ export async function reviewCellarJoinRequest(groupId: string, requestId: string
   if (!groupId || !requestId || typeof approve !== "boolean") fail("Choose a valid join request.");
   await db.transaction(async (tx) => {
     // Recheck/lock admin membership inside the transaction, not just in the UI.
+    const grants = await tx.select().from(cellarGlobalAdminGrant)
+      .where(and(eq(cellarGlobalAdminGrant.userId, currentUser.id), isNull(cellarGlobalAdminGrant.revokedAt))).for("update");
     const admins = await tx.select().from(cellarMembership).where(and(eq(cellarMembership.userId, currentUser.id), eq(cellarMembership.groupId, groupId))).for("update");
-    if (!admins.some((member) => member.role === "Group Admin")) fail("Only a Group Admin can approve join requests.");
+    if (!grants.length && !admins.some((member) => member.role === "Group Admin")) fail("Only a Group Admin can approve join requests.");
     const requests = await tx.select().from(cellarJoinRequest).where(eq(cellarJoinRequest.id, requestId)).limit(1).for("update");
     const request = requests[0];
     if (!request) fail("This join request is no longer available.");
@@ -612,6 +617,9 @@ export async function updateCellarMember(input: { id: string; role: Role; siteId
   const currentUser = await requireUser();
   const member = await getCellarMembership(currentUser.id, groupId);
   if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can change staff access.");
+  const targetAccount = await db.select({ userId: cellarMembership.userId }).from(cellarMembership)
+    .where(and(eq(cellarMembership.id, input.id), eq(cellarMembership.groupId, groupId))).limit(1);
+  if (input.id.startsWith("global:") || (targetAccount[0] && await hasGlobalAdminAccess(targetAccount[0].userId))) fail("All-organisation access is managed by the platform owner on Customer organisations.");
   if (input.id === member.id) fail("You can’t change your own access here.");
   if (!roles.includes(input.role)) fail("Choose a valid staff role.");
   const snapshot = await readCellarSnapshot(member, currentUser.id);
@@ -643,6 +651,7 @@ export async function removeCellarMember(id: string, groupId: string) {
   }
   const target = await db.select({ userId: cellarMembership.userId, role: cellarMembership.role })
     .from(cellarMembership).where(and(eq(cellarMembership.id, id), eq(cellarMembership.groupId, member.groupId))).limit(1);
+  if (id.startsWith("global:") || (target[0] && await hasGlobalAdminAccess(target[0].userId))) fail("All-organisation access is managed by the platform owner on Customer organisations.");
   if (!target.length || target[0].userId === currentUser.id) fail("Choose another staff account to remove.");
   if (target[0].role === "Group Admin") {
     const admins = await db.select({ id: cellarMembership.id }).from(cellarMembership)
@@ -664,4 +673,28 @@ export async function startCellarPhotoUpload(input: { filename: string; contentT
   const snapshot = await readCellarSnapshot(member, currentUser.id);
   if (!snapshot.allowedSiteIds.includes(input.siteId) || !canUpload(member.role, input.documentType, snapshot.rolePermissionOverrides)) fail("Your role can’t upload paperwork for this pub.");
   return createUploadUrl({ filename: input.filename.slice(0, 120), contentType: input.contentType, size: input.size });
+}
+
+export async function setGlobalAdminAccess(targetUserId: string, enabled: boolean) {
+  const currentUser = await requireUser();
+  if (!canManageCustomerOrganisations(currentUser)) fail("Only the configured platform owner can manage all-organisation access.");
+  if (typeof targetUserId !== "string" || !targetUserId.trim() || typeof enabled !== "boolean") fail("Choose a valid Group Admin and access setting.");
+  await db.transaction(async (tx) => {
+    // Serialize toggles for this account. A new grant is a separate audit row.
+    const accounts = await tx.select({ id: user.id }).from(user).where(eq(user.id, targetUserId)).for("update");
+    if (!accounts.length) fail("That staff account no longer exists.");
+    const grants = await tx.select().from(cellarGlobalAdminGrant)
+      .where(and(eq(cellarGlobalAdminGrant.userId, targetUserId), isNull(cellarGlobalAdminGrant.revokedAt))).for("update");
+    if (enabled) {
+      if (grants.length) return;
+      const admins = await tx.select({ id: cellarMembership.id }).from(cellarMembership)
+        .where(and(eq(cellarMembership.userId, targetUserId), eq(cellarMembership.role, "Group Admin"))).for("update");
+      if (!admins.length) fail("Choose an existing Group Admin. Invitations and other staff roles cannot receive this grant.");
+      await tx.insert(cellarGlobalAdminGrant).values({ id: randomUUID(), userId: targetUserId, grantedBy: currentUser.id });
+    } else {
+      await tx.update(cellarGlobalAdminGrant).set({ revokedAt: new Date(), revokedBy: currentUser.id })
+        .where(and(eq(cellarGlobalAdminGrant.userId, targetUserId), isNull(cellarGlobalAdminGrant.revokedAt)));
+    }
+  });
+  return globalAdminCandidates();
 }

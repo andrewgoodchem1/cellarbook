@@ -4,7 +4,8 @@ import { cookies } from "next/headers";
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
-import { cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
+import { hasGlobalAdminAccess } from "@/lib/cellar-global-access";
+import { cellarGlobalAdminGrant, cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
 import {
   can,
   createEmptyState,
@@ -113,8 +114,16 @@ export async function getCellarMemberships(userId: string): Promise<CellarMember
     .innerJoin(cellarGroup, eq(cellarMembership.groupId, cellarGroup.id))
     .where(eq(cellarMembership.userId, userId))
     .orderBy(asc(cellarMembership.createdAt), asc(cellarMembership.id));
-  return rows.filter((row) => roles.includes(row.role as Role))
+  const memberships = rows.filter((row) => roles.includes(row.role as Role))
     .map((row) => ({ ...row, role: row.role as Role, siteIds: row.siteIds ?? [] }));
+  if (!await hasGlobalAdminAccess(userId)) return memberships;
+  // Derive access, never fan out permanent memberships. Future organisations
+  // appear automatically; revocation restores the original scoped memberships.
+  const groups = await db.select().from(cellarGroup).orderBy(asc(cellarGroup.createdAt), asc(cellarGroup.id));
+  return groups.map((group) => ({
+    id: memberships.find((member) => member.groupId === group.id)?.id ?? `global:${userId}:${group.id}`,
+    groupId: group.id, userId, role: "Group Admin", siteIds: [], groupName: group.name,
+  }));
 }
 
 export async function getCellarMembership(userId: string, groupId?: string): Promise<CellarMembershipRecord | null> {
@@ -141,6 +150,7 @@ export async function getGroupRoster(groupId: string): Promise<TeamMember[]> {
   const members = await db
     .select({
       id: cellarMembership.id,
+      userId: cellarMembership.userId,
       name: user.name,
       email: user.email,
       role: cellarMembership.role,
@@ -149,6 +159,12 @@ export async function getGroupRoster(groupId: string): Promise<TeamMember[]> {
     .from(cellarMembership)
     .innerJoin(user, eq(cellarMembership.userId, user.id))
     .where(eq(cellarMembership.groupId, groupId));
+
+  const globalAdmins = await db.select({ userId: user.id, name: user.name, email: user.email })
+    .from(cellarGlobalAdminGrant).innerJoin(user, eq(cellarGlobalAdminGrant.userId, user.id))
+    .where(isNull(cellarGlobalAdminGrant.revokedAt));
+  const globalIds = new Set(globalAdmins.map((admin) => admin.userId));
+  const globalMemberIds = new Set(members.filter((member) => globalIds.has(member.userId)).map((member) => member.id));
 
   const invitations = await db
     .select({ id: cellarInvite.id, name: cellarInvite.name, email: cellarInvite.email, role: cellarInvite.role, sites: cellarInvite.siteIds })
@@ -160,10 +176,15 @@ export async function getGroupRoster(groupId: string): Promise<TeamMember[]> {
       id: member.id,
       name: member.name,
       email: member.email,
-      role: member.role as Role,
+      role: (globalMemberIds.has(member.id) ? "Group Admin" : member.role) as Role,
       sites: member.sites ?? [],
-      lastActive: "Staff account",
+      allOrganisations: globalMemberIds.has(member.id),
+      lastActive: globalMemberIds.has(member.id) ? "All organisations · owner-managed" : "Staff account",
       status: "Active" as const,
+    })),
+    ...globalAdmins.filter((admin) => !members.some((member) => member.userId === admin.userId)).map((admin) => ({
+      id: `global:${admin.userId}:${groupId}`, name: admin.name, email: admin.email,
+      role: "Group Admin" as const, sites: [], allOrganisations: true, lastActive: "All organisations · owner-managed", status: "Active" as const,
     })),
     ...invitations.map((invite) => ({
       id: invite.id,
