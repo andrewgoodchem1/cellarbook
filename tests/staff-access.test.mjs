@@ -415,3 +415,79 @@ test('workspace shell mounts the theme boundary with the authenticated snapshot 
     assert.equal(tree.props.groupName, groupName);
   }
 });
+
+async function catalogueFixture(f) {
+  const source = f.workspace.emptyCellarPayload();
+  source.data.sites = [{ id: 'pub', name: 'Good Chem pub' }];
+  source.data.suppliers = [{ id: 'supplier', name: 'Test supplier', categories: ['Draught'], sites: ['pub'], accountNumber: 'PRIVATE-ACCOUNT', spend: 1500, lastDelivery: '2026-11-15', alert: 'Source only' }];
+  source.data.products = [
+    { id: 'beer', name: 'Beer', category: 'Draught', draughtType: 'Draught beer', pack: '50L', unit: 'keg', cost: 125.75, par: 3, parBySite: { pub: 4 }, stock: { pub: 5 }, opening: { pub: 2 }, supplierId: 'supplier', containerMl: 50000 },
+    { id: 'recipe-product', name: 'House mix', recipeId: 'recipe', category: 'Cocktail mixes', pack: 'ml', unit: 'ml', cost: 2, par: 0, stock: {}, opening: {}, supplierId: 'supplier' },
+  ];
+  source.data.documents = [{ id: 'old-document', siteId: 'pub' }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload: source }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  const destination = f.workspace.emptyCellarPayload();
+  destination.data.sites = [{ id: 'dive-pub', name: 'Dive pub' }];
+  destination.operations = { ...destination.operations, wastage: [{ id: 'keep-destination-record' }] };
+  await f.db.insert(f.schema.cellarWorkspace).values({ groupId: 'other', payload: destination, revision: 5 });
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'adminOther', groupId: 'other', userId: 'admin', role: 'Group Admin', siteIds: ['dive-pub'] });
+}
+
+test('catalogue copy preserves cost/pack details with new IDs, zero balances and no source history', () => withFixture(async f => {
+  await catalogueFixture(f); f.as('admin');
+  const beforeSource = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  const [beforeTarget] = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'other'));
+  const result = await f.actions.copyCellarCatalogue('group', 'other');
+  assert.deepEqual(result, { suppliers: 1, products: 1, skipped: 1 });
+  const [target] = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'other'));
+  assert.equal(target.revision, 6);
+  const [supplier] = target.payload.data.suppliers;
+  const [product] = target.payload.data.products;
+  assert.notEqual(supplier.id, 'supplier'); assert.notEqual(product.id, 'beer');
+  assert.equal(product.supplierId, supplier.id);
+  assert.equal(product.cost, 125.75); assert.equal(product.pack, '50L'); assert.equal(product.containerMl, 50000);
+  assert.deepEqual(product.stock, {}); assert.deepEqual(product.opening, {}); assert.equal(product.par, 0);
+  assert.equal(product.parBySite, undefined); assert.equal(product.recipeId, undefined);
+  assert.equal(supplier.accountNumber, ''); assert.equal(supplier.spend, 0); assert.deepEqual(supplier.sites, []);
+  assert.equal(supplier.alert, undefined);
+  assert.deepEqual(target.payload.data.documents, []);
+  assert.deepEqual(target.payload.operations, beforeTarget.payload.operations);
+  assert.deepEqual(target.payload.data.sites, beforeTarget.payload.data.sites);
+  assert.deepEqual(await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')), beforeSource);
+  assert.match((await f.actions.copyCellarCatalogue('group', 'other')).error, /not empty/);
+  assert.deepEqual(await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'other')), [target]);
+}));
+
+test('copy requires admin membership in both explicit organisations and rejects self-copy', () => withFixture(async f => {
+  await catalogueFixture(f);
+  for (const actor of ['staff', 'otherAdmin']) {
+    f.as(actor);
+    assert.match((await f.actions.copyCellarCatalogue('group', 'other')).error, /Group Admin in both/);
+  }
+  f.as('admin');
+  assert.match((await f.actions.copyCellarCatalogue('group', 'group')).error, /different/);
+  assert.match((await f.actions.copyCellarCatalogue('', 'other')).error, /different/);
+  const [destination] = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'other'));
+  assert.deepEqual(destination.payload.data.products, []);
+}));
+
+test('catalogue UI confirms exact source/destination and does not copy when confirmation is cancelled', async () => {
+  let calls = 0; let confirmation; let confirmed = false;
+  const previousWindow = global.window;
+  global.window = { confirm: message => { confirmation = message; return confirmed; } };
+  function render() {
+    let index = 0;
+    const View = component('OrganisationsView', {
+      react: { useState: initial => { const n = index++; return [n === 3 ? 'group' : n === 4 ? 'other' : initial, () => {}]; } },
+      '@/app/cellar-actions': { copyCellarCatalogue: async (source, destination) => { assert.equal(source, 'group'); assert.equal(destination, 'other'); calls++; return { suppliers: 1, products: 2, skipped: 0 }; } },
+    });
+    return View({ organisations: [{ id: 'group', name: 'Good Chem', role: 'Group Admin' }, { id: 'other', name: 'World Famous Dive Bars', role: 'Group Admin' }], canCreate: false, activeId: 'other', initialName: '', ownerNeedsVerification: false, memberId: 'admin', memberEmail: 'admin@example.test' });
+  }
+  try {
+    await nodes(render()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+    assert.equal(calls, 0); assert.match(confirmation, /from Good Chem to World Famous Dive Bars/);
+    confirmed = true;
+    await nodes(render()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+    assert.equal(calls, 1);
+  } finally { global.window = previousWindow; }
+});

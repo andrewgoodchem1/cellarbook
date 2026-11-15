@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Building2 } from "lucide-react";
-import { createCellarGroup, switchCellarOrganisation } from "@/app/cellar-actions";
+import { copyCellarCatalogue, createCellarGroup, switchCellarOrganisation } from "@/app/cellar-actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,6 +25,9 @@ export default function OrganisationsView({ organisations, activeId, canCreate, 
   const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [sourceId, setSourceId] = useState("");
+  const [destinationId, setDestinationId] = useState("");
+  const [copyNotice, setCopyNotice] = useState("");
   const [verificationNotice, setVerificationNotice] = useState("");
 
   const openOrganisation = async (id: string, destination: "/" | "/sites" | "/inbox" = "/") => {
@@ -63,6 +66,28 @@ export default function OrganisationsView({ organisations, activeId, canCreate, 
       {!organisations.length && <p className="text-sm text-muted-foreground">You haven’t joined an organisation yet. Create your first one or use an invitation from its admin.</p>}
       {organisations.map((organisation) => <Card key={organisation.id} className="py-4"><CardContent className="flex flex-col items-start justify-between gap-4 px-4 sm:flex-row sm:items-center"><div className="flex min-w-0 items-center gap-3"><Building2 className="shrink-0 text-primary" size={20} /><div className="min-w-0"><h2 className="break-words font-heading text-xl">{organisation.name}</h2><p className="text-xs text-muted-foreground">{organisation.role}{organisation.id === activeId ? " · Current organisation" : ""}</p></div></div><div className="flex shrink-0 flex-wrap gap-2"><Button disabled={busy} variant={organisation.id === activeId ? "outline" : "default"} onClick={() => openOrganisation(organisation.id)}>Open</Button><Button disabled={busy} variant="outline" onClick={() => openOrganisation(organisation.id, "/sites")}>Pubs</Button><Button disabled={busy} variant="outline" onClick={() => openOrganisation(organisation.id, "/inbox")}>Documents</Button></div></CardContent></Card>)}
     </section>
+    {organisations.filter((item) => item.role === "Group Admin").length >= 2 && <Card>
+      <CardHeader><CardTitle className="font-heading text-2xl">Copy suppliers & cost prices</CardTitle><CardDescription>One-time copy into an empty catalogue. Copies supplier names/categories and products with current cost prices, pack sizes and archive status. No stock, par levels, paperwork, staff, recipes, supplier account numbers or history. Assign the copied suppliers to the destination pubs afterwards.</CardDescription></CardHeader>
+      <CardContent><form className="space-y-4" onSubmit={async (event) => {
+        event.preventDefault();
+        const source = organisations.find((item) => item.id === sourceId);
+        const destination = organisations.find((item) => item.id === destinationId);
+        if (!source || !destination || sourceId === destinationId) { setError("Choose two different organisations."); return; }
+        if (!window.confirm(`Copy suppliers and product cost prices from ${source.name} to ${destination.name}? Existing destination catalogues are never overwritten. Stock, history and staff are not copied.`)) return;
+        setBusy(true); setError(""); setCopyNotice("");
+        try {
+          const result = await copyCellarCatalogue(sourceId, destinationId);
+          if ("error" in result) { setError(result.error ?? "Couldn’t copy the catalogue."); return; }
+          setCopyNotice(`Copied ${result.suppliers} suppliers and ${result.products} products. ${result.skipped} recipe-linked or unmatched products skipped. Open the destination, then assign suppliers to its pubs. The source is unchanged.`);
+        } catch { setError("Couldn’t confirm the catalogue copy. Reopen the destination to check before retrying; existing catalogues cannot be overwritten."); }
+        finally { setBusy(false); }
+      }}>
+        <div className="space-y-2"><Label htmlFor="catalogue-source">Copy from</Label><select id="catalogue-source" className="w-full rounded-md border border-input bg-background p-2 text-sm" value={sourceId} onChange={(event) => setSourceId(event.target.value)} required><option value="">Choose source organisation</option>{organisations.filter((item) => item.role === "Group Admin").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+        <div className="space-y-2"><Label htmlFor="catalogue-destination">Copy to</Label><select id="catalogue-destination" className="w-full rounded-md border border-input bg-background p-2 text-sm" value={destinationId} onChange={(event) => setDestinationId(event.target.value)} required><option value="">Choose empty destination</option>{organisations.filter((item) => item.role === "Group Admin" && item.id !== sourceId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+        <Button type="submit" disabled={busy || !sourceId || !destinationId || sourceId === destinationId}>{busy ? "Please wait…" : "Copy catalogue"}</Button>
+        {copyNotice && <p role="status" className="text-sm leading-6">{copyNotice}</p>}
+      </form></CardContent>
+    </Card>}
     {ownerNeedsVerification && <div className="space-y-3 rounded-md border border-warning/25 bg-warning/5 p-4 text-sm leading-6">
       <p>To add customer organisations, verify your owner email or ask the deployment administrator to bind your account ID below using CELLARBOOK_OWNER_USER_ID. That configuration enables organisation creation without email delivery; it does not mark your email verified or unlock the separate master overview. Existing organisation access is unchanged.</p>
       <Button variant="outline" disabled={busy} onClick={async () => {

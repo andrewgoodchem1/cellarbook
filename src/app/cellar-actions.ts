@@ -292,6 +292,51 @@ async function assertWorkspaceChanges(
   };
 }
 
+/** One-time catalogue seed only; never merges over an existing catalogue. */
+export async function copyCellarCatalogue(sourceId: string, destinationId: string) {
+  const currentUser = await requireUser();
+  if (!sourceId?.trim() || !destinationId?.trim() || sourceId === destinationId) return { error: "Choose two different organisations." };
+  return db.transaction(async (tx) => {
+    // Stable lock order also protects against two simultaneous reverse copies.
+    const groups = [sourceId, destinationId].sort();
+    for (const groupId of groups) {
+      const members = await tx.select().from(cellarMembership)
+        .where(and(eq(cellarMembership.userId, currentUser.id), eq(cellarMembership.groupId, groupId))).for("update");
+      if (!members.some((member) => member.role === "Group Admin")) return { error: "You must be a Group Admin in both organisations." };
+    }
+    const saved = new Map<string, { payload: Record<string, unknown>; revision: number }>();
+    for (const groupId of groups) {
+      const [row] = await tx.select().from(cellarWorkspace).where(eq(cellarWorkspace.groupId, groupId)).for("update");
+      if (!row) return { error: "Open both organisations first so their workspaces are ready." };
+      saved.set(groupId, row);
+    }
+    const source = normaliseCellarPayload(saved.get(sourceId)!.payload);
+    const targetRow = saved.get(destinationId)!;
+    const target = normaliseCellarPayload(targetRow.payload);
+    if (target.data.suppliers.length || target.data.products.length) return { error: "The destination catalogue is not empty. Nothing was copied or overwritten." };
+    const supplierIds = new Map(source.data.suppliers.map((supplier) => [supplier.id, randomUUID()]));
+    if (!supplierIds.size) return { error: "The source has no suppliers to copy." };
+    // Deliberately whitelist catalogue fields. No source accounts, alerts,
+    // activity, stock, par levels, recipe links or source pub IDs travel across.
+    const suppliers = source.data.suppliers.map((supplier) => ({
+      id: supplierIds.get(supplier.id)!, name: supplier.name, archived: supplier.archived,
+      categories: [...supplier.categories], accountNumber: "", sites: [], spend: 0, lastDelivery: "—",
+    }));
+    const eligible = source.data.products.filter((product) => !product.recipeId && supplierIds.has(product.supplierId));
+    const products = eligible.map((product) => ({
+      id: randomUUID(), name: product.name, flavour: product.flavour, archived: product.archived,
+      category: product.category, draughtType: product.draughtType, pack: product.pack, unit: product.unit,
+      bottlesPerCase: product.bottlesPerCase, containerMl: product.containerMl, postMixWaterParts: product.postMixWaterParts,
+      cost: product.cost, supplierId: supplierIds.get(product.supplierId)!, par: 0, stock: {}, opening: {},
+    }));
+    const payload = { ...targetRow.payload, data: { ...(targetRow.payload.data as Record<string, unknown>), suppliers, products } };
+    if (jsonSize(payload) > 850_000) return { error: "The catalogue is too large to copy in one operation." };
+    await tx.update(cellarWorkspace).set({ payload: payload as unknown as Record<string, unknown>, revision: targetRow.revision + 1, updatedAt: new Date() })
+      .where(eq(cellarWorkspace.groupId, destinationId));
+    return { suppliers: suppliers.length, products: products.length, skipped: source.data.products.length - products.length };
+  });
+}
+
 export async function createCellarGroup(name: string, importedPayload?: unknown) {
   const currentUser = await requireUser();
   if (await hasPendingCellarJoinRequest(currentUser.id) || await hasOpenCellarInvitation(currentUser.email)) fail("Your invitation is waiting for admin approval. Do not create a new pub group.");

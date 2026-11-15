@@ -102,3 +102,14 @@ records, permissions, memberships or index definitions change.
 The Dive Bars palette matches both World Famous Dive Bars (the actual saved
 organisation name confirmed in the customer screenshot) and World Famous Dive
 Bars pubs. Other names still use amber; no organisation rename is needed.
+
+Organisations includes an explicit Copy suppliers & cost prices form for users
+who are Group Admin in both source and destination. A server transaction locks
+both memberships/workspaces, refuses non-empty destination catalogues, assigns
+fresh IDs and copies supplier names/categories/archive status and ordinary product
+pack/container/unit/flavour details/current cost prices. It resets stock/opening
+and par levels to zero, clears supplier account numbers/activity, leaves destination
+pub assignments empty, and skips recipe-linked or unmatched products. Source and
+all destination fields outside suppliers/products/revision stay unchanged. Users
+confirm source/destination names and must assign copied suppliers to destination
+pubs. No live copy occurs on deploy or GET; signed-in confirmation is required.
