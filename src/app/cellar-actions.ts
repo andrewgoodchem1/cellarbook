@@ -19,6 +19,7 @@ import { requireUser } from "@/lib/auth";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
 import { canManageProducts, canUseProductSupplier, productDetails } from "@/lib/cellar-product-access";
+import { validUnlistedItems } from "@/lib/cellar-unlisted-count";
 import { validCountLocations } from "@/lib/cellar-count-locations";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draught-setup";
@@ -227,12 +228,20 @@ async function assertWorkspaceChanges(
     const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
     for (const count of nextCounts) {
       const previous = previousCounts.get(count.id);
+      if (!same(previous, count) && !validUnlistedItems(count, previous, admin, nextData.products)) fail("Unlisted products need valid location quantities and Group Admin supplier/price setup before completing the count.");
+      for (const item of count.unlistedItems ?? []) {
+        if (item.productId && !previous?.unlistedItems?.find((entry) => entry.id === item.id)?.productId) {
+          const product = nextData.products.find((entry) => entry.id === item.productId);
+          if (!nextData.suppliers.some((supplier) => supplier.id === product?.supplierId && !supplier.archived && supplier.sites.includes(count.siteId))) fail("Choose an active supplier assigned to the counted pub.");
+        }
+      }
       if (!same(previous, count) && !validCountLocations(count, previous)) fail("Stocktake locations must have unique names, valid quantities and matching pub totals. Reload before saving from an older tab.");
       if (previous) {
         if (previous.siteId !== count.siteId) fail("An existing stocktake cannot be moved to a different pub.");
         // Keep historical lines valid when a supplier is later removed from a pub.
         const original = new Set([...Object.keys(previous.quantities), ...Object.keys(previous.expected)]);
-        if ([...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !original.has(id))) fail("Start a new stocktake to change its product list.");
+        const resolvedIds = new Set((count.unlistedItems ?? []).filter((item) => item.productId && !previous.unlistedItems?.find((entry) => entry.id === item.id)?.productId).map((item) => item.productId));
+        if ([...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !original.has(id) && !resolvedIds.has(id))) fail("Start a new stocktake to change its product list.");
       } else {
         if (!nextData.sites.some((site) => site.id === count.siteId)) fail("Choose a valid pub for this stocktake.");
         const eligible = new Set(productsForSiteCount(nextData.products, nextData.suppliers, count.siteId).map((product) => product.id));

@@ -570,6 +570,7 @@ test('stocktake UI edits a location, shows combined totals and exports whole ord
     react: { useState: initial => [stateIndex++ === 1 ? choice : initial, () => {}], useMemo: fn => fn() },
     '@/lib/cellar-data': lib,
     '@/lib/cellar-count-locations': locations,
+    '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
     '@/lib/cellar-count-sections': f.load('@/lib/cellar-count-sections'),
     '@/lib/cellar-product-sizes': f.load('@/lib/cellar-product-sizes'),
     '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
@@ -608,4 +609,110 @@ test('stock count PDFs retain location breakdowns and blank location spaces with
   const blank = createStockCountPdf({ ...options, blank: true }).output();
   assert.match(blank, /Cellar: ________/); assert.match(blank, /Bar: ________/);
   assert.deepEqual(count, before);
+}));
+
+test('unlisted stock can be saved by stock takers, requires admin setup, and posts only on completion', () => withFixture(async f => {
+  f.as('admin');
+  const base = await f.actions.getCellarSnapshot('group');
+  base.data.suppliers = [{ id: 'supplier', name: 'Supplier', sites: ['pub'], categories: ['Wine'] }];
+  base.data.products = [];
+  await f.actions.saveCellarSnapshot(base, base.revision, 'group');
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'counter', groupId: 'group', userId: 'staff', role: 'Stock Taker', siteIds: ['pub'] });
+  f.as('staff');
+  let snapshot = await f.actions.getCellarSnapshot('group');
+  const item = { id: 'missing', name: 'Found wine', pack: '750ml bottle', unit: 'bottle', category: 'Wine', quantities: { 'area-0': 2, 'area-1': .5 } };
+  const count = { id: 'found', date: '2026-11-15', siteId: 'pub', status: 'In progress', type: 'Full', takenBy: 'Staff', quantities: {}, expected: {}, locations: f.load('@/lib/cellar-count-locations').freshCountLocations(), unlistedItems: [item] };
+  snapshot.data.counts = [count];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.counts[0].unlistedItems[0].name, 'Found wine');
+  const incomplete = structuredClone(snapshot); incomplete.data.counts[0].status = 'Complete';
+  await assert.rejects(f.actions.saveCellarSnapshot(incomplete, snapshot.revision, 'group'), /Unlisted products/);
+  const product = { id: 'real-wine', name: 'Found wine', pack: '750ml each', unit: 'bottle', category: 'Wine', supplierId: 'supplier', cost: 7, par: 4, stock: { pub: 0 }, opening: { pub: 0 }, containerMl: 750 };
+  const lib = f.load('@/lib/cellar-unlisted-count');
+  const resolved = lib.resolveUnlistedItem(count, item.id, product);
+  assert.equal(resolved.quantities[product.id], 2.5);
+  const forged = structuredClone(snapshot); forged.data.counts = [resolved]; forged.data.products = [product];
+  await assert.rejects(f.actions.saveCellarSnapshot(forged, snapshot.revision, 'group'));
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('group');
+  const invalid = structuredClone(snapshot); invalid.data.products = [product]; invalid.data.counts = [structuredClone(resolved)]; invalid.data.counts[0].quantities[product.id] = 999;
+  await assert.rejects(f.actions.saveCellarSnapshot(invalid, snapshot.revision, 'group'), /Unlisted products|matching pub totals/);
+  const wrongSupplier = structuredClone(snapshot); wrongSupplier.data.products = [{ ...product, supplierId: 'foreign' }]; wrongSupplier.data.counts = [resolved];
+  await assert.rejects(f.actions.saveCellarSnapshot(wrongSupplier, snapshot.revision, 'group'), /supplier assigned/);
+  snapshot.data.products = [product]; snapshot.data.counts = [resolved];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].stock.pub, 0, 'catalogue registration is not a stock posting');
+  assert.equal(lib.pendingCountItems(snapshot.data.counts[0]).length, 0);
+  assert.equal(lib.resolveUnlistedItem(snapshot.data.counts[0], item.id, product), null, 'cannot double attach');
+  snapshot.data.counts[0].status = 'Complete'; snapshot.data.products[0].stock.pub = 2.5;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  assert.equal((await f.actions.getCellarSnapshot('group')).data.products[0].stock.pub, 2.5);
+  f.as('otherAdmin'); assert.equal((await f.actions.getCellarSnapshot('other')).data.counts.length, 0);
+}));
+
+test('unlisted units, legacy areas and invalid entries remain safe', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-unlisted-count');
+  const item = { id: 'missing', name: 'Found', pack: '750ml', category: 'Wine', unit: 'bottle', quantities: { total: 2.5 } };
+  const count = { id: 'count', siteId: 'pub', status: 'In progress', quantities: {}, expected: {}, unlistedItems: [item] };
+  const product = { id: 'real', unit: 'bottle', category: 'Wine', supplierId: 'supplier', cost: 5, stock: {} };
+  assert.equal(lib.validUnlistedItems(count, undefined, false, []), true);
+  for (const qty of [-1, Infinity, NaN]) assert.equal(lib.validUnlistedItems({ ...count, unlistedItems: [{ ...item, quantities: { total: qty } }] }, undefined, true, []), false);
+  assert.equal(lib.validUnlistedItems({ ...count, unlistedItems: [{ ...item, quantities: { foreign: 1 } }] }, undefined, true, []), false);
+  assert.equal(lib.validUnlistedItems({ ...count, unlistedItems: [item, item] }, undefined, true, []), false);
+  assert.equal(lib.resolveUnlistedItem(count, item.id, { ...product, unit: 'case' }), null);
+  assert.equal(lib.resolveUnlistedItem(count, item.id, { ...product, cost: NaN }), null);
+  const converted = f.load('@/lib/cellar-count-locations').addCountLocation(count, 'Bar', 'bar');
+  assert.deepEqual(converted.unlistedItems[0].quantities, { previous: 2.5 });
+  assert.equal(lib.validUnlistedItems(converted, count, true, []), true);
+  const resolved = lib.resolveUnlistedItem(converted, item.id, product);
+  assert.equal(resolved.locations[0].quantities.real, 2.5);
+  assert.equal(resolved.locations[1].quantities.real, 0);
+}));
+
+test('unlisted input UI saves a named item and edits independent location quantities', () => {
+  let state = { name: 'Found wine', pack: '750ml bottle', category: 'Wine', unit: 'bottle' }, updated;
+  const count = { id: 'count', status: 'In progress', locations: [{ id: 'cellar', name: 'Cellar' }, { id: 'bar', name: 'Bar' }], quantities: {}, expected: {} };
+  const View = component('UnlistedCountItems', {
+    react: { useState: () => [state, () => {}] },
+    '@/lib/cellar-data': { stockCategories: ['Wine'] },
+    '@/lib/cellar-unlisted-count': { pendingCountItems: c => (c.unlistedItems ?? []).filter(i => !i.productId), unlistedItemTotal: i => Object.values(i.quantities).reduce((a, b) => a + b, 0) },
+  });
+  const tree = View({ count, onChange: c => { updated = c; } });
+  nodes(tree).find(n => n.props?.children === 'Add unlisted product').props.onClick();
+  assert.equal(updated.unlistedItems[0].name, 'Found wine'); assert.deepEqual(updated.unlistedItems[0].quantities, {});
+  const next = View({ count: updated, onChange: c => { updated = c; } });
+  nodes(next).find(n => n.props?.['aria-label'] === 'Found wine at Bar').props.onChange({ target: { value: '1.5' } });
+  assert.equal(updated.unlistedItems[0].quantities.bar, 1.5);
+  assert.equal(updated.unlistedItems[0].quantities.cellar, undefined);
+});
+
+test('Products flags unlisted items and requires an explicit price before admin registration', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  const unlisted = f.load('@/lib/cellar-unlisted-count');
+  const states = []; let index = 0, resolved;
+  const count = { id: 'count', siteId: 'pub', date: '2026-11-15', status: 'In progress', unlistedItems: [{ id: 'item', name: 'Found wine', pack: '750ml bottle', category: 'Wine', unit: 'bottle', quantities: { cellar: 2 } }] };
+  const View = component('ProductsView', {
+    sonner: { toast: { error: () => {}, success: () => {} } },
+    react: { useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; }, useMemo: fn => fn() },
+    '@/lib/cellar-data': lib,
+    '@/lib/cellar-unlisted-count': unlisted,
+    '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
+    '@/lib/cellar-product-sizes': f.load('@/lib/cellar-product-sizes'),
+    '@/lib/cellar-utils': { formatQuantity: String, money: String, siteName: () => 'Pub', supplierName: () => 'Supplier' },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { counts: [count], products: [], suppliers: [{ id: 'supplier', name: 'Supplier', sites: ['pub'] }], sites: [{ id: 'pub', name: 'Pub' }] }, siteId: 'pub', role: 'Group Admin', canDo: () => true, allowedSiteIds: ['pub'], resolveCountItem: (...args) => { resolved = args; return true; } }) },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render();
+  assert.ok(nodes(tree).some(n => n.props?.['aria-label'] === 'Products needing setup'));
+  nodes(tree).find(n => n.props?.children === 'Set up product').props.onClick();
+  tree = render();
+  const formIndex = states.findIndex(s => s && typeof s === 'object' && 'sitePars' in s);
+  assert.equal(states[formIndex].name, 'Found wine'); assert.equal(states[formIndex].cost, '');
+  const save = () => nodes(tree).find(n => [n.props?.children].flat().some(c => c === 'Save product')).props.onClick();
+  save(); assert.equal(resolved, undefined, 'blank cost is not silently treated as zero');
+  states[formIndex] = { ...states[formIndex], cost: '7.50' }; tree = render(); save();
+  assert.equal(resolved[0], 'count'); assert.equal(resolved[1], 'item');
+  assert.equal(resolved[2].supplierId, 'supplier'); assert.equal(resolved[2].cost, 7.5);
+  assert.equal(resolved[2].unit, 'bottle'); assert.equal(resolved[2].stock.pub, 0);
 }));

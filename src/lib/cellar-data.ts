@@ -227,6 +227,16 @@ export interface StockCountLocation {
   quantities: Record<string, number>;
 }
 
+export interface UnlistedCountItem {
+  id: string;
+  name: string;
+  pack: string;
+  unit: string;
+  category: StockCategory;
+  quantities: Record<string, number>; // location ID -> quantity in the recorded unit
+  productId?: string;
+}
+
 export interface StockCount {
   id: string;
   date: string;
@@ -236,6 +246,7 @@ export interface StockCount {
   status: "In progress" | "Complete";
   /** Optional for legacy sheets. quantities remains the pub-wide sum. */
   locations?: StockCountLocation[];
+  unlistedItems?: UnlistedCountItem[];
   quantities: Record<string, number>;
   expected: Record<string, number>;
 }

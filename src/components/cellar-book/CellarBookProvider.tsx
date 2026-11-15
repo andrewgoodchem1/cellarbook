@@ -1,5 +1,6 @@
 "use client";
 
+import { pendingCountItems, resolveUnlistedItem } from "@/lib/cellar-unlisted-count";
 import { mayDeleteStockCount } from "@/lib/cellar-draught-count";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -107,6 +108,7 @@ interface CellarBookContextValue {
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
   addSupplier: (supplier: Supplier) => boolean;
   updateSupplier: (supplier: Supplier) => boolean;
+  resolveCountItem: (countId: string, itemId: string, product: Product) => boolean;
   addProduct: (product: Product) => boolean;
   updateProduct: (product: Product) => boolean;
   saveCocktailRecipe: (recipe: CocktailRecipe) => boolean;
@@ -359,6 +361,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const completeCount = (count: StockCount) => {
+    if (pendingCountItems(count).length) { toast.error("Set up all unlisted products before completing this count."); return; }
     setData((current) => ({
       ...current,
       counts: current.counts.map((item) => item.id === count.id ? { ...count, status: "Complete" } : item),
@@ -431,6 +434,17 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
         })),
       };
     });
+    return true;
+  };
+  const resolveCountItem = (countId: string, itemId: string, product: Product) => {
+    const count = data.counts.find((item) => item.id === countId);
+    if (role !== "Group Admin" || !count || !allowedSiteIds.includes(count.siteId)
+      || data.products.some((item) => item.id === product.id)
+      || !data.suppliers.some((supplier) => supplier.id === product.supplierId && !supplier.archived && supplier.sites.includes(count.siteId))
+      || Object.values(product.stock).some((qty) => qty !== 0) || Object.values(product.opening).some((qty) => qty !== 0)) return false;
+    const resolved = resolveUnlistedItem(count, itemId, product);
+    if (!resolved) return false;
+    setData((current) => ({ ...current, products: [...current.products, product], counts: current.counts.map((item) => item.id === countId ? resolved : item) }));
     return true;
   };
   const addProduct = (product: Product) => {
@@ -719,6 +733,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     addSupplier,
     updateSupplier,
     addProduct,
+    resolveCountItem,
     updateProduct,
     saveCocktailRecipe,
     deleteCocktailRecipe,

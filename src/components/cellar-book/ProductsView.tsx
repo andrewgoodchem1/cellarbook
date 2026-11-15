@@ -1,5 +1,6 @@
 "use client";
 
+import { pendingCountItems, unlistedItemTotal } from "@/lib/cellar-unlisted-count";
 import { productSections, draughtTypes, draughtTypeLabel, productCategoryLabel, type DraughtType } from "@/lib/cellar-draught-types";
 import { formatQuantity } from "@/lib/cellar-utils";
 
@@ -47,10 +48,11 @@ function productPackagingSummary(product: Product) {
 }
 
 export default function ProductsView() {
-  const { data, siteId, role, canDo, addProduct, updateProduct, setProductArchived, allowedSiteIds } = useCellarBook();
+  const { data, siteId, role, canDo, addProduct, resolveCountItem, updateProduct, setProductArchived, allowedSiteIds } = useCellarBook();
   const sites = data.sites;
   const siteName = (id: string) => getSiteName(id, sites);
   const supplierName = (id: string) => getSupplierName(id, data.suppliers);
+  const [pendingSource, setPendingSource] = useState<{ countId: string; itemId: string } | null>(null);
   const [sizeSource, setSizeSource] = useState<Product | null>(null);
   const [sizeForm, setSizeForm] = useState({ pack: "50L keg", cost: "", par: "0" });
   const [query, setQuery] = useState("");
@@ -85,6 +87,8 @@ export default function ProductsView() {
   }), [data.products, data.suppliers, activeSiteIds]);
   const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${productCategoryLabel(product)}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
   const catalogueSections = useMemo(() => productSections(products).map((section) => ({ ...section, groups: productSizeGroups(section.products) })), [products]);
+  const pendingEntries = data.counts.filter((count) => allowedSiteIds.includes(count.siteId) && activeSiteIds.includes(count.siteId))
+    .flatMap((count) => pendingCountItems(count).map((item) => ({ count, item })));
   const productGroups = catalogueSections.flatMap((section) => section.groups);
   const openSize = (source: Product) => {
     setSizeSource(source);
@@ -144,13 +148,24 @@ export default function ProductsView() {
       toast.error("Add a supplier first", { description: "Products need an active supplier so paperwork can be matched correctly." });
       return;
     }
+    setPendingSource(null);
     setEditingProduct(null);
     setCopyingProduct(false);
     setForm({ name: "", flavour: "", category: "Draught", draughtType: "", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
   };
 
+  const openPending = (countId: string, itemId: string) => {
+    const count = data.counts.find((entry) => entry.id === countId);
+    const item = count && pendingCountItems(count).find((entry) => entry.id === itemId);
+    const supplier = count && suppliers.find((entry) => entry.sites.includes(count.siteId));
+    if (role !== "Group Admin" || !item || !supplier) { toast.error("Add an active supplier assigned to this pub first, then return here."); return; }
+    setPendingSource({ countId, itemId }); setEditingProduct(null); setCopyingProduct(false);
+    setForm({ name: item.name, flavour: "", category: item.category, draughtType: "", pack: item.pack, unit: item.unit, caseSize: String(inferCaseSize(item.pack) ?? ""), containerMl: String(inferContainerMl(item.pack) ?? ""), postMixWaterParts: "", par: "0", sitePars: {}, cost: "", supplierId: supplier.id });
+    setProductDialogOpen(true);
+  };
   const openEdit = (product: Product) => {
+    setPendingSource(null);
     setCopyingProduct(false);
     setEditingProduct(product);
     setForm(formFromProduct(product));
@@ -158,6 +173,7 @@ export default function ProductsView() {
   };
 
   const openCopy = (product: Product) => {
+    setPendingSource(null);
     setEditingProduct(null);
     setCopyingProduct(true);
     const copied = formFromProduct(product);
@@ -168,6 +184,14 @@ export default function ProductsView() {
   };
 
   const saveProduct = () => {
+    if (pendingSource) {
+      const count = data.counts.find((entry) => entry.id === pendingSource.countId);
+      const item = count && pendingCountItems(count).find((entry) => entry.id === pendingSource.itemId);
+      if (!item || form.unit !== item.unit || form.category !== item.category || !form.cost.trim()
+        || !data.suppliers.some((supplier) => supplier.id === form.supplierId && !supplier.archived && supplier.sites.includes(count!.siteId))) {
+        toast.error("Choose a supplier serving this pub and enter the cost price. Keep the recorded category and count unit so quantities stay accurate."); return;
+      }
+    }
     const hasInvalidSitePar = Object.values(form.sitePars).some((value) => value.trim() !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0));
     const tracksLiquidVolume = usesContainerDetails(form.category, form.unit);
     const isPostMix = form.category === "Soft Drinks" && form.unit === "litre";
@@ -199,13 +223,15 @@ export default function ProductsView() {
     } else {
       const id = crypto.randomUUID();
       const stock = Object.fromEntries(sites.map((site) => [site.id, 0]));
-      if (!addProduct({ id, ...productFields, ...packDetails, ...mixDetails, ...draughtDetails, name: form.name.trim(), flavour, pack, par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } })) {
+      const product = { id, ...productFields, ...packDetails, ...mixDetails, ...draughtDetails, name: form.name.trim(), flavour, pack, par: Number(form.par), parBySite, cost: Number(form.cost), stock, opening: { ...stock } };
+      if (!(pendingSource ? resolveCountItem(pendingSource.countId, pendingSource.itemId, product) : addProduct(product))) {
         toast.error("Product wasn’t added", { description: "Check the supplier and your catalogue access, then try again." });
         return;
       }
-      toast.success(copyingProduct ? "Product copied to the catalogue" : "Product added to the catalogue", { description: copyingProduct ? "The new item starts with zero stock and keeps its own flavour, container details and cost." : "It’s ready to match against incoming supplier lines." });
+      toast.success(pendingSource ? "Product set up; original location counts attached to the stocktake" : copyingProduct ? "Product copied to the catalogue" : "Product added to the catalogue", { description: copyingProduct ? "The new item starts with zero stock and keeps its own flavour, container details and cost." : "It’s ready to match against incoming supplier lines." });
     }
     setProductDialogOpen(false);
+    setPendingSource(null);
     setCopyingProduct(false);
   };
 
@@ -256,6 +282,7 @@ export default function ProductsView() {
         </div>
       </section>
 
+      {pendingEntries.length > 0 && <section aria-label="Products needing setup" className="space-y-3 rounded-md border border-warning/40 bg-card p-4"><div><h2 className="text-sm font-semibold">Needs setup · {pendingEntries.length} unlisted stocktake items</h2><p className="mt-1 text-xs text-muted-foreground">These items were counted but are not in the main catalogue. A Group Admin must confirm the exact size, supplier and cost price. Recorded quantities stay in the same unit and return to the original stocktake; stock is posted only when that count is completed.</p></div>{pendingEntries.map(({ count, item }) => <div key={`${count.id}:${item.id}`} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2"><div className="text-xs"><p className="font-semibold">{item.name} · {item.pack}</p><p className="text-muted-foreground">{siteName(count.siteId)} · {count.date} · {formatQuantity(unlistedItemTotal(item))} {item.unit} · Needs supplier &amp; price</p></div>{role === "Group Admin" && showPrices ? <Button size="sm" variant="outline" onClick={() => openPending(count.id, item.id)}>Set up product</Button> : <span className="text-xs text-muted-foreground">Awaiting Group Admin</span>}</div>)}</section>}
       <section className="overflow-hidden rounded-md border border-border bg-card">
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div>
@@ -353,15 +380,15 @@ export default function ProductsView() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><PackagePlus size={14} /> Catalogue</div>
-            <DialogTitle className="font-heading text-2xl">{editingProduct ? "Edit product" : copyingProduct ? "Copy product" : "Add a product"}</DialogTitle>
-            <DialogDescription>{copyingProduct ? "Change the flavour or product details, then save this as a separate stock item." : "Set container volume, containers per case, and par so everyone counts the same units."}</DialogDescription>
+            <DialogTitle className="font-heading text-2xl">{pendingSource ? "Set up counted product" : editingProduct ? "Edit product" : copyingProduct ? "Copy product" : "Add a product"}</DialogTitle>
+            <DialogDescription>{pendingSource ? "Confirm supplier, exact pack size and cost price. Keep the recorded category and count unit. Quantities stay on the original stocktake and do not post to the ledger yet." : copyingProduct ? "Change the flavour or product details, then save this as a separate stock item." : "Set container volume, containers per case, and par so everyone counts the same units."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-name">Product name</Label><Input id="product-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. House pale ale" /></div>
         <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="product-flavour">Flavour or variation <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="product-flavour" value={form.flavour} onChange={(event) => setForm({ ...form, flavour: event.target.value })} placeholder="e.g. Berry, Lime, Alcohol-free" maxLength={80} /><p className="text-xs leading-5 text-muted-foreground">Add the same product again with another flavour to count each one separately.</p></div>
             <div className="space-y-1.5">
               <Label htmlFor="product-category">Category</Label>
-              <Select value={form.category} onValueChange={(value) => {
+              <Select value={form.category} disabled={Boolean(pendingSource)} onValueChange={(value) => {
                 if (!value) return;
                 const nextCategory = value as StockCategory;
                 setForm((current) => ({
@@ -400,7 +427,7 @@ export default function ProductsView() {
             </div>}
             <div className="space-y-1.5">
               <Label htmlFor="product-unit">Stock count unit</Label>
-              {form.category === "Spirits" && editingProduct?.unit !== "case" ? (
+              {pendingSource ? <Input id="product-unit" readOnly value={form.unit} /> : form.category === "Spirits" && editingProduct?.unit !== "case" ? (
                 <><Input id="product-unit" readOnly value="Each bottle" /><p className="text-xs text-muted-foreground">Cost and par are per individual bottle. Enter its volume in ml below.</p></>
               ) : bottleCountCategories.includes(form.category) ? (
                 <>

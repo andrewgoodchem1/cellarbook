@@ -1,6 +1,8 @@
 "use client";
 
 import { addCountLocation, freshCountLocations, setCountLocationQuantity } from "@/lib/cellar-count-locations";
+import UnlistedCountItems from "@/components/cellar-book/UnlistedCountItems";
+import { pendingCountItems } from "@/lib/cellar-unlisted-count";
 import StockCountComparison from "@/components/cellar-book/StockCountComparison";
 import { freshCountValues } from "@/lib/cellar-count-comparison";
 import StockCountSizeGroup from "@/components/cellar-book/StockCountSizeGroup";
@@ -82,7 +84,6 @@ export default function StockTakeView() {
   const startCount = () => {
     if (!allowedSiteIds.includes(countSite)) { toast.error("Choose a pub assigned to you."); return; }
     const chosen = productsForSiteCount(data.products, data.suppliers, countSite, countType === "Spot" ? countCategory : undefined);
-    if (!chosen.length) { toast.error("No products to count", { description: "Assign an active supplier with products to this pub first." }); return; }
     const { quantities, expected } = freshCountValues(chosen, countSite);
     const next: StockCount = {
       id: `count-${Date.now()}`,
@@ -98,7 +99,7 @@ export default function StockTakeView() {
     addCount(next);
     setActiveId(next.id);
     setCreateOpen(false);
-    toast.success(`${countType} stock take started`, { description: `${chosen.length} blank counts ready at ${siteName(countSite)}. Expected stock is retained for variance checks.` });
+    toast.success(`${countType} stock take started`, { description: chosen.length ? `${chosen.length} blank counts ready at ${siteName(countSite)}. Expected stock is retained for variance checks.` : "Empty count ready. Add unlisted products below; a Group Admin must set up their supplier and price before completion." });
   };
 
   const changeQuantity = (productId: string, quantity: number) => {
@@ -115,12 +116,14 @@ export default function StockTakeView() {
 
   const finishCount = () => {
     if (!selectedCount) return;
+    if (pendingCountItems(selectedCount).length) { toast.error("Set up the unlisted products in Products before completing."); return; }
     completeCount(selectedCount);
     toast.success("Stock take complete", { description: "The counted closing quantities now match the stock ledger." });
   };
 
   const exportPdf = async (blank: boolean) => {
     if (!selectedCount || !allowedSiteIds.includes(selectedCount.siteId)) return;
+    if (pendingCountItems(selectedCount).length) { toast.error("Finish unlisted product setup before exporting the count."); return; }
     try {
       const { downloadStockCountPdf } = await import("@/lib/cellar-count-pdf");
       downloadStockCountPdf({ count: selectedCount, products: countProducts, suppliers: data.suppliers, siteName: siteName(selectedCount.siteId), blank });
@@ -131,6 +134,7 @@ export default function StockTakeView() {
 
   const exportCount = () => {
     if (!selectedCount) return;
+    if (pendingCountItems(selectedCount).length) { toast.error("Finish unlisted product setup before exporting the count."); return; }
     downloadCsv(`stock-take-${selectedCount.date}.csv`, [["Supplier", "Product", "Pack / size", "Category", "Expected", "Counted", "Variance", "Value impact", "Unit", "Full kegs / casks", "Part-used UK gallons", ...(selectedCount.locations ?? []).map((area) => area.name)], ...countSupplierSections(countProducts, data.suppliers).flatMap((supplier) => supplier.categories.flatMap((section) => section.products)).map((product) => {
       const expected = selectedCount.expected[product.id] ?? 0;
       const counted = selectedCount.quantities[product.id] ?? 0;
@@ -142,6 +146,7 @@ export default function StockTakeView() {
 
   const exportOrderList = () => {
     if (!selectedCount || orderLines.length === 0) return;
+    if (pendingCountItems(selectedCount).length) { toast.error("Finish unlisted product setup before exporting orders."); return; }
     downloadCsv(`cellarbook-order-${selectedCount.siteId}-${selectedCount.date}.csv`, [
       ["Product", "Pack / size", "Supplier", "On hand", "Par level", "Suggested order", "Unit"],
       ...orderLines.map(({ product, onHand, par, suggestedOrder }) => [
@@ -174,6 +179,7 @@ export default function StockTakeView() {
           {!selectedCount.locations && <p className="text-xs text-muted-foreground">This older sheet has one combined count. Adding a location keeps that total once under “Previously counted”; only enter additional stock in the new area.</p>}
           <p className="text-xs font-semibold">{activeArea ? `Showing ${activeArea.name} counts. Pub totals include every location.` : selectedCount.locations ? "Showing combined pub totals (read only). Select a location to enter counts." : "Showing the original combined pub count."}</p>
         </section>
+        <UnlistedCountItems key={selectedCount.id} count={selectedCount} onChange={updateCount} />
         <StockCountComparison key={selectedCount.id} current={selectedCount} counts={visibleCounts} products={data.products} />
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Counted lines</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(countProducts.length)}<span className="ml-1 text-sm text-muted-foreground">/ {formatQuantity(data.products.filter((product) => !product.recipeId).length)}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>
@@ -213,7 +219,7 @@ export default function StockTakeView() {
               </div>;
             }}</StockCountSizeGroup>)}</div>)}</section>)}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:px-5"><span className="flex items-center gap-2 text-[10px] text-muted-foreground"><span className="size-2 rounded-full bg-warning" /> Suggested order rounds up to whole stock units to reach par</span>{selectedCount.status === "In progress" ? <div className="flex gap-2"><Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={saveProgress}><Save size={14} /> Save progress</Button><Button size="sm" className="h-8 gap-1.5" onClick={finishCount}><CheckCircle2 size={14} /> Complete count</Button></div> : <span className="flex items-center gap-1.5 text-xs font-semibold text-success"><CheckCircle2 size={14} /> Count complete · ledger reconciled</span>}</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:px-5"><span className="flex items-center gap-2 text-[10px] text-muted-foreground"><span className="size-2 rounded-full bg-warning" /> Suggested order rounds up to whole stock units to reach par</span>{selectedCount.status === "In progress" ? <div className="flex gap-2"><Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={saveProgress}><Save size={14} /> Save progress</Button><Button size="sm" className="h-8 gap-1.5" onClick={finishCount} disabled={pendingCountItems(selectedCount).length > 0}><CheckCircle2 size={14} /> Complete count</Button></div> : <span className="flex items-center gap-1.5 text-xs font-semibold text-success"><CheckCircle2 size={14} /> Count complete · ledger reconciled</span>}</div>
         </section>
         {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}. Blank entries are zero—check every location, item and size before completing.</p>}
       </>}

@@ -20,7 +20,9 @@ export function addCountLocation(count: StockCount, name: string, id: string): S
   const locations = count.locations ?? [{ id: "previous", name: "Previously counted", quantities: { ...count.quantities } }];
   if (count.status !== "In progress" || !trimmed || trimmed.length > 60 || locations.length >= MAX_COUNT_LOCATIONS
     || locations.some((area) => area.id === id || area.name.toLowerCase() === trimmed.toLowerCase())) return null;
-  return { ...count, locations: [...locations, { id, name: trimmed, quantities: {} }] };
+  return { ...count, locations: [...locations, { id, name: trimmed, quantities: {} }],
+    ...(count.locations ? {} : { unlistedItems: count.unlistedItems?.map((item) => item.productId ? item : ({ ...item, quantities: { previous: item.quantities.total ?? 0 } })) }),
+  };
 }
 
 export function setCountLocationQuantity(count: StockCount, locationId: string, productId: string, quantity: number): StockCount {
