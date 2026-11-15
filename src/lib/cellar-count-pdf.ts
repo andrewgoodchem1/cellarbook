@@ -68,7 +68,8 @@ export function createStockCountPdf({ count, products, suppliers = [], siteName,
     for (const productId of section.ids) {
       const quantity = count.quantities[productId];
       const product = productById.get(productId);
-      const name = product ? `${productLabel(product)}\n${productCategoryLabel(product)}` : `Unavailable product (${productId})`;
+      const locationsText = (count.locations ?? []).map((area) => `${area.name}: ${blank ? "________" : formatQuantity(area.quantities[productId] ?? 0)}`).join("\n");
+      const name = product ? `${productLabel(product)}\n${productCategoryLabel(product)}${locationsText ? `\n${locationsText}` : ""}` : `Unavailable product (${productId})`;
       const capacity = product ? draughtPackGallons(product) : null;
       const breakdown = capacity ? draughtCountBreakdown(quantity, capacity) : null;
       const draughtText = breakdown ? blank ? `\nFull ${product!.unit}s: ____\nUK gallons: ____` : `\nFull ${product!.unit}s: ${breakdown.full}\nUK gallons: ${formatQuantity(breakdown.gallons)}` : "";

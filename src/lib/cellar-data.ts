@@ -86,9 +86,10 @@ export function productUnitLabel(product: Product): string {
   return product.unit === "case" && product.bottlesPerCase ? `case of ${product.bottlesPerCase}` : product.unit;
 }
 
-export function suggestedOrderQuantity(product: Product, onHand: number, par: number): number {
+export function suggestedOrderQuantity(_product: Product, onHand: number, par: number): number {
   const shortfall = Math.max(0, par - onHand);
-  return product.category === "Draught" ? Math.ceil(shortfall) : shortfall;
+  // Ignore binary decimal noise (e.g. 4.4 - 1.4) before rounding up.
+  return Math.ceil(Number(shortfall.toFixed(10)));
 }
 
 export function stockUnitVolumeMl(product: Product): number | undefined {
@@ -220,6 +221,12 @@ export interface TeamMember {
   status: "Active" | "Invited";
 }
 
+export interface StockCountLocation {
+  id: string;
+  name: string;
+  quantities: Record<string, number>;
+}
+
 export interface StockCount {
   id: string;
   date: string;
@@ -227,6 +234,8 @@ export interface StockCount {
   takenBy: string;
   type: "Full" | "Spot" | "Order check";
   status: "In progress" | "Complete";
+  /** Optional for legacy sheets. quantities remains the pub-wide sum. */
+  locations?: StockCountLocation[];
   quantities: Record<string, number>;
   expected: Record<string, number>;
 }

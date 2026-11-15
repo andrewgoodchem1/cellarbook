@@ -1,5 +1,6 @@
 "use client";
 
+import { addCountLocation, freshCountLocations, setCountLocationQuantity } from "@/lib/cellar-count-locations";
 import StockCountComparison from "@/components/cellar-book/StockCountComparison";
 import { freshCountValues } from "@/lib/cellar-count-comparison";
 import StockCountSizeGroup from "@/components/cellar-book/StockCountSizeGroup";
@@ -12,7 +13,7 @@ import { countSupplierSections } from "@/lib/cellar-count-sections";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { formatQuantity } from "@/lib/cellar-utils";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Download, LockKeyhole, Plus, Save, ClipboardCheck, CheckCircle2, AlertTriangle, ShoppingCart, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,6 +42,8 @@ export default function StockTakeView() {
   const sites = data.sites;
   const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unknown pub";
   const [activeId, setActiveId] = useState(data.counts[0]?.id ?? "");
+  const [areaChoice, setAreaChoice] = useState({ countId: "", id: "" });
+  const [newAreaName, setNewAreaName] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [countType, setCountType] = useState<"Full" | "Spot" | "Order check">("Full");
@@ -49,6 +52,18 @@ export default function StockTakeView() {
   const canTake = canDo("stock-take");
   const visibleCounts = data.counts.filter((count) => allowedSiteIds.includes(count.siteId));
   const selectedCount = visibleCounts.find((count) => count.id === activeId) ?? visibleCounts[0];
+  const activeAreaId = selectedCount && areaChoice.countId === selectedCount.id ? areaChoice.id : selectedCount?.locations?.[0]?.id ?? "total";
+  const activeArea = selectedCount?.locations?.find((area) => area.id === activeAreaId);
+  const countReadOnly = selectedCount?.status !== "In progress" || Boolean(selectedCount?.locations && !activeArea);
+  const addArea = () => {
+    if (!selectedCount) return;
+    const id = crypto.randomUUID();
+    const next = addCountLocation(selectedCount, newAreaName, id);
+    if (!next) { toast.error("Use a unique location name (1–60 characters), up to 20 locations."); return; }
+    updateCount(next);
+    setAreaChoice({ countId: next.id, id });
+    setNewAreaName("");
+  };
   const countProducts = selectedCount ? data.products.filter((product) => !product.recipeId && selectedCount.quantities[product.id] !== undefined) : [];
   const orderLines = selectedCount ? countProducts.flatMap((product) => {
     const onHand = selectedCount.quantities[product.id] ?? 0;
@@ -56,13 +71,13 @@ export default function StockTakeView() {
     const suggestedOrder = suggestedOrderQuantity(product, onHand, par);
     return suggestedOrder > 0 ? [{ product, onHand, par, suggestedOrder }] : [];
   }) : [];
-  const result = useMemo(() => {
+  const result = (() => {
     if (!selectedCount) return { varianceUnits: 0, value: 0, missing: 0, accurate: 0 };
     return countProducts.reduce((summary, product) => {
       const variance = (selectedCount.quantities[product.id] ?? 0) - (selectedCount.expected[product.id] ?? 0);
       return { varianceUnits: summary.varianceUnits + variance, value: summary.value + variance * product.cost, missing: summary.missing + (variance < 0 ? 1 : 0), accurate: summary.accurate + (variance === 0 ? 1 : 0) };
     }, { varianceUnits: 0, value: 0, missing: 0, accurate: 0 });
-  }, [selectedCount, countProducts]);
+  })();
 
   const startCount = () => {
     if (!allowedSiteIds.includes(countSite)) { toast.error("Choose a pub assigned to you."); return; }
@@ -78,6 +93,7 @@ export default function StockTakeView() {
       status: "In progress",
       quantities,
       expected,
+      locations: freshCountLocations(data.counts.find((count) => count.siteId === countSite && count.locations?.length)),
     };
     addCount(next);
     setActiveId(next.id);
@@ -87,7 +103,7 @@ export default function StockTakeView() {
 
   const changeQuantity = (productId: string, quantity: number) => {
     if (!selectedCount || selectedCount.status !== "In progress") return;
-    updateCount({ ...selectedCount, quantities: { ...selectedCount.quantities, [productId]: quantity } });
+    updateCount(setCountLocationQuantity(selectedCount, activeAreaId, productId, quantity));
   };
 
   const saveProgress = () => {
@@ -115,12 +131,12 @@ export default function StockTakeView() {
 
   const exportCount = () => {
     if (!selectedCount) return;
-    downloadCsv(`stock-take-${selectedCount.date}.csv`, [["Supplier", "Product", "Pack / size", "Category", "Expected", "Counted", "Variance", "Value impact", "Unit", "Full kegs / casks", "Part-used UK gallons"], ...countSupplierSections(countProducts, data.suppliers).flatMap((supplier) => supplier.categories.flatMap((section) => section.products)).map((product) => {
+    downloadCsv(`stock-take-${selectedCount.date}.csv`, [["Supplier", "Product", "Pack / size", "Category", "Expected", "Counted", "Variance", "Value impact", "Unit", "Full kegs / casks", "Part-used UK gallons", ...(selectedCount.locations ?? []).map((area) => area.name)], ...countSupplierSections(countProducts, data.suppliers).flatMap((supplier) => supplier.categories.flatMap((section) => section.products)).map((product) => {
       const expected = selectedCount.expected[product.id] ?? 0;
       const counted = selectedCount.quantities[product.id] ?? 0;
       const capacity = draughtPackGallons(product);
       const breakdown = capacity ? draughtCountBreakdown(counted, capacity) : null;
-      return [data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name ?? "Unknown supplier", productLabel(product), product.pack, productCategoryLabel(product), expected, counted, counted - expected, ((counted - expected) * product.cost).toFixed(2), productUnitLabel(product), breakdown?.full ?? "", breakdown?.gallons ?? ""];
+      return [data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name ?? "Unknown supplier", productLabel(product), product.pack, productCategoryLabel(product), expected, counted, counted - expected, ((counted - expected) * product.cost).toFixed(2), productUnitLabel(product), breakdown?.full ?? "", breakdown?.gallons ?? "", ...(selectedCount.locations ?? []).map((area) => area.quantities[product.id] ?? 0)];
     })]);
   };
 
@@ -149,6 +165,15 @@ export default function StockTakeView() {
       {visibleCounts.length > 0 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saved stock takes">{visibleCounts.map((count) => <button key={count.id} type="button" onClick={() => setActiveId(count.id)} className={`flex min-w-[180px] items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${selectedCount?.id === count.id ? "border-primary/35 bg-accent/35" : "border-border bg-card hover:bg-muted/50"}`}><span className="grid size-8 shrink-0 place-items-center rounded-sm bg-secondary text-primary"><ClipboardCheck size={16} /></span><span className="min-w-0"><span className="block truncate text-xs font-semibold">{siteName(count.siteId)}</span><span className="block truncate text-[10px] text-muted-foreground">{dateLabel(count.date)} · {count.type}</span></span><span className={`ml-auto shrink-0 rounded-sm px-1.5 py-1 text-[9px] font-semibold ${count.status === "Complete" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{count.status}</span></button>)}</div>}
 
       {!selectedCount ? <div className="grid min-h-72 place-items-center rounded-md border border-dashed border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><ClipboardCheck size={20} /></span><h2 className="mt-3 font-heading text-2xl">No counts yet</h2><p className="mt-1 text-sm text-muted-foreground">Start a full count or check a single product category.</p><Button className="mt-4 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> Start the first count</Button></div></div> : <>
+        <section aria-label="Stock locations" className="space-y-3 rounded-md border border-border bg-card p-4">
+          <div className="space-y-1"><h2 className="text-sm font-semibold">Stock locations</h2><p className="text-xs text-muted-foreground">Count each area separately. Cellar + Bar + other locations = pub stock. Count each item only once; moving it between areas is not new stock. Totals, variance and orders use all locations. Completing the sheet updates the pub ledger.</p></div>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="w-full space-y-1 sm:w-64"><Label htmlFor="count-area">Counting location</Label><Select value={activeAreaId} onValueChange={(id) => id && setAreaChoice({ countId: selectedCount.id, id })}><SelectTrigger id="count-area" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{(selectedCount.locations ?? []).map((area) => <SelectItem key={area.id} value={area.id}>{area.name}</SelectItem>)}<SelectItem value="total">All locations · pub total</SelectItem></SelectContent></Select></div>
+            {selectedCount.status === "In progress" && <div className="flex w-full items-end gap-2 sm:w-auto"><div className="min-w-0 space-y-1"><Label htmlFor="new-count-area">Another location</Label><Input id="new-count-area" maxLength={60} placeholder="e.g. Upstairs bar" value={newAreaName} onChange={(event) => setNewAreaName(event.target.value)} /></div><Button variant="outline" onClick={addArea} disabled={!newAreaName.trim()}>Add location</Button></div>}
+          </div>
+          {!selectedCount.locations && <p className="text-xs text-muted-foreground">This older sheet has one combined count. Adding a location keeps that total once under “Previously counted”; only enter additional stock in the new area.</p>}
+          <p className="text-xs font-semibold">{activeArea ? `Showing ${activeArea.name} counts. Pub totals include every location.` : selectedCount.locations ? "Showing combined pub totals (read only). Select a location to enter counts." : "Showing the original combined pub count."}</p>
+        </section>
         <StockCountComparison key={selectedCount.id} current={selectedCount} counts={visibleCounts} products={data.products} />
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Counted lines</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(countProducts.length)}<span className="ml-1 text-sm text-muted-foreground">/ {formatQuantity(data.products.filter((product) => !product.recipeId).length)}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>
@@ -164,11 +189,12 @@ export default function StockTakeView() {
             {countSupplierSections(countProducts, data.suppliers).map((supplier) => <section key={supplier.id} aria-label={`${supplier.label} stock count`}><h4 className="border-b border-border bg-accent/35 px-4 py-3 text-sm font-semibold sm:px-5">{supplier.label}</h4>{supplier.categories.map(({ label, products }) => <div key={label}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{label}</div>{productSizeGroups(products).map((group) => <StockCountSizeGroup key={`${selectedCount.id}:${group.id}`} products={group.products} quantities={selectedCount.quantities}>{(product) => {
               const draughtCapacity = draughtPackGallons(product);
               const expected = selectedCount.expected[product.id] ?? 0;
-              const counted = selectedCount.quantities[product.id] ?? 0;
-              const variance = counted - expected;
+              const totalCounted = selectedCount.quantities[product.id] ?? 0;
+              const counted = activeArea ? activeArea.quantities[product.id] ?? 0 : totalCounted;
+              const variance = totalCounted - expected;
               const impact = variance * product.cost;
               const par = parForSite(product, selectedCount.siteId);
-              const suggestedOrder = suggestedOrderQuantity(product, counted, par);
+              const suggestedOrder = suggestedOrderQuantity(product, totalCounted, par);
               const isContainerProduct = bottledDrinkCategories.includes(product.category) || product.category === "Spirits" || product.category === "Wine" || (product.category === "Soft Drinks" && product.unit !== "litre");
               const containerMl = isContainerProduct ? product.containerMl ?? inferContainerMl(product.pack) : undefined;
               const caseSize = containerMl ? product.bottlesPerCase ?? inferCaseSize(product.pack) : undefined;
@@ -178,17 +204,18 @@ export default function StockTakeView() {
               return <div key={product.id} className="grid grid-cols-[minmax(0,1fr)_50px_112px] items-center gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_72px_112px_110px_108px_100px] sm:px-5">
                 <span className="min-w-0"><span className="block truncate text-xs font-semibold">{product.category === "Draught" ? product.pack : productLabel(product)}</span><span className="block truncate text-[10px] text-muted-foreground">{packagingDescription} · par {formatQuantity(par)} {productUnitLabel(product)}</span></span>
                 <span className="text-right text-xs tabular-nums sm:text-center"><span className="block text-[9px] text-muted-foreground sm:hidden">Expected</span>{formatQuantity(expected)}</span>
-                <div className="min-w-0"><span className="mb-1 block text-right text-[9px] text-muted-foreground sm:hidden">Counted</span>{draughtCapacity ? <DraughtCountInput key={`${selectedCount.id}:${product.id}`} product={product} quantity={counted} capacity={draughtCapacity} readOnly={selectedCount.status !== "In progress"} onChange={(quantity) => changeQuantity(product.id, quantity)} /> : caseBreakdown && caseSize ? <><div className="grid grid-cols-2 gap-1"><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Cases</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="1" value={caseBreakdown.cases === 0 ? "" : caseBreakdown.cases} aria-label={`Counted cases for ${productLabel(product)} · ${product.pack}`} onChange={(event) => updateCaseCount(Number(event.target.value), caseBreakdown.bottles)} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{formatQuantity(caseBreakdown.cases)}</span>}</label><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Loose</span>{selectedCount.status === "In progress" ? <Input type="number" min="0" step="1" value={caseBreakdown.bottles === 0 ? "" : caseBreakdown.bottles} aria-label={`Counted loose containers for ${productLabel(product)} · ${product.pack}`} onChange={(event) => updateCaseCount(caseBreakdown.cases, Number(event.target.value))} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{formatQuantity(caseBreakdown.bottles)}</span>}</label></div><span className="mt-1 block text-right text-[9px] tabular-nums text-muted-foreground">{formatQuantity(caseBreakdown.cases * caseSize + caseBreakdown.bottles)} containers total</span></> : selectedCount.status === "In progress" ? <Input type="number" min="0" step="0.1" value={counted === 0 ? "" : counted} aria-label={`Counted quantity for ${productLabel(product)} · ${product.pack}`} onChange={(event) => changeQuantity(product.id, Number(event.target.value))} className="h-8 px-2 text-right text-xs tabular-nums sm:text-center" /> : <span className="block text-right text-xs font-semibold tabular-nums sm:text-center">{formatQuantity(counted)}</span>}</div>
+                <div className="min-w-0"><span className="mb-1 block text-right text-[9px] text-muted-foreground sm:hidden">Counted</span>{draughtCapacity ? <DraughtCountInput key={`${selectedCount.id}:${activeAreaId}:${product.id}`} product={product} quantity={counted} capacity={draughtCapacity} readOnly={countReadOnly} onChange={(quantity) => changeQuantity(product.id, quantity)} /> : caseBreakdown && caseSize ? <><div className="grid grid-cols-2 gap-1"><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Cases</span>{!countReadOnly ? <Input type="number" min="0" step="1" value={caseBreakdown.cases === 0 ? "" : caseBreakdown.cases} aria-label={`Counted cases for ${productLabel(product)} · ${product.pack}`} onChange={(event) => updateCaseCount(Number(event.target.value), caseBreakdown.bottles)} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{formatQuantity(caseBreakdown.cases)}</span>}</label><label className="min-w-0 text-center"><span className="mb-0.5 block text-[8px] text-muted-foreground">Loose</span>{!countReadOnly ? <Input type="number" min="0" step="1" value={caseBreakdown.bottles === 0 ? "" : caseBreakdown.bottles} aria-label={`Counted loose containers for ${productLabel(product)} · ${product.pack}`} onChange={(event) => updateCaseCount(caseBreakdown.cases, Number(event.target.value))} className="h-8 px-1 text-center text-xs tabular-nums" /> : <span className="block py-1.5 text-xs font-semibold tabular-nums">{formatQuantity(caseBreakdown.bottles)}</span>}</label></div><span className="mt-1 block text-right text-[9px] tabular-nums text-muted-foreground">{formatQuantity(caseBreakdown.cases * caseSize + caseBreakdown.bottles)} containers total</span></> : !countReadOnly ? <Input type="number" min="0" step="0.1" value={counted === 0 ? "" : counted} aria-label={`Counted quantity for ${productLabel(product)} · ${product.pack}`} onChange={(event) => changeQuantity(product.id, Number(event.target.value))} className="h-8 px-2 text-right text-xs tabular-nums sm:text-center" /> : <span className="block text-right text-xs font-semibold tabular-nums sm:text-center">{formatQuantity(counted)}</span>}</div>
                 <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}`}>{variance > 0 ? "+" : ""}{formatQuantity(variance)} <span className="font-normal">{productUnitLabel(product)}</span></span>
                 <span className={`hidden text-right text-xs tabular-nums sm:block ${impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}`}>{money(impact)}</span>
                 <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${suggestedOrder > 0 ? "text-warning" : "text-muted-foreground"}`}><span className="mb-1 block text-[9px] font-normal text-muted-foreground">To order</span>{suggestedOrder > 0 ? `${suggestedOrder} ${productUnitLabel(product)}` : "—"}</span>
+                {selectedCount.locations && <p className="col-span-full text-right text-[10px] font-semibold">Pub total: {formatQuantity(totalCounted)} {productUnitLabel(product)}{activeArea ? ` · ${activeArea.name}: ${formatQuantity(counted)}` : ""}</p>}
                 <div className="col-span-full -mt-1 flex flex-wrap justify-end gap-x-4 gap-y-1 text-[10px] sm:hidden"><span className={variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}>Variance {variance > 0 ? "+" : ""}{formatQuantity(variance)} {productUnitLabel(product)}</span><span className={impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}>Value {money(impact)}</span><span className={suggestedOrder > 0 ? "font-semibold text-warning" : "text-muted-foreground"}>To order {formatQuantity(suggestedOrder)} {productUnitLabel(product)}</span></div>
               </div>;
             }}</StockCountSizeGroup>)}</div>)}</section>)}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:px-5"><span className="flex items-center gap-2 text-[10px] text-muted-foreground"><span className="size-2 rounded-full bg-warning" /> Suggested order fills counted stock up to par</span>{selectedCount.status === "In progress" ? <div className="flex gap-2"><Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={saveProgress}><Save size={14} /> Save progress</Button><Button size="sm" className="h-8 gap-1.5" onClick={finishCount}><CheckCircle2 size={14} /> Complete count</Button></div> : <span className="flex items-center gap-1.5 text-xs font-semibold text-success"><CheckCircle2 size={14} /> Count complete · ledger reconciled</span>}</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/25 px-4 py-3 sm:px-5"><span className="flex items-center gap-2 text-[10px] text-muted-foreground"><span className="size-2 rounded-full bg-warning" /> Suggested order rounds up to whole stock units to reach par</span>{selectedCount.status === "In progress" ? <div className="flex gap-2"><Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={saveProgress}><Save size={14} /> Save progress</Button><Button size="sm" className="h-8 gap-1.5" onClick={finishCount}><CheckCircle2 size={14} /> Complete count</Button></div> : <span className="flex items-center gap-1.5 text-xs font-semibold text-success"><CheckCircle2 size={14} /> Count complete · ledger reconciled</span>}</div>
         </section>
-        {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}. Blank entries are zero—check every item and size before completing.</p>}
+        {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}. Blank entries are zero—check every location, item and size before completing.</p>}
       </>}
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this stocktake?</AlertDialogTitle><AlertDialogDescription>{selectedCount ? `${siteName(selectedCount.siteId)} · ${dateLabel(selectedCount.date)} · ${selectedCount.status}. ` : ""}This permanently removes the count sheet and its report. Stock balances will not be reversed or changed, even for completed stocktakes.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep stocktake</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { if (selectedCount && deleteCount(selectedCount.id)) { setActiveId(""); setDeleteOpen(false); toast.success("Stocktake removed", { description: "Stock balances are unchanged." }); } else toast.error("Only Group Admins can delete stocktakes for their assigned pubs."); }}>Delete stocktake</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>

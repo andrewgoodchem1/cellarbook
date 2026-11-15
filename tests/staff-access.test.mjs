@@ -63,7 +63,7 @@ async function fixture() {
   await db.insert(schema.cellarWorkspace).values({ groupId: 'group', payload });
   const token = 'a'.repeat(64);
   await db.insert(schema.cellarInvite).values({ id: 'invite', groupId: 'group', email: 'staff@example.test', name: 'Staff', role: 'Bar Supervisor', siteIds: ['pub'], tokenHash: createHash('sha256').update(token).digest('hex'), invitedBy: 'admin', expiresAt: new Date(Date.now() + 86400000) });
-  return { pg, db, schema, workspace, actions, scanActions: load('@/app/actions'), token, cookieValues, as: id => { currentUser = accounts.find(account => account.id === id); } };
+  return { load, pg, db, schema, workspace, actions, scanActions: load('@/app/actions'), token, cookieValues, as: id => { currentUser = accounts.find(account => account.id === id); } };
 }
 
 async function withFixture(fn) { const f = await fixture(); try { await fn(f); } finally { await f.pg.close(); } }
@@ -491,3 +491,121 @@ test('catalogue UI confirms exact source/destination and does not copy when conf
     assert.equal(calls, 1);
   } finally { global.window = previousWindow; }
 });
+
+test('whole orders and additive locations preserve fractions, old sheets and per-pub templates', () => withFixture(async f => {
+  const { suggestedOrderQuantity } = f.load('@/lib/cellar-data');
+  const { freshCountLocations, addCountLocation, setCountLocationQuantity, validCountLocations } = f.load('@/lib/cellar-count-locations');
+  for (const category of ['Draught', 'Spirits', 'Wine', 'Soft Drinks', 'Food', 'Consumables', 'Bottled Beer']) {
+    for (const [onHand, par, expected] of [[1.4, 4.4, 3], [1.25, 3, 2], [1, 3, 2], [3, 3, 0], [4, 3, 0], [.75, 1, 1]]) {
+      assert.equal(suggestedOrderQuantity({ category }, onHand, par), expected);
+    }
+  }
+  const old = { id: 'count', siteId: 'pub', status: 'In progress', quantities: { wine: 1.25 }, expected: { wine: 2 } };
+  let count = addCountLocation(old, 'Bar', 'bar');
+  assert.equal(count.locations[0].name, 'Previously counted');
+  assert.equal(count.quantities.wine, 1.25);
+  count = setCountLocationQuantity(count, 'bar', 'wine', .5);
+  assert.equal(count.quantities.wine, 1.75);
+  count = setCountLocationQuantity(count, 'bar', 'wine', .75);
+  assert.equal(count.quantities.wine, 2, 'editing replaces this area, not cumulative double-add');
+  assert.equal(old.quantities.wine, 1.25, 'legacy data not mutated');
+  assert.equal(validCountLocations(count), true);
+  assert.equal(validCountLocations({ ...count, quantities: { wine: 9 } }), false);
+  assert.equal(validCountLocations({ ...old }, count), false, 'older clients cannot erase location breakdowns');
+  assert.equal(addCountLocation(count, ' bar ', 'again'), null);
+  assert.equal(addCountLocation({ ...count, status: 'Complete' }, 'Store', 'store'), null);
+  for (const qty of [-1, NaN, Infinity]) assert.equal(setCountLocationQuantity(count, 'bar', 'wine', qty), count);
+  assert.equal(setCountLocationQuantity(count, 'bar', 'foreign', 4), count);
+  assert.equal(setCountLocationQuantity({ ...count, status: 'Complete' }, 'bar', 'wine', 4).quantities.wine, 2);
+  assert.deepEqual(freshCountLocations().map(a => a.name), ['Cellar', 'Bar']);
+  assert.ok(freshCountLocations(count).every(a => !Object.keys(a.quantities).length), 'new sheets reuse only names, never quantities');
+  const invalid = structuredClone(count); invalid.locations[0].quantities.foreign = 1;
+  assert.equal(validCountLocations(invalid), false);
+}));
+
+test('location counts persist and reconcile only their pub and organisation, invalid totals are refused', () => withFixture(async f => {
+  f.as('admin');
+  const payload = f.workspace.emptyCellarPayload();
+  payload.data.sites = [{ id: 'pub', name: 'Pub' }, { id: 'privatePub', name: 'Other pub' }];
+  payload.data.suppliers = [{ id: 'supplier', name: 'Supplier', sites: ['pub'], categories: ['Wine'] }];
+  payload.data.products = [{ id: 'wine', name: 'Wine', category: 'Wine', supplierId: 'supplier', pack: '750ml', unit: 'bottle', cost: 5, par: 3, stock: { pub: 10, privatePub: 17 }, opening: {} }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  const { freshCountLocations, setCountLocationQuantity } = f.load('@/lib/cellar-count-locations');
+  let count = { id: 'count', date: '2026-11-15', siteId: 'pub', type: 'Full', status: 'In progress', takenBy: 'Admin', quantities: { wine: 0 }, expected: { wine: 10 }, locations: freshCountLocations() };
+  count = setCountLocationQuantity(count, 'area-0', 'wine', 1.25);
+  count = setCountLocationQuantity(count, 'area-1', 'wine', .5);
+  const original = await f.actions.getCellarSnapshot('group');
+  const next = { ...original, data: { ...original.data, counts: [count] } };
+  await f.actions.saveCellarSnapshot(next, original.revision, 'group');
+  let saved = await f.actions.getCellarSnapshot('group');
+  assert.deepEqual(saved.data.counts[0], count);
+  assert.equal(saved.data.products[0].stock.pub, 10, 'draft counts do not post to stock');
+  const bad = structuredClone(saved); bad.data.counts[0].quantities.wine = 42;
+  await assert.rejects(f.actions.saveCellarSnapshot(bad, saved.revision, 'group'), /matching pub totals/);
+  const foreign = structuredClone(saved); foreign.data.counts[0].locations[0].quantities.foreign = 1;
+  await assert.rejects(f.actions.saveCellarSnapshot(foreign, saved.revision, 'group'), /matching pub totals/);
+  const completed = structuredClone(saved);
+  completed.data.counts[0].status = 'Complete';
+  completed.data.products[0].stock.pub = 1.75;
+  await f.actions.saveCellarSnapshot(completed, saved.revision, 'group');
+  saved = await f.actions.getCellarSnapshot('group');
+  assert.equal(saved.data.products[0].stock.pub, 1.75);
+  assert.equal(saved.data.products[0].stock.privatePub, 17);
+  assert.deepEqual(saved.data.counts[0].locations, count.locations);
+  f.as('otherAdmin');
+  assert.equal((await f.actions.getCellarSnapshot('other')).data.counts.length, 0);
+  await assert.rejects(f.actions.saveCellarSnapshot(saved, saved.revision, 'group'), /access/);
+}));
+
+test('stocktake UI edits a location, shows combined totals and exports whole orders', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  const locations = f.load('@/lib/cellar-count-locations');
+  const product = { id: 'wine', name: 'Wine', category: 'Wine', supplierId: 'supplier', pack: '750ml', unit: 'bottle', cost: 5, par: 3, stock: { pub: 1.75 }, opening: {} };
+  let count = { id: 'count', date: '2026-11-15', siteId: 'pub', type: 'Full', status: 'In progress', takenBy: 'Admin', quantities: { wine: 0 }, expected: { wine: 2 }, locations: locations.freshCountLocations() };
+  count = locations.setCountLocationQuantity(count, 'area-0', 'wine', 1.25);
+  count = locations.setCountLocationQuantity(count, 'area-1', 'wine', .5);
+  const Group = Symbol('SizeGroup');
+  let updated, csv, stateIndex = 0, choice = { countId: 'count', id: 'area-1' };
+  const View = component('StockTakeView', {
+    react: { useState: initial => [stateIndex++ === 1 ? choice : initial, () => {}], useMemo: fn => fn() },
+    '@/lib/cellar-data': lib,
+    '@/lib/cellar-count-locations': locations,
+    '@/lib/cellar-count-sections': f.load('@/lib/cellar-count-sections'),
+    '@/lib/cellar-product-sizes': f.load('@/lib/cellar-product-sizes'),
+    '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
+    '@/lib/cellar-draught-count': f.load('@/lib/cellar-draught-count'),
+    '@/components/cellar-book/StockCountSizeGroup': { __esModule: true, default: Group },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, money: String, downloadCsv: (...args) => { csv = args; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [{ id: 'pub', name: 'Pub' }], suppliers: [{ id: 'supplier', name: 'Supplier' }], products: [product], counts: [count] }, siteId: 'pub', allowedSiteIds: ['pub'], canDo: () => true, role: 'Group Admin', updateCount: c => { updated = c; } }) },
+  });
+  const tree = View();
+  const row = nodes(tree).find(n => n.type === Group).props.children(product);
+  const input = nodes(row).find(n => n.props?.['aria-label']?.startsWith('Counted quantity'));
+  assert.equal(input.props.value, .5, 'input shows Bar, not whole-pub stock');
+  input.props.onChange({ target: { value: '.75' } });
+  assert.equal(updated.quantities.wine, 2);
+  assert.equal(updated.locations[0].quantities.wine, 1.25);
+  const text = JSON.stringify(row);
+  assert.match(text, /Pub total/); assert.match(text, /1.75/);
+  nodes(tree).find(n => [n.props?.children].flat().some(c => typeof c === 'string' && c.trim() === 'Export order list')).props.onClick();
+  assert.equal(csv[1][1][5], 2, 'CSV rounds 1.25 shortfall up to two bottles');
+  nodes(tree).find(n => [n.props?.children].flat().some(c => typeof c === 'string' && c.trim() === 'Export CSV')).props.onClick();
+  assert.deepEqual(csv[1][0].slice(-2), ['Cellar', 'Bar']);
+  assert.deepEqual(csv[1][1].slice(-2), [1.25, .5]);
+  stateIndex = 0; choice = { countId: 'count', id: 'total' };
+  const totalRow = nodes(View()).find(n => n.type === Group).props.children(product);
+  assert.equal(nodes(totalRow).some(n => n.props?.['aria-label']?.startsWith('Counted quantity')), false, 'summed totals are read-only');
+}));
+
+test('stock count PDFs retain location breakdowns and blank location spaces without changing data', () => withFixture(async f => {
+  const { createStockCountPdf } = f.load('@/lib/cellar-count-pdf');
+  const product = { id: 'wine', name: 'Wine', category: 'Wine', supplierId: 'supplier', pack: '750ml', unit: 'bottle' };
+  const count = { quantities: { wine: 1.75 }, expected: { wine: 2 }, date: '2026-11-15', type: 'Full', status: 'Complete', takenBy: 'Admin', locations: [{ id: 'cellar', name: 'Cellar', quantities: { wine: 1.25 } }, { id: 'bar', name: 'Bar', quantities: { wine: .5 } }] };
+  const before = structuredClone(count);
+  const options = { count, products: [product], suppliers: [{ id: 'supplier', name: 'Supplier' }], siteName: 'Pub' };
+  const report = createStockCountPdf({ ...options, blank: false }).output();
+  assert.match(report, /Cellar: 1.25/); assert.match(report, /Bar: 0.5/);
+  const blank = createStockCountPdf({ ...options, blank: true }).output();
+  assert.match(blank, /Cellar: ________/); assert.match(blank, /Bar: ________/);
+  assert.deepEqual(count, before);
+}));

@@ -19,6 +19,7 @@ import { requireUser } from "@/lib/auth";
 import { createUploadUrl } from "@/lib/storage";
 import { sendEmailOrThrow } from "@/lib/email";
 import { canManageProducts, canUseProductSupplier, productDetails } from "@/lib/cellar-product-access";
+import { validCountLocations } from "@/lib/cellar-count-locations";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draught-setup";
 import { siteUrl } from "@/lib/site";
@@ -226,6 +227,7 @@ async function assertWorkspaceChanges(
     const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
     for (const count of nextCounts) {
       const previous = previousCounts.get(count.id);
+      if (!same(previous, count) && !validCountLocations(count, previous)) fail("Stocktake locations must have unique names, valid quantities and matching pub totals. Reload before saving from an older tab.");
       if (previous) {
         if (previous.siteId !== count.siteId) fail("An existing stocktake cannot be moved to a different pub.");
         // Keep historical lines valid when a supplier is later removed from a pub.
