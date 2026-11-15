@@ -944,3 +944,82 @@ test('server saves one-can handovers and rejects mismatched case conversion', ()
   snapshot = await f.actions.getCellarSnapshot('group');
   assert.equal(snapshot.data.transfers[0].itemsPerCase, 24, 'historical pack conversion must remain unchanged');
 }));
+
+// The clock uses device-local time and updates without reloading the dashboard.
+test('dashboard greeting follows local hours, date rollover and daylight saving', () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = 'Europe/London';
+  let now = null;
+  const Greeting = component('DashboardGreeting', { react: { useState: () => [now, () => {}], useEffect: () => {} } });
+  const text = tree => tree == null ? '' : typeof tree === 'string' ? tree : [tree.props?.children].flat(Infinity).map(text).join('');
+  try {
+    const initial = Greeting({ name: 'Alex' });
+    assert.match(text(initial), /Welcome, Alex/);
+    assert.equal(nodes(initial).some(node => node.type === 'time'), false, 'SSR must not show a stale or server-zone clock');
+    for (const [instant, greeting, date, time] of [
+      ['2026-11-15T00:00:00Z', 'Good morning', 'Sunday, 15 November 2026', '00:00:00'],
+      ['2026-11-15T11:59:59Z', 'Good morning', 'Sunday, 15 November 2026', '11:59:59'],
+      ['2026-11-15T12:00:00Z', 'Good afternoon', 'Sunday, 15 November 2026', '12:00:00'],
+      ['2026-11-15T18:00:00Z', 'Good evening', 'Sunday, 15 November 2026', '18:00:00'],
+      ['2026-11-15T23:59:59Z', 'Good evening', 'Sunday, 15 November 2026', '23:59:59'],
+      ['2026-11-16T00:00:00Z', 'Good morning', 'Monday, 16 November 2026', '00:00:00'],
+      ['2026-07-15T11:00:00Z', 'Good afternoon', 'Wednesday, 15 July 2026', '12:00:00'],
+      ['2026-03-29T01:00:00Z', 'Good morning', 'Sunday, 29 March 2026', '02:00:00'],
+    ]) {
+      now = new Date(instant);
+      const tree = Greeting({ name: 'Alex' });
+      assert.ok(text(tree).includes(`${greeting}, Alex.`));
+      const clock = nodes(tree).find(node => node.type === 'time');
+      assert.equal(clock.props.dateTime, now.toISOString());
+      assert.ok(text(clock).includes(date));
+      assert.ok(text(clock).includes(time));
+    }
+    process.env.TZ = 'America/New_York';
+    now = new Date('2026-11-15T12:00:00Z');
+    assert.match(text(Greeting({ name: 'Alex' })), /Good morning, Alex/, 'must not force UK/server time on visitors');
+  } finally {
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+test('dashboard clock ticks, refreshes on focus/visibility and cleans up', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.parse('2026-11-15T11:59:59Z') });
+  const previousWindow = global.window;
+  const previousDocument = global.document;
+  const win = new EventTarget();
+  Object.assign(win, { setTimeout, setInterval, clearTimeout, clearInterval });
+  global.window = win;
+  global.document = new EventTarget();
+  let now = null;
+  let cleanup;
+  let updates = 0;
+  const Greeting = component('DashboardGreeting', { react: {
+    useState: () => [now, value => { now = value; updates++; }],
+    useEffect: fn => { cleanup = fn(); },
+  } });
+  try {
+    Greeting({ name: 'Alex' });
+    assert.equal(now, null);
+    t.mock.timers.tick(0);
+    assert.equal(now.toISOString(), '2026-11-15T11:59:59.000Z');
+    t.mock.timers.tick(1000);
+    assert.equal(now.toISOString(), '2026-11-15T12:00:00.000Z');
+    t.mock.timers.setTime(Date.parse('2026-11-16T00:00:00Z'));
+    win.dispatchEvent(new Event('focus'));
+    assert.equal(now.toISOString(), '2026-11-16T00:00:00.000Z');
+    t.mock.timers.setTime(Date.parse('2026-11-16T00:01:00Z'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(now.toISOString(), '2026-11-16T00:01:00.000Z');
+    cleanup();
+    const before = updates;
+    t.mock.timers.tick(2000);
+    win.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(updates, before, 'unmount must remove timers and event listeners');
+  } finally {
+    cleanup?.();
+    global.window = previousWindow;
+    global.document = previousDocument;
+  }
+});

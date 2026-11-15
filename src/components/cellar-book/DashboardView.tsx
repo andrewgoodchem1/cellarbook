@@ -9,6 +9,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Button } from "@/components/ui/button";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
+import DashboardGreeting from "@/components/cellar-book/DashboardGreeting";
 import { dateLabel, money, siteName, stockValue, supplierName as getSupplierName } from "@/lib/cellar-utils";
 
 const weekStarts = ["2026-09-30", "2026-10-07", "2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04"];
@@ -58,8 +59,7 @@ export default function DashboardView() {
     <div className="space-y-7">
       <section className="flex flex-col gap-3 border-b border-[var(--paper-line)] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Wednesday · 11 November 2026</p>
-          <h2 className="mt-1 font-heading text-3xl tracking-tight sm:text-4xl">Good morning, {greetingName}.</h2>
+          <DashboardGreeting name={greetingName} />
           <p className="mt-1 text-sm text-muted-foreground">Here’s what needs your attention across {siteId === "group" ? "the group" : siteName(siteId, sites)}.</p>
         </div>
         {canDo("upload-any") || canDo("upload-delivery") ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Add a document</Button> : <Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Review inbox</Button>}
