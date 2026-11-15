@@ -94,3 +94,10 @@ the admin's group, and never mark an email verified. Existing
 Postgres; `npm run build` runs it automatically before building. Keep that gate.
 Production currently uses this PR branch: reconcile these changes into main before
 switching deployment branches; an unreconciled branch previously removed approvals.
+
+## Multi-organisation release invariant
+Organisation selection is a preference, never authorisation. All writes and scoped
+reads must check signed-in membership for the explicitly rendered group ID; do not
+route writes using another tab's active-organisation cookie. Additional organisation
+creation is limited to the configured platform owner and starts empty. Preserve
+staff approvals and the production membership-index migration prerequisite.

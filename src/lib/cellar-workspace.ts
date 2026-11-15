@@ -1,6 +1,7 @@
 import "server-only";
 
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { cookies } from "next/headers";
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
 
 import { db } from "@/db";
 import { cellarGroup, cellarInvite, cellarJoinRequest, cellarMembership, cellarWorkspace, user } from "@/db/schema";
@@ -96,7 +97,9 @@ export function normaliseCellarPayload(value: unknown): CellarPayload {
   };
 }
 
-export async function getCellarMembership(userId: string): Promise<CellarMembershipRecord | null> {
+export const ACTIVE_ORGANISATION_COOKIE = "cellarbook-organisation";
+
+export async function getCellarMemberships(userId: string): Promise<CellarMembershipRecord[]> {
   const rows = await db
     .select({
       id: cellarMembership.id,
@@ -109,11 +112,29 @@ export async function getCellarMembership(userId: string): Promise<CellarMembers
     .from(cellarMembership)
     .innerJoin(cellarGroup, eq(cellarMembership.groupId, cellarGroup.id))
     .where(eq(cellarMembership.userId, userId))
-    .limit(1);
+    .orderBy(asc(cellarMembership.createdAt), asc(cellarMembership.id));
+  return rows.filter((row) => roles.includes(row.role as Role))
+    .map((row) => ({ ...row, role: row.role as Role, siteIds: row.siteIds ?? [] }));
+}
 
-  const row = rows[0];
-  if (!row || !roles.includes(row.role as Role)) return null;
-  return { ...row, role: row.role as Role, siteIds: row.siteIds ?? [] };
+export async function getCellarMembership(userId: string, groupId?: string): Promise<CellarMembershipRecord | null> {
+  // A cookie is only a preference, never proof of access. Bound actions pass
+  // their rendered organisation explicitly so another tab cannot redirect writes.
+  if (groupId !== undefined && !groupId.trim()) return null;
+  const selectedId = groupId ?? (await cookies()).get(ACTIVE_ORGANISATION_COOKIE)?.value;
+  const memberships = await getCellarMemberships(userId);
+  if (selectedId) return memberships.find((member) => member.groupId === selectedId) ?? null;
+  return memberships[0] ?? null;
+}
+
+export async function setActiveCellarOrganisation(groupId: string): Promise<void> {
+  (await cookies()).set(ACTIVE_ORGANISATION_COOKIE, groupId, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 30,
+  });
 }
 
 export async function getGroupRoster(groupId: string): Promise<TeamMember[]> {

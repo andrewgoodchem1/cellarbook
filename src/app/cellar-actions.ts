@@ -1,5 +1,6 @@
 "use server";
 
+import { canManageCustomerOrganisations } from "@/lib/cellar-owner";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 
@@ -24,6 +25,8 @@ import { siteUrl } from "@/lib/site";
 import {
   emptyCellarPayload,
   getCellarMembership,
+  getCellarMemberships,
+  setActiveCellarOrganisation,
   hasPendingCellarJoinRequest,
   hasOpenCellarInvitation,
   getGroupRoster,
@@ -292,7 +295,9 @@ async function assertWorkspaceChanges(
 export async function createCellarGroup(name: string, importedPayload?: unknown) {
   const currentUser = await requireUser();
   if (await hasPendingCellarJoinRequest(currentUser.id) || await hasOpenCellarInvitation(currentUser.email)) fail("Your invitation is waiting for admin approval. Do not create a new pub group.");
-  if (await getCellarMembership(currentUser.id)) fail("This account already belongs to a pub group.");
+  const memberships = await getCellarMemberships(currentUser.id);
+  if (memberships.length && !canManageCustomerOrganisations(currentUser)) fail("Only the configured platform owner can create additional organisations.");
+  if (memberships.length && importedPayload !== undefined) fail("New organisations must start empty.");
   const groupName = name.trim();
   if (groupName.length < 2 || groupName.length > 80) fail("Enter a group name between 2 and 80 characters.");
   if (importedPayload !== undefined && jsonSize(importedPayload) > 850_000) fail("The saved records are too large to bring across in one step.");
@@ -311,25 +316,45 @@ export async function createCellarGroup(name: string, importedPayload?: unknown)
   };
   payload.data.users = [rosterMember];
 
-  await db.transaction(async (tx) => {
-    await tx.insert(cellarGroup).values({ id: groupId, name: groupName, createdBy: currentUser.id });
-    await tx.insert(cellarMembership).values({ id: memberId, groupId, userId: currentUser.id, role: "Group Admin", siteIds: rosterMember.sites });
-    await tx.insert(cellarWorkspace).values({ groupId, payload: payload as unknown as Record<string, unknown>, revision: 1 });
-  });
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(cellarGroup).values({ id: groupId, name: groupName, createdBy: currentUser.id });
+      await tx.insert(cellarMembership).values({ id: memberId, groupId, userId: currentUser.id, role: "Group Admin", siteIds: rosterMember.sites });
+      await tx.insert(cellarWorkspace).values({ groupId, payload: payload as unknown as Record<string, unknown>, revision: 1 });
+    });
+  } catch (error) {
+    const cause = error instanceof Error && "cause" in error ? error.cause : error;
+    if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "23505" && "constraint" in cause && cause.constraint === "cellar_membership_user_idx") {
+      return { error: "The database still allows only one organisation per account. Ask the deployment administrator to apply migration 0001_multiple_organisations.sql, then retry. Your existing organisation is unchanged." };
+    }
+    throw error;
+  }
 
-  return { success: true };
+  await setActiveCellarOrganisation(groupId);
+  return { success: true, groupId };
 }
 
-export async function getCellarSnapshot() {
+export async function switchCellarOrganisation(groupId: string) {
+  if (typeof groupId !== "string" || !groupId.trim()) fail("Select an organisation.");
   const currentUser = await requireUser();
-  const member = await getCellarMembership(currentUser.id);
+  const member = await getCellarMembership(currentUser.id, groupId);
+  if (!member) fail("You don’t have access to this organisation.");
+  await setActiveCellarOrganisation(member.groupId);
+  return { groupId: member.groupId };
+}
+
+export async function getCellarSnapshot(groupId: string) {
+  const currentUser = await requireUser();
+  if (!groupId?.trim()) fail("Select an organisation.");
+  const member = await getCellarMembership(currentUser.id, groupId);
   if (!member) fail("Set up your pub group before opening the shared ledger.");
   return readCellarSnapshot(member, currentUser.id);
 }
 
 export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision: number, expectedGroupId: string) {
   const currentUser = await requireUser();
-  const member = await getCellarMembership(currentUser.id);
+  if (!expectedGroupId?.trim()) fail("Select an organisation.");
+  const member = await getCellarMembership(currentUser.id, expectedGroupId);
   if (!member) fail("Your staff access is no longer active.");
   if (member.groupId !== expectedGroupId) fail("Your pub group changed. Copy any unsaved edits before reopening this workspace.");
   if (!Number.isInteger(expectedRevision) || expectedRevision < 0) fail("Refresh CellarBook before saving these changes.");
@@ -402,17 +427,18 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
   return { revision: nextRevision };
 }
 
-export async function createCellarInvite(input: { name: string; email: string; role: Role; siteIds: string[] }) {
+export async function createCellarInvite(input: { name: string; email: string; role: Role; siteIds: string[] }, groupId: string) {
+  if (!groupId?.trim()) fail("Select an organisation.");
   const currentUser = await requireUser();
-  const member = await getCellarMembership(currentUser.id);
+  const member = await getCellarMembership(currentUser.id, groupId);
   if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can invite staff.");
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
   if (!name || name.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail("Add a name and a valid email address.");
   if (!roles.includes(input.role)) fail("Choose a valid staff role.");
   const existingAccount = await db.select({ id: user.id }).from(user).where(eq(user.email, email)).limit(1);
-  if (existingAccount.length && (await db.select({ id: cellarMembership.id }).from(cellarMembership).where(eq(cellarMembership.userId, existingAccount[0].id)).limit(1)).length) {
-    fail("That account already belongs to a pub group.");
+  if (existingAccount.length && (await db.select({ id: cellarMembership.id }).from(cellarMembership).where(and(eq(cellarMembership.userId, existingAccount[0].id), eq(cellarMembership.groupId, groupId))).limit(1)).length) {
+    fail("That account already belongs to this pub group.");
   }
   const snapshot = await readCellarSnapshot(member, currentUser.id);
   const siteIds = [...new Set(input.siteIds)].filter((id) => snapshot.data.sites.some((site) => site.id === id));
@@ -457,10 +483,10 @@ export async function acceptCellarInvite(token: string) {
   const rows = await db.select().from(cellarInvite).where(eq(cellarInvite.tokenHash, createHash("sha256").update(token).digest("hex"))).limit(1);
   const invite = rows[0];
   if (!invite || invite.email.toLowerCase() !== currentUser.email.toLowerCase()) fail("Use the exact email address this invitation was sent to.");
-  if ((await getCellarMembership(currentUser.id))?.groupId === invite.groupId) {
+  if (await getCellarMembership(currentUser.id, invite.groupId)) {
+    await setActiveCellarOrganisation(invite.groupId);
     return { status: "joined" as const };
   }
-  if (await getCellarMembership(currentUser.id)) fail("This account already belongs to another pub group. Ask your admin to review its access.");
   if (invite.acceptedAt || invite.expiresAt <= new Date()) fail("This invitation link is invalid or has expired. Ask the admin for a new invitation.");
   await db.insert(cellarJoinRequest).values({ id: randomUUID(), inviteId: invite.id, userId: currentUser.id })
     .onConflictDoNothing({ target: [cellarJoinRequest.inviteId, cellarJoinRequest.userId] });
@@ -470,7 +496,7 @@ export async function acceptCellarInvite(token: string) {
 export async function listCellarJoinRequests(groupId: string) {
   const currentUser = await requireUser();
   if (!groupId) fail("Select an organisation.");
-  const member = await getCellarMembership(currentUser.id);
+  const member = await getCellarMembership(currentUser.id, groupId);
   if (!member || member.groupId !== groupId || member.role !== "Group Admin") fail("Only a Group Admin can approve join requests.");
   const rows = await db.select({ id: cellarJoinRequest.id, name: user.name, email: user.email, emailVerified: user.emailVerified, accountCreatedAt: user.createdAt, requestedAt: cellarJoinRequest.createdAt, role: cellarInvite.role, siteIds: cellarInvite.siteIds, expiresAt: cellarInvite.expiresAt, acceptedAt: cellarInvite.acceptedAt })
     .from(cellarJoinRequest).innerJoin(cellarInvite, eq(cellarJoinRequest.inviteId, cellarInvite.id))
@@ -503,7 +529,7 @@ export async function reviewCellarJoinRequest(groupId: string, requestId: string
     const sites = normaliseCellarPayload(workspaces[0]?.payload).data.sites;
     const siteIds = invite.siteIds.filter((id) => sites.some((site) => site.id === id));
     if (!siteIds.length) fail("The assigned pubs no longer exist. Update the invitation first.");
-    const existing = await tx.select({ id: cellarMembership.id }).from(cellarMembership).where(eq(cellarMembership.userId, request.userId)).limit(1);
+    const existing = await tx.select({ id: cellarMembership.id }).from(cellarMembership).where(and(eq(cellarMembership.userId, request.userId), eq(cellarMembership.groupId, groupId))).limit(1);
     if (existing.length) fail("This account already has access. Review its existing membership instead.");
     await tx.insert(cellarMembership).values({ id: randomUUID(), groupId, userId: request.userId, role: invite.role, siteIds });
     await tx.update(cellarInvite).set({ acceptedAt: new Date() }).where(eq(cellarInvite.id, invite.id));
@@ -512,9 +538,10 @@ export async function reviewCellarJoinRequest(groupId: string, requestId: string
   return getGroupRoster(groupId);
 }
 
-export async function updateCellarMember(input: { id: string; role: Role; siteIds: string[] }) {
+export async function updateCellarMember(input: { id: string; role: Role; siteIds: string[] }, groupId: string) {
+  if (!groupId?.trim()) fail("Select an organisation.");
   const currentUser = await requireUser();
-  const member = await getCellarMembership(currentUser.id);
+  const member = await getCellarMembership(currentUser.id, groupId);
   if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can change staff access.");
   if (input.id === member.id) fail("You can’t change your own access here.");
   if (!roles.includes(input.role)) fail("Choose a valid staff role.");
@@ -534,9 +561,10 @@ export async function updateCellarMember(input: { id: string; role: Role; siteId
   return getGroupRoster(member.groupId);
 }
 
-export async function removeCellarMember(id: string) {
+export async function removeCellarMember(id: string, groupId: string) {
+  if (!groupId?.trim()) fail("Select an organisation.");
   const currentUser = await requireUser();
-  const member = await getCellarMembership(currentUser.id);
+  const member = await getCellarMembership(currentUser.id, groupId);
   if (!member || !can(member.role, "manage-users")) fail("Only a Group Admin can remove staff.");
   const inviteRows = await db.select({ id: cellarInvite.id }).from(cellarInvite)
     .where(and(eq(cellarInvite.id, id), eq(cellarInvite.groupId, member.groupId), isNull(cellarInvite.acceptedAt))).limit(1);
@@ -556,9 +584,10 @@ export async function removeCellarMember(id: string) {
   return getGroupRoster(member.groupId);
 }
 
-export async function startCellarPhotoUpload(input: { filename: string; contentType: string; size: number; siteId: string; documentType: DocumentType }) {
+export async function startCellarPhotoUpload(input: { filename: string; contentType: string; size: number; siteId: string; documentType: DocumentType }, groupId: string) {
+  if (!groupId?.trim()) fail("Select an organisation.");
   const currentUser = await requireUser();
-  const member = await getCellarMembership(currentUser.id);
+  const member = await getCellarMembership(currentUser.id, groupId);
   if (!member) fail("Join your pub group before uploading paperwork.");
   if (!allowedUploadTypes.has(input.contentType) || !Number.isInteger(input.size) || input.size <= 0 || input.size > 8 * 1024 * 1024) {
     fail("Choose a JPEG, PNG, WebP or GIF photo under 8 MB.");

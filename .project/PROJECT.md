@@ -76,3 +76,19 @@ requests do not create memberships, verify email, or allow accidental new-group
 setup. The panel refreshes every 15 seconds and on focus, with a manual refresh.
 Isolated Postgres regression tests run before every npm production build. Preserve
 this feature when reconciling the product/stocktake branch into main.
+
+Organisation switching is restored on the current product/stocktake/approval branch.
+The configured platform owner can create another empty organisation from
+/organisations; a name query parameter prefills the form without creating records
+on a GET. Existing memberships and stock books remain separate. Switch organisation
+is available on desktop and mobile navigation, and waits for saved workspace edits.
+Cookies select only among authenticated memberships; snapshot saves, invitations,
+staff management, scanning and photo uploads are explicitly bound to their rendered
+organisation so another tab cannot redirect writes. Invitation approvals remain
+Group Admin-only within the invited organisation and allow membership in multiple
+groups. Creation needs verified configured owner email or a configured immutable
+CELLARBOOK_OWNER_USER_ID; neither grants membership in other groups automatically.
+The reviewed migration migrations/0001_multiple_organisations.sql replaces the
+legacy one-membership-per-user index without deleting rows; it must be inspected
+and applied separately to production if that index is still unique. No schema
+migration or customer organisation is created merely by deploying this code.

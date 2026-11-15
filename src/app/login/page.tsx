@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 
 import SignInView from "@/components/cellar-book/SignInView";
 import { getUser, googleSignInEnabled } from "@/lib/auth";
-import { getCellarMembership, hasPendingCellarJoinRequest, hasOpenCellarInvitation } from "@/lib/cellar-workspace";
+import { getCellarMembership, getCellarMemberships, hasPendingCellarJoinRequest, hasOpenCellarInvitation } from "@/lib/cellar-workspace";
 
 function safeNextPath(value: string | undefined): string {
   return value && value.startsWith("/") && !value.startsWith("//") ? value : "/";
@@ -16,6 +16,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     if (await getCellarMembership(currentUser.id)) redirect(nextPath);
     if (nextPath.startsWith("/invite/accept")) redirect(nextPath);
     if (await hasPendingCellarJoinRequest(currentUser.id) || await hasOpenCellarInvitation(currentUser.email)) redirect("/joining");
+    if ((await getCellarMemberships(currentUser.id)).length) redirect("/organisations");
     redirect("/setup");
   }
   return <SignInView nextPath={nextPath} googleEnabled={googleSignInEnabled} />;

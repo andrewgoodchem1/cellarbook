@@ -638,21 +638,21 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (siteId === id) setSiteState(DEFAULT_SITE);
     return true;
   };
-  const inviteUser = async (person: { name: string; email: string; role: Role; sites: string[] }) => {
-    const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites });
+  const inviteUser = useCallback(async (person: { name: string; email: string; role: Role; sites: string[] }) => {
+    const result = await createCellarInvite({ name: person.name, email: person.email, role: person.role, siteIds: person.sites }, groupId);
     setData((current) => ({ ...current, users: result.roster }));
     return { inviteUrl: result.inviteUrl, emailSent: result.emailSent };
-  };
+  }, [groupId]);
   const updateUserRole = async (id: string, nextRole: Role, sites?: string[]) => {
     const target = data.users.find((person) => person.id === id);
     if (!target) return;
-    const roster = await updateCellarMember({ id, role: nextRole, siteIds: sites ?? target.sites });
+    const roster = await updateCellarMember({ id, role: nextRole, siteIds: sites ?? target.sites }, groupId);
     setData((current) => ({ ...current, users: roster }));
   };
   const removeUser = async (id: string) => {
     const target = data.users.find((user) => user.id === id);
     if (!target) return false;
-    const roster = await removeCellarMember(id);
+    const roster = await removeCellarMember(id, groupId);
     setData((current) => ({
       ...current,
       users: roster,
@@ -736,7 +736,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, groupId, saveStatus, retrySave]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, groupId, saveStatus, retrySave, inviteUser]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

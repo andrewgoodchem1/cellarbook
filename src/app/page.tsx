@@ -4,13 +4,14 @@ import CellarBookShell from "@/components/cellar-book/CellarBookShell";
 import GroupSetupView from "@/components/cellar-book/GroupSetupView";
 import SignInView from "@/components/cellar-book/SignInView";
 import { getUser, googleSignInEnabled } from "@/lib/auth";
-import { getCellarMembership, hasPendingCellarJoinRequest, hasOpenCellarInvitation, readCellarSnapshot } from "@/lib/cellar-workspace";
+import { getCellarMembership, getCellarMemberships, hasPendingCellarJoinRequest, hasOpenCellarInvitation, readCellarSnapshot } from "@/lib/cellar-workspace";
 
 export default async function Home() {
   const currentUser = await getUser();
   if (!currentUser) return <SignInView nextPath="/" googleEnabled={googleSignInEnabled} />;
   const member = await getCellarMembership(currentUser.id);
   if (!member) {
+    if ((await getCellarMemberships(currentUser.id)).length) redirect("/organisations");
     if (await hasPendingCellarJoinRequest(currentUser.id) || await hasOpenCellarInvitation(currentUser.email)) redirect("/joining");
     return <GroupSetupView memberName={currentUser.name} />;
   }

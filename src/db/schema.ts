@@ -119,7 +119,8 @@ export const cellarMembership = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("cellar_membership_user_idx").on(t.userId),
+    uniqueIndex("cellar_membership_group_user_idx").on(t.groupId, t.userId),
+    index("cellar_membership_user_idx").on(t.userId),
     index("cellar_membership_group_idx").on(t.groupId),
   ],
 );

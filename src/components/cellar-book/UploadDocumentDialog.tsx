@@ -217,7 +217,7 @@ export default function UploadDocumentDialog({ open, onOpenChange }: UploadDocum
         if (!photoId || !selected) return preparedDraft;
         const photo = preparedFiles.current.get(photoId) ?? selected.file;
         if (!supportedImageTypes.has(photo.type)) throw new Error("This photo format can’t be shared.");
-        const upload = await startCellarPhotoUpload({ filename: photo.name, contentType: photo.type, size: photo.size, siteId: draft.document.siteId, documentType: draft.document.type });
+        const upload = await startCellarPhotoUpload({ filename: photo.name, contentType: photo.type, size: photo.size, siteId: draft.document.siteId, documentType: draft.document.type }, groupId);
         const response = await fetch(upload.uploadUrl, { method: "PUT", headers: { "Content-Type": photo.type }, body: photo });
         if (!response.ok) throw new Error("The photo upload did not finish.");
         preparedDraft.document.sourcePhotoId = upload.publicUrl;

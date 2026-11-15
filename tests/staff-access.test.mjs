@@ -18,13 +18,15 @@ async function fixture() {
   const pg = new PGlite();
   const cache = new Map();
   let currentUser;
+  const cookieValues = new Map();
   let db;
   const mocks = {
     'server-only': {},
+    'next/headers': { cookies: async () => ({ get: name => cookieValues.has(name) ? { value: cookieValues.get(name) } : undefined, set: (name, value) => cookieValues.set(name, value) }) },
     '@/db': { get db() { return db; } },
-    '@/lib/auth': { requireUser: async () => { if (!currentUser) throw Error('Sign in'); return currentUser; } },
+    '@/lib/auth': { getUser: async () => currentUser, requireUser: async () => { if (!currentUser) throw Error('Sign in'); return currentUser; } },
     '@/lib/email': { sendEmailOrThrow: async () => {} },
-    '@/lib/storage': {},
+    '@/lib/storage': { createUploadUrl: async () => ({ uploadUrl: 'https://example.test/upload', publicUrl: 'https://example.test/photo' }) },
     '@/lib/site': { siteUrl: async () => 'https://example.test' },
   };
   function load(name) {
@@ -61,7 +63,7 @@ async function fixture() {
   await db.insert(schema.cellarWorkspace).values({ groupId: 'group', payload });
   const token = 'a'.repeat(64);
   await db.insert(schema.cellarInvite).values({ id: 'invite', groupId: 'group', email: 'staff@example.test', name: 'Staff', role: 'Bar Supervisor', siteIds: ['pub'], tokenHash: createHash('sha256').update(token).digest('hex'), invitedBy: 'admin', expiresAt: new Date(Date.now() + 86400000) });
-  return { pg, db, schema, workspace, actions, token, as: id => { currentUser = accounts.find(account => account.id === id); } };
+  return { pg, db, schema, workspace, actions, scanActions: load('@/app/actions'), token, cookieValues, as: id => { currentUser = accounts.find(account => account.id === id); } };
 }
 
 async function withFixture(fn) { const f = await fixture(); try { await fn(f); } finally { await f.pg.close(); } }
@@ -190,3 +192,160 @@ test('staff registration returns to the original private invitation, not new-gro
     assert.equal(destination, nextPath);
   } finally { global.window = previousWindow; }
 });
+
+async function withOwner(id, fn) {
+  const priorId = process.env.CELLARBOOK_OWNER_USER_ID;
+  const priorEmail = process.env.CELLARBOOK_OWNER_EMAIL;
+  process.env.CELLARBOOK_OWNER_USER_ID = id;
+  process.env.CELLARBOOK_OWNER_EMAIL = 'admin@example.test';
+  try { await fn(); } finally {
+    if (priorId === undefined) delete process.env.CELLARBOOK_OWNER_USER_ID; else process.env.CELLARBOOK_OWNER_USER_ID = priorId;
+    if (priorEmail === undefined) delete process.env.CELLARBOOK_OWNER_EMAIL; else process.env.CELLARBOOK_OWNER_EMAIL = priorEmail;
+  }
+}
+
+test('configured owner creates an empty second organisation, switches back and retains the existing records', () => withFixture(f => withOwner('admin', async () => {
+  f.as('admin');
+  const before = await f.actions.getCellarSnapshot('group');
+  const created = await f.actions.createCellarGroup('World Famous Dive Bars pubs');
+  assert.notEqual(created.groupId, 'group');
+  assert.equal(f.cookieValues.get(f.workspace.ACTIVE_ORGANISATION_COOKIE), created.groupId);
+  const memberships = await f.workspace.getCellarMemberships('admin');
+  assert.equal(memberships.length, 2);
+  assert.equal(memberships.find(m => m.groupId === created.groupId).groupName, 'World Famous Dive Bars pubs');
+  const fresh = await f.actions.getCellarSnapshot(created.groupId);
+  for (const field of ['sites', 'products', 'suppliers', 'documents', 'stockCounts']) {
+    if (field in fresh.data) assert.deepEqual(fresh.data[field], [], `${field} must start empty`);
+  }
+  assert.equal(fresh.role, 'Group Admin');
+  await f.actions.switchCellarOrganisation('group');
+  assert.equal((await f.workspace.getCellarMembership('admin')).groupId, 'group');
+  assert.deepEqual(await f.actions.getCellarSnapshot('group'), before);
+  assert.deepEqual((await f.db.select().from(f.schema.user).where(eq(f.schema.user.id, 'admin')))[0].emailVerified, false);
+  await f.actions.switchCellarOrganisation(created.groupId);
+  assert.equal((await f.workspace.getCellarMembership('admin')).groupId, created.groupId);
+})));
+
+test('organisation cookie is only a preference; inaccessible reads, saves and switching are rejected', () => withFixture(async f => {
+  f.as('admin');
+  f.cookieValues.set(f.workspace.ACTIVE_ORGANISATION_COOKIE, 'other');
+  assert.equal(await f.workspace.getCellarMembership('admin'), null);
+  await assert.rejects(f.actions.switchCellarOrganisation('other'), /access/);
+  await assert.rejects(f.actions.getCellarSnapshot('other'), /pub group/);
+  await assert.rejects(f.actions.saveCellarSnapshot(f.workspace.emptyCellarPayload(), 1, 'other'), /access/);
+  for (const id of ['', undefined]) {
+    await assert.rejects(f.actions.switchCellarOrganisation(id), /organisation/);
+    await assert.rejects(f.actions.getCellarSnapshot(id), /organisation/);
+  }
+}));
+
+test('stale tab saves and invites remain bound to its rendered organisation after switching', () => withFixture(f => withOwner('admin', async () => {
+  f.as('admin');
+  const created = await f.actions.createCellarGroup('Second group');
+  const original = await f.actions.getCellarSnapshot('group');
+  const changed = { ...original, data: { ...original.data, threshold: original.data.threshold + 1 } };
+  await f.actions.saveCellarSnapshot(changed, original.revision, 'group');
+  assert.equal((await f.actions.getCellarSnapshot('group')).data.threshold, changed.data.threshold);
+  assert.notEqual((await f.actions.getCellarSnapshot(created.groupId)).data.threshold, changed.data.threshold);
+  await f.actions.createCellarInvite({ name: 'Staff', email: 'staff@example.test', role: 'Site Manager', siteIds: ['privatePub'] }, 'group');
+  const [invite] = await f.db.select().from(f.schema.cellarInvite).where(eq(f.schema.cellarInvite.email, 'staff@example.test'));
+  assert.equal(invite.groupId, 'group');
+  assert.deepEqual(invite.siteIds, ['privatePub']);
+  assert.equal(f.cookieValues.get(f.workspace.ACTIVE_ORGANISATION_COOKIE), created.groupId);
+})));
+
+test('staff in another organisation can request and receive membership without losing existing access', () => withFixture(async f => {
+  f.as('staff');
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'staffOther', groupId: 'other', userId: 'staff', role: 'Bar Supervisor', siteIds: ['otherPub'] });
+  assert.equal((await f.actions.acceptCellarInvite(f.token)).status, 'pending');
+  f.as('admin');
+  const [request] = await f.actions.listCellarJoinRequests('group');
+  await f.actions.reviewCellarJoinRequest('group', request.id, true);
+  assert.equal((await f.workspace.getCellarMemberships('staff')).length, 2);
+  f.as('staff');
+  assert.equal((await f.actions.acceptCellarInvite(f.token)).status, 'joined');
+  assert.equal((await f.workspace.getCellarMembership('staff')).groupId, 'group');
+  await f.actions.switchCellarOrganisation('other');
+  assert.equal((await f.workspace.getCellarMembership('staff')).groupId, 'other');
+}));
+
+test('creation requires the configured owner and never imports another organisation records', () => withFixture(f => withOwner('admin', async () => {
+  f.as('otherAdmin');
+  await assert.rejects(f.actions.createCellarGroup('Unauthorised'), /configured platform owner/);
+  f.as('admin');
+  await assert.rejects(f.actions.createCellarGroup('Copy', f.workspace.emptyCellarPayload()), /start empty/);
+  assert.equal((await f.workspace.getCellarMemberships('admin')).length, 1);
+})));
+
+test('organisation UI uses the supplied name and switches only after the server authorises access', async () => {
+  let index = 0;
+  let submitted;
+  let switched;
+  let destination;
+  let deny = false;
+  const View = component('OrganisationsView', {
+    react: { useState: initial => [index++ === 0 ? initial : initial, () => {}] },
+    '@/app/cellar-actions': {
+      createCellarGroup: async name => { submitted = name; return { success: true, groupId: "new" }; },
+      switchCellarOrganisation: async id => { if (deny) throw Error('No access'); switched = id; },
+    },
+  });
+  const previousWindow = global.window;
+  global.window = { location: { replace: value => { destination = value; } } };
+  try {
+    const tree = View({ organisations: [{ id: 'group', name: 'Existing group', role: 'Group Admin' }], activeId: 'group', canCreate: true, ownerNeedsVerification: false, memberId: 'admin', memberEmail: 'admin@example.test', initialName: 'World Famous Dive Bars pubs' });
+    await nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+    assert.equal(submitted, 'World Famous Dive Bars pubs');
+    assert.equal(destination, '/');
+    destination = undefined;
+    const open = nodes(tree).find(node => node.props?.children === 'Open');
+    await open.props.onClick();
+    assert.equal(switched, 'group');
+    assert.equal(destination, '/');
+    destination = undefined;
+    deny = true;
+    await open.props.onClick();
+    assert.equal(destination, undefined, 'no navigation after rejected switch');
+  } finally { global.window = previousWindow; }
+});
+
+test('legacy single-account index rolls creation back safely; reviewed migration preserves memberships and enables a second organisation', () => withFixture(f => withOwner('admin', async () => {
+  f.as('admin');
+  await f.pg.exec('CREATE UNIQUE INDEX cellar_membership_user_idx ON cellar_membership(user_id)');
+  const groupsBefore = await f.db.select().from(f.schema.cellarGroup);
+  const membersBefore = await f.db.select().from(f.schema.cellarMembership);
+  assert.match((await f.actions.createCellarGroup('World Famous Dive Bars pubs')).error, /migration 0001/);
+  assert.deepEqual(await f.db.select().from(f.schema.cellarGroup), groupsBefore);
+  assert.deepEqual(await f.db.select().from(f.schema.cellarMembership), membersBefore);
+  const sql = fs.readFileSync(path.join(root, 'migrations/0001_multiple_organisations.sql'), 'utf8');
+  await f.pg.exec(sql);
+  await f.pg.exec(sql);
+  assert.deepEqual(await f.db.select().from(f.schema.cellarMembership), membersBefore);
+  const created = await f.actions.createCellarGroup('World Famous Dive Bars pubs');
+  assert.equal((await f.workspace.getCellarMembership('admin', created.groupId)).role, 'Group Admin');
+  assert.deepEqual((await f.actions.getCellarSnapshot('group')).data.sites.map(site => site.id), ['pub', 'privatePub']);
+})));
+
+test('staff management and photo uploads use the explicit group, rejecting foreign groups and pubs', () => withFixture(async f => {
+  f.as('staff'); await f.actions.acceptCellarInvite(f.token);
+  f.as('admin'); const [request] = await f.actions.listCellarJoinRequests('group');
+  await f.actions.reviewCellarJoinRequest('group', request.id, true);
+  const member = await f.workspace.getCellarMembership('staff', 'group');
+  f.cookieValues.set(f.workspace.ACTIVE_ORGANISATION_COOKIE, 'other');
+  await f.actions.updateCellarMember({ id: member.id, role: 'Site Manager', siteIds: ['pub'] }, 'group');
+  assert.equal((await f.workspace.getCellarMembership('staff', 'group')).role, 'Site Manager');
+  await assert.rejects(f.actions.updateCellarMember({ id: member.id, role: 'Group Admin', siteIds: ['pub'] }, 'other'), /Group Admin/);
+  await assert.rejects(f.actions.removeCellarMember(member.id, 'other'), /Group Admin/);
+  const upload = { filename: 'test.jpg', contentType: 'image/jpeg', size: 32, siteId: 'pub', documentType: 'Delivery note' };
+  assert.ok((await f.actions.startCellarPhotoUpload(upload, 'group')).uploadUrl);
+  await assert.rejects(f.actions.startCellarPhotoUpload(upload, 'other'), /pub group/);
+  await assert.rejects(f.actions.startCellarPhotoUpload({ ...upload, siteId: 'foreignPub' }, 'group'), /can’t upload/);
+}));
+
+test('scanning rejects missing or inaccessible organisations before any external API access', () => withFixture(async f => {
+  f.as('admin');
+  const form = new FormData();
+  assert.match((await f.scanActions.scanSupplierDocument(form)).error, /Select an organisation/);
+  form.set('groupId', 'other');
+  assert.match((await f.scanActions.scanSupplierDocument(form)).error, /Join a pub group/);
+}));

@@ -86,7 +86,9 @@ function parseExtraction(value: unknown): SupplierDocumentExtraction | null {
 export async function scanSupplierDocument(formData: FormData): Promise<{ extraction: SupplierDocumentExtraction } | { error: string }> {
   const currentUser = await getUser();
   if (!currentUser) return { error: "Sign in before scanning paperwork." };
-  const member = await getCellarMembership(currentUser.id);
+  const groupId = formData.get("groupId");
+  if (typeof groupId !== "string" || !groupId.trim()) return { error: "Select an organisation before scanning." };
+  const member = await getCellarMembership(currentUser.id, groupId);
   if (!member) return { error: "Join a pub group before scanning paperwork." };
   if (formData.get("groupId") !== member.groupId) return { error: "Your pub group changed. Reopen the upload before scanning." };
   const apiKey = process.env.OPENAI_API_KEY;

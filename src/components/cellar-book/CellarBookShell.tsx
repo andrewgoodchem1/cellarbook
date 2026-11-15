@@ -103,6 +103,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const siteOptions = role === "Group Admin" ? [{ id: "group", name: "All sites", town: "Group" }, ...sites] : allowedSites;
   const selectedSite = siteOptions.find((site) => site.id === siteId);
 
+  const organisationLink = <Button nativeButton={false} variant="outline" className="mt-2 w-full text-xs" render={<Link href="/organisations" onClick={(event) => { if (saveStatus !== "saved") { event.preventDefault(); window.alert("Wait for your changes to save before switching organisations. Use Retry if saving failed."); } }} />}>Switch organisation</Button>;
+
   const handleSiteChange = (value: string | null) => {
     if (!value) return;
     if (value === "group" && role !== "Group Admin") {
@@ -166,6 +168,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
         <div className="px-3 pt-4">
           <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Your site</p>
           {siteSelector}
+          {organisationLink}
         </div>
         <div className="mt-5 px-3">
           <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Workspace</p>
@@ -190,7 +193,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
                 <SheetTitle className="font-heading text-2xl">CellarBook</SheetTitle>
                 <Button variant="ghost" size="icon" aria-label="Close navigation" onClick={() => setMobileOpen(false)}><X size={18} /></Button>
               </div>
-              <div className="px-3 pt-4"><p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Your site</p>{siteSelector}</div>
+              <div className="px-3 pt-4"><p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Your site</p>{siteSelector}{organisationLink}</div>
               <div className="mt-5 px-3"><p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Workspace</p>{renderNav(true)}</div>
             </SheetContent>
           </Sheet>
