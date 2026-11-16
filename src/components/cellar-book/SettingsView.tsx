@@ -4,7 +4,7 @@ import { formatQuantity } from "@/lib/cellar-utils";
 
 import { useState } from "react";
 import Link from "next/link";
-import { DatabaseBackup, Download, FileScan, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { DatabaseBackup, Download, FileText, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -15,8 +15,8 @@ import { productLabel, roles, type PermissionAction } from "@/lib/cellar-data";
 import { downloadCsv, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
 
 const permissions: Array<{ action: PermissionAction; label: string }> = [
-  { action: "upload-any", label: "Upload any paperwork" },
-  { action: "upload-delivery", label: "Upload delivery notes" },
+  { action: "upload-any", label: "Add any paperwork" },
+  { action: "upload-delivery", label: "Add delivery notes" },
   { action: "approve", label: "Approve & post stock" },
   { action: "edit", label: "Edit paperwork & pub setup" },
   { action: "manage-products", label: "Add & edit products (View supplier prices required)" },
@@ -50,14 +50,13 @@ export default function SettingsView() {
         <TabsList variant="line" className="w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-border p-0">
           <TabsTrigger value="overview" className="flex-none px-3 py-2 text-xs sm:text-sm">Overview</TabsTrigger>
           <TabsTrigger value="roles" className="flex-none px-3 py-2 text-xs sm:text-sm">Roles &amp; permissions</TabsTrigger>
-          <TabsTrigger value="scan" className="flex-none px-3 py-2 text-xs sm:text-sm">Document scan</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="mt-5 space-y-4">
           <section className="grid gap-4 xl:grid-cols-2">
             <article className="rounded-md border border-border bg-card p-4 sm:p-5"><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><SlidersHorizontal size={14} /> Organisation</div><h2 className="mt-2 truncate font-heading text-[24px]">{groupName}</h2><p className="mt-1 text-xs text-muted-foreground">Your shared pub stock book</p><div className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-3 sm:grid-cols-4"><div className="min-w-0"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Pubs · {formatQuantity(visibleSites.length)}</span><p className="mt-1 max-h-16 overflow-y-auto break-words text-xs leading-5">{visibleSites.map((site) => site.name).join(", ") || "No assigned pubs"}</p></div><div className="min-w-0"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Products</span><strong className="mt-1 block text-lg tabular-nums">{formatQuantity(data.products.filter((product) => !product.archived).length)}</strong></div><div className="min-w-0"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Team · {canDo("view-team") ? visibleStaff.length : "—"}</span><p className="mt-1 max-h-16 overflow-y-auto break-words text-xs leading-5">{canDo("view-team") ? visibleStaff.map((user) => user.name).join(", ") || "No active staff" : "Not available for this role"}</p></div><div className="min-w-0"><span className="block text-[9px] uppercase tracking-wide text-muted-foreground">Suppliers · {formatQuantity(visibleSuppliers.length)}</span><p className="mt-1 max-h-16 overflow-y-auto break-words text-xs leading-5">{visibleSuppliers.map((supplier) => supplier.name).join(", ") || "No assigned suppliers"}</p></div></div></article>
 
-            <article className="rounded-md border border-border bg-card p-4 sm:p-5"><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><FileScan size={14} /> Document scanning</div><h2 className="mt-2 font-heading text-[24px]">Read supplier paperwork from a photo</h2><p className="mt-2 text-xs leading-5 text-muted-foreground">Take a picture on your phone or upload a PDF. CellarBook prepares an editable draft for delivery notes, credit notes and invoices; check it before approving any stock change.</p>{canUploadDocuments ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} variant="outline" className="mt-4 gap-2"><FileScan size={14} /> Open document inbox</Button> : <p className="mt-4 text-[10px] text-muted-foreground">Your current role can review paperwork but can’t upload documents.</p>}</article>
+            <article className="rounded-md border border-border bg-card p-4 sm:p-5"><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary"><FileText size={14} /> Supplier paperwork</div><h2 className="mt-2 font-heading text-[24px]">Enter supplier paperwork manually</h2><p className="mt-2 text-xs leading-5 text-muted-foreground">Enter delivery notes, credit notes and invoices by hand, then check the details before approving any stock change. Existing documents remain available.</p>{canUploadDocuments ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} variant="outline" className="mt-4 gap-2"><FileText size={14} /> Open document inbox</Button> : <p className="mt-4 text-[10px] text-muted-foreground">Your current role can review paperwork but can’t add documents.</p>}</article>
           </section>
 
           {isAdmin && <>
@@ -91,7 +90,6 @@ export default function SettingsView() {
           </section>
         </TabsContent>
 
-        <TabsContent value="scan" className="mt-5"><section className="grid min-h-72 place-items-center rounded-md border border-border bg-card p-6 text-center sm:p-10"><div className="max-w-xl"><span className="mx-auto grid size-12 place-items-center rounded-full bg-accent text-primary"><FileScan size={20} /></span><p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.15em] text-primary">Supplier paperwork</p><h2 className="mt-1 font-heading text-2xl">Camera photos and PDFs become editable drafts</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">Scan delivery notes, credit notes and invoices, then review supplier details, dates, product lines and totals. Unmatched products stay flagged, and stock changes only after approval.</p>{canUploadDocuments ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} variant="outline" className="mt-5 gap-2"><FileScan size={14} /> Start a document scan</Button> : <p className="mt-5 text-xs text-muted-foreground">Your current role can review paperwork but can’t upload documents.</p>}</div></section></TabsContent>
       </Tabs>
     </div>
   );

@@ -343,13 +343,22 @@ test('staff management and photo uploads use the explicit group, rejecting forei
   await assert.rejects(f.actions.startCellarPhotoUpload({ ...upload, siteId: 'foreignPub' }, 'group'), /can’t upload/);
 }));
 
-test('scanning rejects missing or inaccessible organisations before any external API access', () => withFixture(async f => {
-  f.as('admin');
-  const form = new FormData();
-  assert.match((await f.scanActions.scanSupplierDocument(form)).error, /Select an organisation/);
-  form.set('groupId', 'other');
-  assert.match((await f.scanActions.scanSupplierDocument(form)).error, /Join a pub group/);
-}));
+test('document scanning is disabled for every caller without reading files or calling external services', async () => {
+  const source = fs.readFileSync(path.join(root, 'src/app/actions.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const mod = { exports: {} };
+  new Function('require', 'module', 'exports', compiled)(() => { throw Error('Disabled scanning must not load auth, database or provider code'); }, mod, mod.exports);
+  const previousFetch = global.fetch;
+  global.fetch = () => { throw Error('Scanning must not send network requests'); };
+  try {
+    const form = new FormData();
+    form.set('groupId', 'group');
+    form.set('file', new File(['paperwork'], 'delivery.pdf', { type: 'application/pdf' }));
+    for (const input of [undefined, form]) {
+      assert.match((await mod.exports.scanSupplierDocument(input)).error, /unavailable for now/);
+    }
+  } finally { global.fetch = previousFetch; }
+});
 
 test('Dive Bars theme applies immediately, reaches portals and cleans up for the amber organisation', () => {
   let cleanup;
@@ -1215,3 +1224,71 @@ test('missing grant schema fails closed and migration never enables users automa
   assert.equal((await f.db.select().from(f.schema.cellarGlobalAdminGrant)).length, 0);
   assert.equal(await f.workspace.getCellarMembership('otherAdmin', 'group'), null);
 }));
+
+test('manual-only intake creates an unsaved draft, preserves old drafts and offers no file or camera controls', () => withFixture(async f => {
+  let states = [];
+  let index = 0;
+  let permitted = ['upload-any'];
+  let savedDrafts;
+  let destination;
+  let closed;
+  const oldDraft = { id: 'old-scanned-draft', source: 'scan', document: { id: 'old-document' } };
+  const data = { sites: [{ id: 'pub', name: 'Our pub' }, { id: 'foreign', name: 'Private pub' }], suppliers: [{ id: 'supplier', name: 'Supplier', archived: false }, { id: 'retired', name: 'Retired', archived: true }], products: [] };
+  const Dialog = component('UploadDocumentDialog', {
+    react: { useState: initial => { const n = index++; if (!(n in states)) states[n] = initial; return [states[n], value => { states[n] = value; }]; } },
+    'next/navigation': { useRouter: () => ({ push: path => { destination = path; } }) },
+    '@/lib/cellar-upload': f.load('@/lib/cellar-upload'),
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'group', reviewDrafts: [oldDraft], lastSupplierId: 'supplier', setLastSupplierId: () => {}, setReviewDrafts: drafts => { savedDrafts = drafts; }, canDo: action => permitted.includes(action), allowedSiteIds: ['pub'] }) },
+  });
+  const props = { open: true, onOpenChange: value => { closed = value; } };
+  const render = () => { index = 0; const inner = Dialog(props); return inner.type(inner.props); };
+  let tree = render();
+  assert.equal(nodes(tree).some(node => node.type === 'input' && node.props.type === 'file'), false);
+  assert.equal(nodes(tree).some(node => node.props?.capture || node.props?.onDrop), false);
+  const selections = nodes(tree).filter(node => node.props?.onValueChange);
+  assert.equal(selections.length, 3);
+  assert.equal(selections[0].props.value, 'supplier');
+  assert.equal(selections[1].props.value, 'pub');
+  selections[2].props.onValueChange('Credit note');
+  tree = render();
+  const submit = nodes(tree).find(node => node.props?.onClick && node.props?.disabled !== undefined);
+  assert.equal(submit.props.disabled, false);
+  submit.props.onClick();
+  assert.equal(savedDrafts.length, 2);
+  assert.equal(savedDrafts[0], oldDraft, 'existing scan drafts must not be removed');
+  assert.equal(savedDrafts[1].source, 'manual');
+  assert.equal(savedDrafts[1].reviewStatus, 'Unsaved');
+  assert.equal(savedDrafts[1].document.type, 'Credit note');
+  assert.equal(savedDrafts[1].document.siteId, 'pub');
+  assert.equal(savedDrafts[1].document.supplierId, 'supplier');
+  assert.equal(destination, '/inbox/review');
+  assert.equal(closed, false);
+  assert.equal(Dialog({ ...props, open: false }), null);
+
+  // Delivery-only users cannot switch to invoices, even with a stale event.
+  states = []; permitted = ['upload-delivery'];
+  tree = render();
+  nodes(tree).filter(node => node.props?.onValueChange)[2].props.onValueChange('Invoice');
+  assert.equal(nodes(render()).filter(node => node.props?.onValueChange)[2].props.value, 'Delivery note');
+  permitted = [];
+  tree = render();
+  const denied = nodes(tree).find(node => node.props?.onClick && node.props?.disabled !== undefined);
+  assert.equal(denied.props.disabled, true);
+  savedDrafts = undefined;
+  denied.props.onClick();
+  assert.equal(savedDrafts, undefined);
+
+  permitted = ['upload-any']; states = [];
+  data.suppliers = [];
+  assert.equal(nodes(render()).find(node => node.props?.onClick && node.props?.disabled !== undefined).props.disabled, true);
+}));
+
+test('settings no longer exposes a document scan tab or scan CTA', () => {
+  const Settings = component('SettingsView', {
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [], suppliers: [], users: [], products: [], documents: [] }, role: 'Group Admin', groupName: 'Our group', allowedSiteIds: [], canDo: () => true, canForRole: () => true, setRolePermission() {}, setThreshold() {} }) },
+  });
+  const tree = Settings();
+  assert.equal(nodes(tree).some(node => node.props?.value === 'scan'), false);
+  const source = fs.readFileSync(path.join(root, 'src/components/cellar-book/SettingsView.tsx'), 'utf8');
+  assert.equal(source.includes('Start a document scan'), false);
+});
