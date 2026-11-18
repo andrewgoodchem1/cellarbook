@@ -1,9 +1,11 @@
 "use client";
 
+import { applyRecipeWastage, validCocktailRecipe } from "@/lib/cellar-recipe-wastage";
+import type { WastageRecord } from "@/lib/cellar-operations";
 import { canCompleteReviewedCount } from "@/lib/cellar-count-progress";
 import { setCountProductSold, setSiteProductSold } from "@/lib/cellar-count-range";
 import { transferCaseSize, individualTransferQuantity } from "@/lib/cellar-transfer-units";
-import { cocktailsPerMeasure, premixMlPerCocktail } from "@/lib/cellar-cocktail-portions";
+import { premixMlPerCocktail } from "@/lib/cellar-cocktail-portions";
 import { pendingCountItems, resolveUnlistedItem } from "@/lib/cellar-unlisted-count";
 import { mayDeleteStockCount } from "@/lib/cellar-draught-count";
 
@@ -116,6 +118,8 @@ interface CellarBookContextValue {
   resolveCountItem: (countId: string, itemId: string, product: Product) => boolean;
   addProduct: (product: Product) => boolean;
   updateProduct: (product: Product) => boolean;
+  updateSitePar: (productId: string, targetSiteId: string, par: number | null) => boolean;
+  recordWastage: (records: WastageRecord[]) => string | null;
   saveCocktailRecipe: (recipe: CocktailRecipe) => boolean;
   deleteCocktailRecipe: (recipeId: string) => boolean;
   recordCocktailBatch: (recipeId: string, siteId: string) => boolean;
@@ -484,8 +488,28 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     setData((current) => ({ ...current, products: current.products.map((item) => item.id === product.id ? product : item) }));
     return true;
   };
+  const updateSitePar = (productId: string, targetSiteId: string, par: number | null) => {
+    if (!["Group Admin", "Site Manager"].includes(role) || !allowedSiteIds.includes(targetSiteId) || (par !== null && (!Number.isFinite(par) || par < 0))) return false;
+    const product = data.products.find((item) => item.id === productId && !item.archived && !item.recipeId);
+    if (!product || !canUseProductSupplier(data.suppliers, product.supplierId, [targetSiteId])) return false;
+    setData((current) => ({ ...current, products: current.products.map((item) => {
+      if (item.id !== productId) return item;
+      const parBySite = { ...item.parBySite };
+      if (par === null) delete parBySite[targetSiteId]; else parBySite[targetSiteId] = par;
+      return { ...item, parBySite };
+    }) }));
+    return true;
+  };
+  const recordWastage = (records: WastageRecord[]) => {
+    if (!can(role, "record-wastage", rolePermissionOverrides) || !records.length || records.some((record) => !allowedSiteIds.includes(record.siteId) || !data.products.some((product) => product.id === record.productId && !product.archived) || !record.date || !Number.isFinite(record.quantity) || record.quantity <= 0)) return "Choose valid wastage at an assigned pub.";
+    const result = applyRecipeWastage(data, records);
+    if ("error" in result) return result.error;
+    setData(result.data);
+    setOperations((current) => ({ ...current, wastage: [...result.records.map((record) => ({ ...record, recordedBy: memberName })), ...current.wastage] }));
+    return null;
+  };
   const saveCocktailRecipe = (recipe: CocktailRecipe) => {
-    if (!can(role, "edit", rolePermissionOverrides) || !recipe.name.trim() || !recipe.premixIngredients.length || !recipe.servingIngredients.length || recipe.premixYieldMl <= 0 || recipe.measureMl <= 0 || !Number.isInteger(cocktailsPerMeasure(recipe)) || cocktailsPerMeasure(recipe) < 1 || cocktailsPerMeasure(recipe) > 20) return false;
+    if (role !== "Group Admin" || !validCocktailRecipe(recipe, data.products)) return false;
     const savedRecipe = { ...recipe, name: recipe.name.trim(), premixYieldMl: cocktailPremixYieldMl(recipe, data.products) };
     setData((current) => {
       const linkedProduct = recipeProduct(savedRecipe, current.products, can(role, "view-prices", rolePermissionOverrides));
@@ -529,7 +553,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   };
   const canUseRecipeSite = (targetSiteId: string) => allowedSiteIds.includes(targetSiteId) && data.sites.some((site) => site.id === targetSiteId);
   const recordCocktailBatch = (recipeId: string, targetSiteId: string) => {
-    if (!can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId)) return false;
+    if (role === "Bar Staff" || !can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId)) return false;
     const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
     const changes = recipe ? recipeStockChanges(recipe.premixIngredients) : null;
     if (!recipe || !changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
@@ -551,7 +575,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const recordCocktailServings = (recipeId: string, targetSiteId: string, servings: number) => {
-    if (!can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId) || !Number.isInteger(servings) || servings <= 0) return false;
+    if (role === "Bar Staff" || !can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId) || !Number.isInteger(servings) || servings <= 0) return false;
     const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
     if (!recipe || (recipe.premixStockMlBySite[targetSiteId] ?? 0) < premixMlPerCocktail(recipe) * servings) return false;
     const mixerIngredients = recipe.servingIngredients.map((ingredient) => ({ ...ingredient, quantityMl: ingredient.quantityMl * servings }));
@@ -760,6 +784,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     addProduct,
     resolveCountItem,
     updateProduct,
+    updateSitePar,
+    recordWastage,
     saveCocktailRecipe,
     deleteCocktailRecipe,
     recordCocktailBatch,

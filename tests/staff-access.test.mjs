@@ -1816,3 +1816,246 @@ test('saved-history panel fetches server events and exports original and new val
   assert.match(JSON.stringify(tree), /Access denied/);
   assert.equal(nodes(tree).find(n => n.props?.children === 'Export history CSV').props.disabled, true);
 });
+
+function cocktailWastageData(f) {
+  const data = f.load('@/lib/cellar-data').createEmptyState();
+  data.sites = [{ id: 'pub', name: 'Pub' }, { id: 'privatePub', name: 'Private' }];
+  data.suppliers = [{ id: 'supplier', name: 'Supplier', sites: ['pub', 'privatePub'], categories: ['Spirits', 'Soft Drinks'] }];
+  data.products = [
+    { id: 'vodka', name: 'Vodka', category: 'Spirits', unit: 'each', pack: '700ml', containerMl: 700, cost: 14, par: 3, stock: { pub: 10, privatePub: 20 }, opening: {}, supplierId: 'supplier' },
+    { id: 'mixer', name: 'Postmix', category: 'Soft Drinks', unit: 'litre', pack: '1 litre', postMixWaterParts: 5, cost: 6, par: 3, stock: { pub: 10, privatePub: 20 }, opening: {}, supplierId: 'supplier' },
+    { id: 'mix', recipeId: 'recipe', name: 'Cocktail Mix', category: 'Cocktail mixes', unit: 'ml', pack: '700ml premix', cost: 14, par: 0, stock: {}, opening: {}, supplierId: '__house-made__' },
+  ];
+  data.cocktailRecipes = [{ id: 'recipe', name: 'Cocktail Mix', premixIngredients: [{ productId: 'vodka', quantityMl: 700 }], premixYieldMl: 700, measureMl: 100, cocktailsPerMeasure: 2, servingIngredients: [{ productId: 'mixer', quantityMl: 150 }], premixStockMlBySite: { pub: 1000, privatePub: 2000 }, batches: [], serves: [] }];
+  return data;
+}
+function recipeWaste(id = 'w', productId = 'mix', quantity = 1) {
+  return { id, productId, quantity, unit: 'pour', siteId: 'pub', date: '2026-11-18', itemName: 'Cocktail Mix', recordedBy: 'Forged', notes: '' };
+}
+
+test('full cocktail wastage consumes 100ml prepared premix plus both cocktails’ mixers, not raw batch ingredients twice', () => withFixture(async f => {
+  const data = cocktailWastageData(f);
+  const lib = f.load('@/lib/cellar-recipe-wastage');
+  const result = lib.applyRecipeWastage(data, [recipeWaste()]);
+  assert.equal('error' in result, false);
+  assert.equal(result.data.cocktailRecipes[0].premixStockMlBySite.pub, 900);
+  assert.equal(result.data.cocktailRecipes[0].premixStockMlBySite.privatePub, 2000);
+  assert.equal(result.data.products[0].stock.pub, 10, 'raw vodka was deducted when making the batch, never again');
+  assert.equal(result.data.products[1].stock.pub, 9.95, '300ml finished postmix uses 50ml syrup');
+  assert.equal(result.data.products[1].stock.privatePub, 20);
+  assert.equal(result.records[0].recipeWastage.premixMl, 100);
+  assert.equal(result.records[0].recipeWastage.mixers[0].quantityMl, 300);
+  assert.ok(Math.abs(result.records[0].recipeWastage.estimatedCost - 2.3) < 1e-9);
+  assert.match(result.records[0].notes, /100 ml premix.*300 ml Postmix/);
+  assert.equal(data.cocktailRecipes[0].premixStockMlBySite.pub, 1000, 'source state not mutated');
+  const multiple = lib.applyRecipeWastage(data, [recipeWaste('w1'), recipeWaste('w2', 'mix', 2)]);
+  assert.equal(multiple.data.cocktailRecipes[0].premixStockMlBySite.pub, 700);
+  assert.equal(multiple.data.products[1].stock.pub, 9.85);
+  for (const quantity of [0, -1, .5, Infinity, NaN]) assert.equal('error' in lib.applyRecipeWastage(data, [recipeWaste('bad', 'mix', quantity)]), true);
+  const noPremix = structuredClone(data); noPremix.cocktailRecipes[0].premixStockMlBySite.pub = 0;
+  assert.equal('error' in lib.applyRecipeWastage(noPremix, [recipeWaste()]), true);
+  const noMixer = structuredClone(data); noMixer.products[1].stock.pub = 0;
+  assert.equal('error' in lib.applyRecipeWastage(noMixer, [recipeWaste()]), true);
+}));
+
+test('mystery shots explicitly permit no mixer and deduct only their configured premix measure', () => withFixture(async f => {
+  const data = cocktailWastageData(f), lib = f.load('@/lib/cellar-recipe-wastage');
+  const shot = { ...data.cocktailRecipes[0], kind: 'shot', name: 'Mystery shot', measureMl: 25, cocktailsPerMeasure: 1, servingIngredients: [] };
+  assert.equal(lib.validCocktailRecipe(shot, data.products), true);
+  assert.equal(lib.validCocktailRecipe({ ...shot, kind: 'cocktail' }, data.products), false);
+  assert.equal(lib.validCocktailRecipe({ ...shot, servingIngredients: [{ productId: 'mixer', quantityMl: 10 }] }, data.products), false);
+  data.cocktailRecipes = [shot];
+  const result = lib.applyRecipeWastage(data, [recipeWaste('shot', 'mix', 4)]);
+  assert.equal(result.data.cocktailRecipes[0].premixStockMlBySite.pub, 900);
+  assert.equal(result.records[0].recipeWastage.premixMl, 100);
+  assert.deepEqual(result.records[0].recipeWastage.mixers, []);
+  assert.equal(result.data.products[1].stock.pub, 10);
+  assert.match(result.records[0].notes, /no mixer/);
+}));
+
+test('bar staff recipe wastage saves stock and record atomically; forgery, cross-pub access and re-deduction are refused', () => withFixture(async f => {
+  const data = cocktailWastageData(f);
+  const payload = f.workspace.emptyCellarPayload(); payload.data = data;
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'barstaff', userId: 'staff', groupId: 'group', role: 'Bar Staff', siteIds: ['pub'] });
+  f.as('staff');
+  const lib = f.load('@/lib/cellar-recipe-wastage');
+  let snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].cost, 0, 'bar staff cannot see supplier prices');
+  const applied = lib.applyRecipeWastage(snapshot.data, [recipeWaste()]);
+  const missingStock = structuredClone(snapshot); missingStock.operations.wastage = applied.records;
+  await assert.rejects(f.actions.saveCellarSnapshot(missingStock, snapshot.revision, 'group'), /premix stock deduction/);
+  const forged = { ...snapshot, data: applied.data, operations: { ...snapshot.operations, wastage: structuredClone(applied.records) } };
+  forged.operations.wastage[0].recipeWastage.premixMl = 50;
+  await assert.rejects(f.actions.saveCellarSnapshot(forged, snapshot.revision, 'group'), /exact premix and mixer/);
+  const valid = { ...snapshot, data: applied.data, operations: { ...snapshot.operations, wastage: applied.records } };
+  await f.actions.saveCellarSnapshot(valid, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.cocktailRecipes[0].premixStockMlBySite.pub, 900);
+  assert.equal(snapshot.data.products[1].stock.pub, 9.95);
+  assert.equal(snapshot.operations.wastage[0].recordedBy, 'staff');
+  assert.equal(snapshot.operations.wastage[0].recipeWastage.estimatedCost, 0, 'saved costs stay private');
+  const altered = structuredClone(snapshot); altered.operations.wastage[0].quantity = 2;
+  await assert.rejects(f.actions.saveCellarSnapshot(altered, snapshot.revision, 'group'), /cannot be edited/);
+  const stock = structuredClone(snapshot); stock.data.products[0].stock.pub = 0;
+  await assert.rejects(f.actions.saveCellarSnapshot(stock, snapshot.revision, 'group'), /only through configured recipe wastage/);
+  const clean = structuredClone(snapshot); clean.operations.cleaning = [{ id: 'clean', siteId: 'pub' }];
+  await assert.rejects(f.actions.saveCellarSnapshot(clean, snapshot.revision, 'group'), /not line cleaning/);
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.cocktailRecipes[0].premixStockMlBySite.pub, 900, 'saving an existing entry never deducts twice');
+  const foreign = structuredClone(snapshot); foreign.operations.wastage.push({ ...recipeWaste('foreign'), siteId: 'privatePub' });
+  await assert.rejects(f.actions.saveCellarSnapshot(foreign, snapshot.revision, 'group'), /assigned pub/);
+  f.as('admin'); const all = await f.actions.getCellarSnapshot('group');
+  assert.ok(Math.abs(all.operations.wastage[0].recipeWastage.estimatedCost - 2.3) < 1e-9);
+  assert.equal(all.data.cocktailRecipes[0].premixStockMlBySite.privatePub, 2000);
+  f.as('otherAdmin'); await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /access/);
+}));
+
+test('all site managers can set only assigned pub pars without catalogue, price, stocktake or approval permissions', () => withFixture(async f => {
+  const data = cocktailWastageData(f), payload = f.workspace.emptyCellarPayload(); payload.data = data;
+  payload.rolePermissionOverrides = { 'Site Manager': { edit: false, 'manage-products': false, 'view-prices': false, 'stock-take': false, approve: false } };
+  payload.data.products[0].parBySite = { pub: 2, privatePub: 12 };
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'manager', userId: 'staff', groupId: 'group', role: 'Site Manager', siteIds: ['pub'] });
+  f.as('staff'); let snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].cost, 0);
+  snapshot.data.products[0].parBySite.pub = 5;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].parBySite.pub, 5);
+  const shared = structuredClone(snapshot); shared.data.products[0].par = 100;
+  await assert.rejects(f.actions.saveCellarSnapshot(shared, snapshot.revision, 'group'), /Manage products/);
+  const stock = structuredClone(snapshot); stock.data.products[0].opening.pub = 100;
+  await assert.rejects(f.actions.saveCellarSnapshot(stock, snapshot.revision, 'group'), /opening stock/);
+  const invalid = structuredClone(snapshot); invalid.data.products[0].parBySite.pub = -1;
+  await assert.rejects(f.actions.saveCellarSnapshot(invalid, snapshot.revision, 'group'), /non-negative/);
+  delete snapshot.data.products[0].parBySite.pub;
+  snapshot.data.products[0].parBySite.privatePub = 999; // outside scope is never merged
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  f.as('admin'); const all = await f.actions.getCellarSnapshot('group');
+  assert.equal(all.data.products[0].parBySite.pub, undefined);
+  assert.equal(all.data.products[0].parBySite.privatePub, 12);
+  assert.equal(all.data.products[0].par, 3);
+  assert.equal(all.data.products[0].stock.pub, 10);
+}));
+
+test('bar-staff invitations retain explicit admin approval and least-privilege wastage access', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  assert.equal(lib.roles.includes('Bar Staff'), true);
+  assert.equal(lib.can('Bar Staff', 'record-wastage'), true);
+  assert.equal(lib.can('Bar Staff', 'record-wastage', { 'Bar Staff': { 'record-wastage': false } }), false);
+  for (const action of lib.permissionActions.filter(action => action !== 'record-wastage')) assert.equal(lib.can('Bar Staff', action), false);
+  await f.db.update(f.schema.cellarInvite).set({ role: 'Bar Staff' }).where(eq(f.schema.cellarInvite.id, 'invite'));
+  f.as('staff'); assert.equal((await f.actions.acceptCellarInvite(f.token)).status, 'pending');
+  assert.equal(await f.workspace.getCellarMembership('staff'), null);
+  f.as('admin'); const [request] = await f.actions.listCellarJoinRequests('group');
+  await f.actions.reviewCellarJoinRequest('group', request.id, true);
+  f.as('staff'); const member = await f.workspace.getCellarMembership('staff');
+  assert.equal(member.role, 'Bar Staff'); assert.deepEqual(member.siteIds, ['pub']);
+  await assert.rejects(f.actions.createCellarInvite({ name: 'Other', email: 'other@example.test', role: 'Group Admin', sites: ['pub'] }, 'group'), /Only a Group Admin/);
+  const snapshot = await f.actions.getCellarSnapshot('group');
+  assert.deepEqual(snapshot.data.sites.map(site => site.id), ['pub']);
+}));
+
+test('manager par UI saves blank as default and zero as an explicit pub target', () => withFixture(async f => {
+  let role = 'Site Manager', query = '', saved;
+  const data = cocktailWastageData(f);
+  const View = component('SiteParLevels', {
+    react: { useState: () => [query, value => { query = value; }] },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, role, siteId: 'pub', allowedSiteIds: ['pub'], updateSitePar: (...args) => { saved = args; return true; } }) },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    sonner: { toast: { success: () => {}, error: () => {} } },
+  });
+  let tree = View();
+  const Entry = nodes(tree).find(n => typeof n.type === 'function' && n.props?.product?.id === 'vodka');
+  assert.ok(Entry);
+  const entryTree = Entry.type(Entry.props);
+  const input = nodes(entryTree).find(n => n.props?.id === 'own-par-pub-vodka');
+  input.props.onChange({ target: { value: '' } });
+  nodes(Entry.type(Entry.props)).find(n => n.props?.children === 'Save par').props.onClick();
+  assert.deepEqual(saved, ['vodka', 'pub', null]);
+  input.props.onChange({ target: { value: '0' } });
+  nodes(Entry.type(Entry.props)).find(n => n.props?.children === 'Save par').props.onClick();
+  assert.deepEqual(saved, ['vodka', 'pub', 0]);
+  role = 'Bar Staff'; assert.equal(View(), null);
+}));
+
+test('provider records prepared-drink wastage with matching stock updates and allows narrow manager par updates', () => withFixture(async f => {
+  let data = cocktailWastageData(f), operations = { wastage: [], cleaning: [] }, role = 'Bar Staff';
+  const Provider = component('CellarBookProvider', {
+    react: { createContext: () => ({ Provider: 'Provider' }), useState: initial => [initial, next => { if (initial === data) data = typeof next === 'function' ? next(data) : next; if (initial === operations) operations = typeof next === 'function' ? next(operations) : next; }], useMemo: fn => fn(), useRef: current => ({ current }), useCallback: fn => fn, useEffect: () => {} },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
+    '@/lib/cellar-product-access': f.load('@/lib/cellar-product-access'),
+  });
+  const api = () => Provider({ snapshot: { data, operations, reviewDrafts: [], role, allowedSiteIds: ['pub'], memberName: 'Actual staff', memberId: 'member', revision: 1, groupId: 'group', rolePermissionOverrides: {} }, children: null }).props.value;
+  assert.equal(api().recordWastage([recipeWaste()]), null);
+  assert.equal(data.cocktailRecipes[0].premixStockMlBySite.pub, 900);
+  assert.equal(data.products[1].stock.pub, 9.95);
+  assert.equal(operations.wastage[0].recordedBy, 'Actual staff');
+  assert.equal(api().updateSitePar('vodka', 'pub', 4), false);
+  assert.equal(api().recordCocktailBatch('recipe', 'pub'), false, 'bar staff cannot use wastage access to manufacture stock');
+  role = 'Site Manager';
+  assert.equal(api().updateSitePar('vodka', 'privatePub', 8), false);
+  assert.equal(api().updateSitePar('vodka', 'pub', 0), true);
+  assert.equal(data.products[0].parBySite.pub, 0);
+  assert.equal(data.products[0].par, 3);
+  assert.equal(api().updateSitePar('vodka', 'pub', null), true);
+  assert.equal(data.products[0].parBySite.pub, undefined);
+}));
+
+test('mystery-shot editor saves an explicit premix-only recipe with no placeholder mixer', () => withFixture(async f => {
+  const data = cocktailWastageData(f);
+  let states = new Map(), index, saved;
+  const View = component('CocktailRecipesView', {
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
+    react: { useState: initial => { const n = index++; if (!states.has(n)) states.set(n, initial); return [states.get(n), value => states.set(n, typeof value === 'function' ? value(states.get(n)) : value)]; }, useMemo: fn => fn() },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-cocktail-portions': f.load('@/lib/cellar-cocktail-portions'),
+    '@/lib/cellar-utils': { formatQuantity: String, money: String, siteName: String },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, role: 'Group Admin', siteId: 'pub', allowedSiteIds: ['pub'], canDo: () => true, ready: true, saveCocktailRecipe: value => { saved = value; return true; } }) },
+    sonner: { toast: { success: () => {}, error: () => {} } },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render();
+  // The Select is labelled by its trigger; choose the premix-only type.
+  const kindSelect = nodes(tree).find(n => typeof n.props?.onValueChange === 'function' && nodes(n).some(child => child.props?.id === 'recipe-kind'));
+  kindSelect.props.onValueChange('shot');
+  tree = render();
+  assert.match(JSON.stringify(tree), /Premix-only shot/);
+  const edit = nodes(tree).find(n => n.props?.['aria-label'] === 'Edit Cocktail Mix');
+  edit.props.onClick();
+  tree = render();
+  nodes(tree).find(n => typeof n.props?.onValueChange === 'function' && nodes(n).some(child => child.props?.id === 'recipe-kind')).props.onValueChange('shot');
+  tree = render();
+  nodes(tree).find(n => [n.props?.children].flat().some(value => value === 'Save changes')).props.onClick();
+  assert.equal(saved.kind, 'shot');
+  assert.equal(saved.measureMl, 25); assert.equal(saved.cocktailsPerMeasure, 1);
+  assert.deepEqual(saved.servingIngredients, []);
+  assert.equal(saved.premixIngredients[0].productId, 'vodka');
+}));
+
+test('wastage form offers saved mixes as full pours, previews premix and mixers, and submits through the stock-aware provider', () => withFixture(async f => {
+  const data = cocktailWastageData(f);
+  let index, submitted;
+  const form = { date: '2026-11-18', siteId: 'pub', lines: [{ productId: 'mix', quantity: '1', unit: '' }], recordedBy: '', notes: 'Dropped deal' };
+  const View = component('WastageView', {
+    react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : n === 9 ? form : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
+    '@/lib/cellar-soft-drink-wastage': f.load('@/lib/cellar-soft-drink-wastage'),
+    '@/lib/cellar-draught-wastage': f.load('@/lib/cellar-draught-wastage'),
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, role: 'Bar Staff', siteId: 'pub', allowedSiteIds: ['pub'], canDo: action => action === 'record-wastage', ready: true, memberName: 'Alex', operations: { wastage: [], cleaning: [] }, recordWastage: records => { submitted = records; return null; } }) },
+    sonner: { toast: { success: () => {}, error: () => {} } },
+  });
+  index = 0; const tree = View();
+  assert.match(JSON.stringify(tree), /100 ml premix.*300 ml Postmix/);
+  assert.match(JSON.stringify(tree), /Full pours \/ deals wasted/);
+  assert.equal(nodes(tree).find(n => n.props?.id === 'wastage-by').props.readOnly, true);
+  nodes(tree).find(n => n.props?.children === 'Save all wastage').props.onClick();
+  assert.equal(submitted[0].quantity, 1); assert.equal(submitted[0].unit, 'pour'); assert.equal(submitted[0].productId, 'mix');
+  assert.equal(submitted[0].recordedBy, 'Alex');
+}));

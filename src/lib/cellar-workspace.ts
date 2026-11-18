@@ -257,7 +257,7 @@ export function scopeCellarPayload(
   };
 
   const operations: OperationsStore = {
-    wastage: payload.operations.wastage.filter((record) => siteSet.has(record.siteId)),
+    wastage: payload.operations.wastage.filter((record) => siteSet.has(record.siteId)).map((record) => !maySeePrices && record.recipeWastage ? { ...record, recipeWastage: { ...record.recipeWastage, estimatedCost: 0 } } : record),
     cleaning: payload.operations.cleaning.filter((record) => siteSet.has(record.siteId)),
   };
 

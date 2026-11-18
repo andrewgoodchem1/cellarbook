@@ -5,7 +5,8 @@ export type Role =
   | "Area Manager"
   | "Site Manager"
   | "Stock Taker"
-  | "Bar Supervisor";
+  | "Bar Supervisor"
+  | "Bar Staff";
 
 export type DocumentType = "Delivery note" | "Credit note" | "Invoice";
 export type DocumentStatus = "Uploaded" | "Scanning" | "Needs review" | "Approved" | "Disputed";
@@ -144,6 +145,7 @@ export interface CocktailServeRecord {
 }
 
 export interface CocktailRecipe {
+  kind?: "cocktail" | "shot";
   id: string;
   name: string;
   premixYieldMl: number;
@@ -321,7 +323,7 @@ export interface CellarState {
   threshold: number;
 }
 
-export const roles: Role[] = ["Group Admin", "Area Manager", "Site Manager", "Stock Taker", "Bar Supervisor"];
+export const roles: Role[] = ["Group Admin", "Area Manager", "Site Manager", "Stock Taker", "Bar Supervisor", "Bar Staff"];
 
 export const permissionActions = [
   "approve",
@@ -589,6 +591,7 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
 
 export function can(role: Role, action: PermissionAction, overrides?: RolePermissionOverrides): boolean {
   if (role === "Group Admin") return true;
+  if (role === "Bar Staff") return action === "record-wastage" && overrides?.[role]?.[action] !== false;
   if (role === "Bar Supervisor" && action === "view-team") return false;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;

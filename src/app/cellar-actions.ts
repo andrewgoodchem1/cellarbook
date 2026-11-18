@@ -1,5 +1,6 @@
 "use server";
 
+import { applyRecipeWastage, validCocktailRecipe } from "@/lib/cellar-recipe-wastage";
 import { canCompleteReviewedCount, validCountProgress } from "@/lib/cellar-count-progress";
 import { auditCountChange } from "@/lib/cellar-count-audit";
 import { validCountExclusions, validProductIdList } from "@/lib/cellar-count-range";
@@ -85,7 +86,7 @@ function restoreHiddenDocumentPrices(current: CellarState, next: CellarState): C
   });
 }
 
-function mergeProductSiteValues(current: CellarState["products"], next: CellarState["products"], siteIds: Set<string>, allowBaselineUpdates: boolean) {
+function mergeProductSiteValues(current: CellarState["products"], next: CellarState["products"], siteIds: Set<string>, allowBaselineUpdates: boolean, allowParUpdates: boolean) {
   const nextById = new Map(next.map((product) => [product.id, product]));
   return current.map((product) => {
     const updated = nextById.get(product.id);
@@ -94,7 +95,7 @@ function mergeProductSiteValues(current: CellarState["products"], next: CellarSt
       ...product,
       stock: { ...product.stock, ...Object.fromEntries(Object.entries(updated.stock).filter(([id]) => siteIds.has(id))) },
       opening: allowBaselineUpdates ? { ...product.opening, ...Object.fromEntries(Object.entries(updated.opening).filter(([id]) => siteIds.has(id))) } : product.opening,
-      parBySite: allowBaselineUpdates ? { ...product.parBySite, ...Object.fromEntries(Object.entries(updated.parBySite ?? {}).filter(([id]) => siteIds.has(id))) } : product.parBySite,
+      parBySite: allowParUpdates ? { ...Object.fromEntries(Object.entries(product.parBySite ?? {}).filter(([id]) => !siteIds.has(id))), ...Object.fromEntries(Object.entries(updated.parBySite ?? {}).filter(([id]) => siteIds.has(id))) } : product.parBySite,
     };
   });
 }
@@ -161,6 +162,16 @@ async function assertWorkspaceChanges(
     if ((site.stockCountExcludedProductIds ?? []).some((id) => !previous?.stockCountExcludedProductIds?.includes(id) && !stored.data.products.some((product) => product.id === id) && !incoming.data.products.some((product) => product.id === id))) fail("Choose an existing product for the stocktake range.");
   }
 
+  for (const previous of stored.data.products) {
+    const updated = incoming.data.products.find((product) => product.id === previous.id);
+    if (!updated) continue;
+    for (const id of allowedSiteIds) {
+      if (previous.parBySite?.[id] === updated.parBySite?.[id]) continue;
+      if (!admin && member.role !== "Site Manager" && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t change pub par levels.");
+      if (updated.parBySite?.[id] !== undefined && (!Number.isFinite(updated.parBySite[id]) || updated.parBySite[id] < 0)) fail("Par levels must be finite non-negative numbers.");
+      if (member.role === "Site Manager" && (!stored.data.suppliers.some((supplier) => supplier.id === previous.supplierId && !supplier.archived && supplier.sites.includes(id)) || previous.recipeId || previous.archived)) fail("Set pars only for active products supplied to your assigned pub.");
+    }
+  }
   if (admin) {
     nextData.products = incoming.data.products;
     // Older clients omitted unassigned suppliers from admin snapshots. Retain any
@@ -175,15 +186,15 @@ async function assertWorkspaceChanges(
       const next = incoming.data.products.find((item) => item.id === product.id);
       if (!next) return false;
       const keys = [...allowedSiteIds];
-      return keys.some((id) => product.stock[id] !== next.stock[id] || product.opening[id] !== next.opening[id] || product.parBySite?.[id] !== next.parBySite?.[id]);
+      return keys.some((id) => product.stock[id] !== next.stock[id] || product.opening[id] !== next.opening[id]);
     });
     const productBaselineChanged = stored.data.products.some((product) => {
       const next = incoming.data.products.find((item) => item.id === product.id);
-      return Boolean(next && [...allowedSiteIds].some((id) => product.opening[id] !== next.opening[id] || product.parBySite?.[id] !== next.parBySite?.[id]));
+      return Boolean(next && [...allowedSiteIds].some((id) => product.opening[id] !== next.opening[id]));
     });
     if (productBaselineChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t change opening stock or par levels.");
     if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update stock records.");
-    nextData.products = mergeProductSiteValues(stored.data.products, incoming.data.products, allowedSiteIds, can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides));
+    nextData.products = mergeProductSiteValues(stored.data.products, incoming.data.products, allowedSiteIds, can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides), member.role === "Site Manager" || can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides));
     const savedProducts = new Map(stored.data.products.map((product) => [product.id, product]));
     const incomingProducts = new Map(incoming.data.products.map((product) => [product.id, product]));
     if (incomingProducts.size !== incoming.data.products.length) fail("Product IDs must be unique.");
@@ -330,6 +341,49 @@ async function assertWorkspaceChanges(
   }
   if (!same(stored.rolePermissionOverrides, incoming.rolePermissionOverrides) && !admin) fail("Only the Group Admin can change role permissions.");
 
+  const priorWastage = new Map(stored.operations.wastage.map((record) => [record.id, record]));
+  // Preserve server-valued snapshots when staff cannot see prices.
+  incoming.operations.wastage = incoming.operations.wastage.map((record) => {
+    const before = priorWastage.get(record.id);
+    return before?.recipeWastage && record.recipeWastage ? { ...record, recipeWastage: { ...record.recipeWastage, estimatedCost: before.recipeWastage.estimatedCost } } : record;
+  });
+  const newWastage = incoming.operations.wastage.filter((record) => !priorWastage.has(record.id));
+  if (new Set(incoming.operations.wastage.map((record) => record.id)).size !== incoming.operations.wastage.length) fail("Wastage IDs must be unique.");
+  for (const record of newWastage) {
+    if (!inScope(record.siteId) || !stored.data.products.some((product) => product.id === record.productId && !product.archived) || !Number.isFinite(record.quantity) || record.quantity <= 0 || !record.date) fail("Record positive wastage at an assigned pub.");
+  }
+  for (const before of stored.operations.wastage.filter((record) => inScope(record.siteId))) {
+    const after = incoming.operations.wastage.find((record) => record.id === before.id);
+    if ((before.recipeWastage || member.role === "Bar Staff") && !sameCountContent(before, after)) fail("Saved recipe wastage and bar-staff entries cannot be edited or deleted; record a separate correction with an administrator.");
+  }
+  const recipeRecords = newWastage.filter((record) => record.recipeWastage || stored.data.products.some((product) => product.id === record.productId && product.recipeId));
+  const recipeResult = applyRecipeWastage(stored.data, recipeRecords);
+  if ("error" in recipeResult) fail(recipeResult.error);
+  for (const record of recipeResult.records) {
+    const supplied = newWastage.find((entry) => entry.id === record.id)!;
+    if (!record.recipeWastage || !supplied.recipeWastage || !sameCountContent({ ...record.recipeWastage, estimatedCost: 0 }, { ...supplied.recipeWastage, estimatedCost: 0 })) fail("Recipe wastage must include its exact premix and mixer deductions.");
+    const snapshot = record.recipeWastage;
+    const recipe = nextData.cocktailRecipes.find((entry) => entry.id === snapshot.recipeId);
+    const expectedRecipe = recipeResult.data.cocktailRecipes.find((entry) => entry.id === snapshot.recipeId)!;
+    if (!recipe || recipe.premixStockMlBySite[record.siteId] !== expectedRecipe.premixStockMlBySite[record.siteId]) fail("Save recipe wastage and its premix stock deduction together.");
+    for (const mixer of snapshot.mixers) {
+      if (nextData.products.find((product) => product.id === mixer.productId)?.stock[record.siteId] !== recipeResult.data.products.find((product) => product.id === mixer.productId)?.stock[record.siteId]) fail("Save recipe wastage and its mixer deductions together.");
+    }
+  }
+  if (member.role === "Bar Staff") {
+    if (!sameCountContent(scopedRecipeActivity(nextData.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(recipeResult.data.cocktailRecipes, allowedSiteIds))) fail("Bar Staff can deduct premix only through recipe wastage.");
+    for (const product of nextData.products) for (const id of allowedSiteIds) {
+      if (product.stock[id] !== recipeResult.data.products.find((entry) => entry.id === product.id)?.stock[id]) fail("Bar Staff can change stock only through configured recipe wastage.");
+    }
+    if (!sameCountContent(stored.operations.cleaning.filter((record) => inScope(record.siteId)), incoming.operations.cleaning.filter((record) => inScope(record.siteId)))) fail("Bar Staff can record wastage, not line cleaning.");
+  }
+  incoming.operations.wastage = incoming.operations.wastage.map((record) => recipeResult.records.find((entry) => entry.id === record.id) ?? record);
+  for (const recipe of nextData.cocktailRecipes) {
+    const previous = stored.data.cocktailRecipes.find((entry) => entry.id === recipe.id);
+    if (!previous || !sameCountContent({ ...previous, premixStockMlBySite: undefined, batches: undefined, serves: undefined }, { ...recipe, premixStockMlBySite: undefined, batches: undefined, serves: undefined })) {
+      if (!admin || !validCocktailRecipe(recipe, nextData.products)) fail("Only Group Admins can save valid cocktail or premix-only shot recipes.");
+    }
+  }
   const currentWastage = stored.operations.wastage.filter((record) => inScope(record.siteId));
   const nextWastage = incoming.operations.wastage.filter((record) => inScope(record.siteId));
   const currentCleaning = stored.operations.cleaning.filter((record) => inScope(record.siteId));
@@ -355,7 +409,7 @@ async function assertWorkspaceChanges(
     data: { ...nextData, users: [] },
     reviewDrafts: mergedDrafts,
     operations: {
-      wastage: mergeScoped(stored.operations.wastage, nextWastage, (record) => inScope(record.siteId)),
+      wastage: mergeScoped(stored.operations.wastage, nextWastage.map((record) => priorWastage.has(record.id) ? record : { ...record, recordedBy: actor.name }), (record) => inScope(record.siteId)),
       cleaning: mergeScoped(stored.operations.cleaning, nextCleaning, (record) => inScope(record.siteId)),
     },
     rolePermissionOverrides: admin ? incoming.rolePermissionOverrides : stored.rolePermissionOverrides,
@@ -501,7 +555,7 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
             cost: saved.cost,
             stock: { ...saved.stock, ...Object.fromEntries(Object.entries(product.stock).filter(([id]) => siteIds.has(id))) },
             opening: { ...saved.opening, ...Object.fromEntries(Object.entries(product.opening).filter(([id]) => siteIds.has(id))) },
-            parBySite: { ...saved.parBySite, ...Object.fromEntries(Object.entries(product.parBySite ?? {}).filter(([id]) => siteIds.has(id))) },
+            parBySite: { ...Object.fromEntries(Object.entries(saved.parBySite ?? {}).filter(([id]) => !siteIds.has(id))), ...Object.fromEntries(Object.entries(product.parBySite ?? {}).filter(([id]) => siteIds.has(id))) },
           };
         }),
         suppliers: incoming.data.suppliers.map((supplier) => ({ ...supplier, spend: savedSuppliers.get(supplier.id)?.spend ?? supplier.spend })),

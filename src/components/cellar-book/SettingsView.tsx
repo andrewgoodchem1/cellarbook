@@ -82,11 +82,11 @@ export default function SettingsView() {
                 <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader>
                 <TableBody>{permissions.map((permission) => <TableRow key={permission.action}>
                   <TableCell className="sticky left-0 max-w-72 whitespace-normal break-words bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
-                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || (item === "Bar Supervisor" && permission.action === "view-team")} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
+                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || ((item === "Bar Supervisor" && permission.action === "view-team") || (item === "Bar Staff" && permission.action !== "record-wastage"))} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
                 </TableRow>)}</TableBody>
               </Table>
             </div>
-            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Bar Supervisors can’t view the team directory; other roles follow these settings. Only Group Admins can change permissions, and changes are shared across your group.</p>
+            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Bar Staff are restricted to wastage recording. Site Managers can always set their assigned pubs’ par levels. Bar Supervisors can’t view the team directory; other roles follow these settings. Only Group Admins can change permissions, and changes are shared across your group.</p>
           </section>
         </TabsContent>
 

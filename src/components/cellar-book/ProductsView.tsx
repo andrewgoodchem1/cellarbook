@@ -1,5 +1,7 @@
 "use client";
 
+import SiteParLevels from "@/components/cellar-book/SiteParLevels";
+
 import { pendingCountItems, unlistedItemTotal } from "@/lib/cellar-unlisted-count";
 import { productSections, draughtTypes, draughtTypeLabel, productCategoryLabel, type DraughtType } from "@/lib/cellar-draught-types";
 import { formatQuantity } from "@/lib/cellar-utils";
@@ -265,6 +267,7 @@ export default function ProductsView() {
 
   return (
     <div className="space-y-5">
+      <SiteParLevels />
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Product catalogue</p>

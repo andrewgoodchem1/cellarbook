@@ -55,6 +55,7 @@ export default function CocktailRecipesView() {
   const [recipeToDelete, setRecipeToDelete] = useState<CocktailRecipe | null>(null);
   const [servingCounts, setServingCounts] = useState<Record<string, string>>({});
   const [productionSiteId, setProductionSiteId] = useState("");
+  const [kind, setKind] = useState<"cocktail" | "shot">("cocktail");
 
   const visibleSites = data.sites.filter((site) => allowedSiteIds.includes(site.id));
   const activeSiteId = siteId !== "group" && allowedSiteIds.includes(siteId)
@@ -63,10 +64,10 @@ export default function CocktailRecipesView() {
       ? productionSiteId
       : visibleSites[0]?.id ?? "";
   const activeSite = visibleSites.find((site) => site.id === activeSiteId);
-  const canEdit = canDo("edit");
+  const canEdit = role === "Group Admin" && canDo("edit");
   const canViewPrices = canDo("view-prices");
   const canDeleteRecipe = role === "Group Admin" && canEdit;
-  const canRecord = canDo("record-wastage");
+  const canRecord = role !== "Bar Staff" && canDo("record-wastage");
   const recipes = data.cocktailRecipes ?? [];
   const measuredProducts = useMemo(
     () => data.products.filter((product) => !product.archived && !product.recipeId && stockUnitVolumeMl(product) !== undefined),
@@ -74,7 +75,7 @@ export default function CocktailRecipesView() {
   );
   const premixYield = cocktailPremixYieldMl({ premixIngredients: premixLines.map((line) => ({ productId: line.productId, quantityMl: Number(line.quantityMl) || 0 })) }, data.products);
   const individualPremix = Number(cocktailsPerPour) > 0 ? Number(measureMl) / Number(cocktailsPerPour) : 0;
-  const serveVolume = individualPremix + serveLines.reduce((total, line) => total + (Number(line.quantityMl) || 0), 0);
+  const serveVolume = individualPremix + (kind === "shot" ? [] : serveLines).reduce((total, line) => total + (Number(line.quantityMl) || 0), 0);
 
   const setIngredientLine = (section: "premix" | "serve", index: number, field: keyof Omit<IngredientDraft, "key">, value: string) => {
     const update = section === "premix" ? setPremixLines : setServeLines;
@@ -84,6 +85,7 @@ export default function CocktailRecipesView() {
   const costPerServe = (recipe: CocktailRecipe) => cocktailIngredientCost(recipe, data.products);
 
   const resetEditor = (useExample = false) => {
+    setKind("cocktail");
     setName(useExample ? "Sex on the Beach Mix" : "");
     setMeasureMl("100");
     setCocktailsPerPour("2");
@@ -97,6 +99,7 @@ export default function CocktailRecipesView() {
   };
 
   const editRecipe = (recipe: CocktailRecipe) => {
+    setKind(recipe.kind ?? "cocktail");
     setName(recipe.name);
     setMeasureMl(String(recipe.measureMl));
     setCocktailsPerPour(String(cocktailsPerMeasure(recipe)));
@@ -114,7 +117,7 @@ export default function CocktailRecipesView() {
     });
     const portion = Number(measureMl);
     const cocktails = Number(cocktailsPerPour);
-    if (!name.trim() || !validLines(premixLines) || !validLines(serveLines) || !Number.isFinite(portion) || portion <= 0 || !Number.isInteger(cocktails) || cocktails < 1 || cocktails > 20) {
+    if (!name.trim() || !validLines(premixLines) || (kind === "cocktail" && !validLines(serveLines)) || !Number.isFinite(portion) || portion <= 0 || !Number.isInteger(cocktails) || cocktails < 1 || cocktails > 20) {
       toast.error("Complete each recipe measure", { description: "Choose a stock item and enter a quantity for every premix and serving ingredient." });
       return;
     }
@@ -125,11 +128,12 @@ export default function CocktailRecipesView() {
     const recipe: CocktailRecipe = {
       id: editingId ?? crypto.randomUUID(),
       name: name.trim(),
+      kind,
       premixYieldMl: premixYield,
       premixIngredients: premixLines.map((line): RecipeIngredient => ({ productId: line.productId, quantityMl: Number(line.quantityMl) })),
       measureMl: portion,
-      cocktailsPerMeasure: cocktails,
-      servingIngredients: serveLines.map((line): RecipeIngredient => ({ productId: line.productId, quantityMl: Number(line.quantityMl) })),
+      cocktailsPerMeasure: kind === "shot" ? 1 : cocktails,
+      servingIngredients: (kind === "shot" ? [] : serveLines).map((line): RecipeIngredient => ({ productId: line.productId, quantityMl: Number(line.quantityMl) })),
       premixStockMlBySite: recipes.find((item) => item.id === editingId)?.premixStockMlBySite ?? {},
       batches: recipes.find((item) => item.id === editingId)?.batches ?? [],
       serves: recipes.find((item) => item.id === editingId)?.serves ?? [],
@@ -196,6 +200,7 @@ export default function CocktailRecipesView() {
             <p className="mt-1 text-sm text-muted-foreground">The premix yield updates from its ingredient quantities. Post-mix measures use the saved syrup ratio for poured yield and cost.</p>
           </div>
           <div className="space-y-5 p-4 sm:p-5">
+            <div className="space-y-1.5"><Label htmlFor="recipe-kind">Recipe type</Label><Select value={kind} disabled={!canEdit} onValueChange={(value) => { if (value === "cocktail" || value === "shot") { setKind(value); if (value === "shot") { setCocktailsPerPour("1"); setMeasureMl("25"); if (!editingId) setName("Mystery shot"); } } }}><SelectTrigger id="recipe-kind" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cocktail">Cocktail · premix plus mixers</SelectItem><SelectItem value="shot">Mystery shot · premix only, no mixer</SelectItem></SelectContent></Select></div>
             <div className="space-y-1.5"><Label htmlFor="recipe-name">Recipe name</Label><Input id="recipe-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Sex on the Beach Mix" disabled={!canEdit} /></div>
             <div className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-2"><div><p className="text-sm font-semibold">Premix ingredients</p><p className="text-xs text-muted-foreground">Measured in millilitres per batch.</p></div><p className="rounded-sm bg-secondary px-3 py-1.5 text-xs font-semibold tabular-nums">Batch yield · {formatMl(premixYield)} ml</p></div>
@@ -210,18 +215,19 @@ export default function CocktailRecipesView() {
             </div>
             <div className="grid gap-3 rounded-sm border border-border bg-muted/25 p-3 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-end">
               <div className="space-y-1.5"><Label htmlFor="recipe-measure">Premix per pour / deal · ml</Label><Input id="recipe-measure" type="number" min="1" step="1" value={measureMl} onChange={(event) => setMeasureMl(event.target.value)} disabled={!canEdit} /></div>
-              <div className="space-y-1.5"><Label htmlFor="recipe-cocktails-per-pour">Cocktails per pour / deal</Label><Input id="recipe-cocktails-per-pour" type="number" min="1" max="20" step="1" value={cocktailsPerPour} onChange={(event) => setCocktailsPerPour(event.target.value)} disabled={!canEdit} /><p className="text-xs leading-5 text-muted-foreground">{formatMl(Number(measureMl) || 0)} ml makes {cocktailsPerPour || "0"} cocktails · {formatMl(individualPremix)} ml premix each. About {formatQuantity(individualPremix > 0 ? Math.floor(premixYield / individualPremix) : 0)} cocktails per batch.</p></div>
+              <div className="space-y-1.5"><Label htmlFor="recipe-cocktails-per-pour">Drinks / shots per pour / deal</Label><Input id="recipe-cocktails-per-pour" type="number" min="1" max="20" step="1" value={cocktailsPerPour} onChange={(event) => setCocktailsPerPour(event.target.value)} disabled={!canEdit || kind === "shot"} /><p className="text-xs leading-5 text-muted-foreground">{formatMl(Number(measureMl) || 0)} ml makes {cocktailsPerPour || "0"} {kind === "shot" ? "shots" : "cocktails"} · {formatMl(individualPremix)} ml premix each. About {formatQuantity(individualPremix > 0 ? Math.floor(premixYield / individualPremix) : 0)} {kind === "shot" ? "shots" : "cocktails"} per batch.</p></div>
             </div>
             <div className="space-y-3">
               <div><p className="text-sm font-semibold">Ingredients added per individual cocktail</p><p className="text-xs text-muted-foreground">Enter mixers for ONE cocktail, not the two-cocktail deal. These amounts are not divided again.</p></div>
-              {serveLines.map((line, index) => (
+              {kind === "shot" && <p className="rounded border border-border p-3 text-sm">Premix-only shot. No mixer is added or deducted. Set the shot measure above; wastage uses one full configured measure.</p>}
+              {(kind === "shot" ? [] : serveLines).map((line, index) => (
                 <div key={line.key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_100px_36px] items-end gap-2">
                   <div className="min-w-0 space-y-1"><Label htmlFor={`serve-product-${line.key}`} className="text-xs">Mixer / garnish</Label><Select value={line.productId} items={getProductCategorySelectItems(measuredProducts)} onValueChange={(value) => value && setIngredientLine("serve", index, "productId", value)} disabled={!canEdit}><SelectTrigger id={`serve-product-${line.key}`} className="w-full"><SelectValue placeholder="Choose stock item" /></SelectTrigger><SelectContent><ProductCategorySelectOptions products={measuredProducts} /></SelectContent></Select></div>
                   <div className="space-y-1"><Label htmlFor={`serve-quantity-${line.key}`} className="text-xs">Amount · ml</Label><Input id={`serve-quantity-${line.key}`} type="number" min="1" step="1" value={line.quantityMl} onChange={(event) => setIngredientLine("serve", index, "quantityMl", event.target.value)} placeholder="Set amount" disabled={!canEdit} /></div>
                   {canEdit && <Button type="button" variant="ghost" size="icon" aria-label="Remove serving ingredient" disabled={serveLines.length === 1} onClick={() => setServeLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}><Trash2 size={15} /></Button>}
                 </div>
               ))}
-              {canEdit && <Button type="button" variant="outline" size="sm" className="gap-2" onClick={() => setServeLines((current) => [...current, blankIngredient(crypto.randomUUID())])}><Plus size={14} /> Add serve ingredient</Button>}
+              {canEdit && kind !== "shot" && <Button type="button" variant="outline" size="sm" className="gap-2" onClick={() => setServeLines((current) => [...current, blankIngredient(crypto.randomUUID())])}><Plus size={14} /> Add serve ingredient</Button>}
               <p className="text-xs text-muted-foreground">Finished drink volume: {formatMl(serveVolume)} ml using the amounts entered above.</p>
             </div>
             {canEdit ? <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4"><Button variant="outline" onClick={() => resetEditor(true)}>Load Sex on the Beach example</Button><Button className="gap-2" onClick={saveRecipe}><Save size={15} /> {editingId ? "Save changes" : "Save recipe"}</Button></div> : <p className="rounded-sm bg-muted p-3 text-sm text-muted-foreground">This role can view recipes but can’t change them.</p>}
@@ -241,19 +247,19 @@ export default function CocktailRecipesView() {
             return (
               <article key={recipe.id} className="overflow-hidden rounded-md border border-border bg-card">
                 <div className="flex items-start justify-between gap-3 border-b border-border p-4">
-                  <div className="min-w-0"><h4 className="truncate font-heading text-xl">{recipe.name}</h4><p className="mt-1 text-xs text-muted-foreground">{formatMl(currentYield)} ml batch · {formatMl(recipe.measureMl)} ml pour makes {cocktailsPerMeasure(recipe)} cocktails · {formatMl(premixMlPerCocktail(recipe))} ml premix per cocktail</p></div>
+                  <div className="min-w-0"><h4 className="truncate font-heading text-xl">{recipe.name}</h4>{recipe.kind === "shot" && <p className="text-xs font-semibold">Premix-only shot · no mixer</p>}<p className="mt-1 text-xs text-muted-foreground">{formatMl(currentYield)} ml batch · {formatMl(recipe.measureMl)} ml pour makes {cocktailsPerMeasure(recipe)} {recipe.kind === "shot" ? "shot" : "cocktails"} · {formatMl(premixMlPerCocktail(recipe))} ml premix per {recipe.kind === "shot" ? "shot" : "cocktail"}</p></div>
                   {(canEdit || canDeleteRecipe) && <div className="flex shrink-0 items-center"><Button variant="ghost" size="icon" aria-label={`Edit ${recipe.name}`} disabled={!canEdit} onClick={() => editRecipe(recipe)}><Pencil size={15} /></Button>{canDeleteRecipe && <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Delete ${recipe.name}`} onClick={() => setRecipeToDelete(recipe)}><Trash2 size={15} /></Button>}</div>}
                 </div>
                 <div className="space-y-4 p-4">
                   <div className="space-y-2"><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Premix</p>{recipe.premixIngredients.map((ingredient, index) => <div key={`${ingredient.productId}-${index}`} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{productName(ingredient.productId)}</span><span className="shrink-0 tabular-nums">{formatMl(ingredient.quantityMl)} ml</span></div>)}</div>
                   <div className="space-y-2 border-t border-border pt-3"><p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Per individual cocktail</p><div className="flex justify-between gap-3 text-sm"><span>Premix</span><span>{formatMl(premixMlPerCocktail(recipe))} ml</span></div>{recipe.servingIngredients.map((ingredient, index) => <div key={`${ingredient.productId}-${index}`} className="flex justify-between gap-3 text-sm"><span className="min-w-0 truncate">{productName(ingredient.productId)}</span><span className="shrink-0 tabular-nums">{formatMl(ingredient.quantityMl)} ml</span></div>)}</div>
-                  <div className="grid grid-cols-2 gap-2 rounded-sm bg-muted/35 p-3"><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Premix at {activeSite?.name ?? "pub"}</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatMl(premixStock)} ml</p></div><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Cocktails ready</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatQuantity(servesAvailable)}</p></div></div>
+                  <div className="grid grid-cols-2 gap-2 rounded-sm bg-muted/35 p-3"><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">Premix at {activeSite?.name ?? "pub"}</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatMl(premixStock)} ml</p></div><div><p className="text-[10px] uppercase tracking-wide text-muted-foreground">{recipe.kind === "shot" ? "Shots ready" : "Cocktails ready"}</p><p className="mt-1 text-lg font-semibold tabular-nums">{formatQuantity(servesAvailable)}</p></div></div>
                   {canViewPrices && <div className="flex items-center justify-between gap-3 rounded-sm border border-border bg-secondary/35 px-3 py-2"><span className="text-xs text-muted-foreground">Estimated ingredient cost per cocktail</span><strong className="shrink-0 text-sm tabular-nums">{money(costPerServe(recipe))}</strong></div>}
                   {recentBatch && <p className="text-xs text-muted-foreground">Last batch: {dateLabel(recentBatch.date)} · {recentBatch.preparedBy} · {formatQuantity(batchCount)} {batchCount === 1 ? "batch" : "batches"} logged here.</p>}
                   {!recentBatch && <p className="text-xs text-muted-foreground">No premix batches recorded at this pub yet.</p>}
                   {canRecord && <div className="grid gap-2 border-t border-border pt-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                     <Button variant="outline" className="gap-2" onClick={() => makeBatch(recipe)} disabled={!activeSiteId}><PackagePlus size={15} /> Make {formatMl(currentYield)} ml batch</Button>
-                    <div className="flex gap-2"><Input aria-label={`Number of individual ${recipe.name} cocktails`} type="number" min="1" step="1" value={servingCounts[recipe.id] ?? "1"} onChange={(event) => setServingCounts((current) => ({ ...current, [recipe.id]: event.target.value }))} className="w-20 tabular-nums" /><Button className="gap-2" onClick={() => recordServes(recipe)} disabled={!activeSiteId}><CheckCircle2 size={15} /> Serve cocktails</Button></div>
+                    <div className="flex gap-2"><Input aria-label={`Number of individual ${recipe.name} cocktails`} type="number" min="1" step="1" value={servingCounts[recipe.id] ?? "1"} onChange={(event) => setServingCounts((current) => ({ ...current, [recipe.id]: event.target.value }))} className="w-20 tabular-nums" /><Button className="gap-2" onClick={() => recordServes(recipe)} disabled={!activeSiteId}><CheckCircle2 size={15} /> {recipe.kind === "shot" ? "Serve shots" : "Serve cocktails"}</Button></div>
                   </div>}
                   {!canRecord && <p className="rounded-sm bg-muted p-3 text-xs text-muted-foreground">This role can view recipes but can’t record batches or serves.</p>}
                 </div>
