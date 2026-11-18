@@ -2414,3 +2414,61 @@ test('sender-only transfer dialog loads a names-only destination directory, disp
   assert.equal(local, false); assert.equal(refreshed, true); assert.match(JSON.stringify(render()), /Awaiting acceptance/);
   assert.equal(product.stock.privatePub, undefined); cleanup();
 }));
+
+test('manager open snapshot stays stale until refreshed; then all staff wastage at assigned pubs is visible without other-pub access', () => withFixture(async f => {
+  const payload = f.workspace.emptyCellarPayload(); payload.data = cocktailWastageData(f);
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await f.db.insert(f.schema.cellarMembership).values([{ id: 'bar', userId: 'staff', groupId: 'group', role: 'Bar Staff', siteIds: ['pub'] }, { id: 'manager', userId: 'wrongEmail', groupId: 'group', role: 'Site Manager', siteIds: ['pub'] }]);
+  f.as('wrongEmail'); const openSnapshot = await f.actions.getCellarSnapshot('group');
+  const entry = { id: 'staff-waste', date: '2026-11-18', siteId: 'pub', productId: 'vodka', itemName: 'Vodka', quantity: 25, unit: 'ml', recordedBy: 'Fake', notes: 'Spill' };
+  f.as('staff'); let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.operations.wastage.push(entry); await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  assert.equal(openSnapshot.operations.wastage.length, 0, 'reproduces an open manager tab missing a staff save');
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.operations.wastage.push({ ...entry, id: 'private', siteId: 'privatePub' });
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  let hooks = [], index;
+  f.as('wrongEmail');
+  const Provider = component('CellarBookProvider', {
+    react: { createContext: () => ({ Provider: 'Provider' }), useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = typeof initial === 'function' ? initial() : initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useRef: initial => { const i = index++; return hooks[i] ??= { current: initial }; }, useMemo: fn => fn(), useCallback: fn => fn, useEffect: () => {} },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'), '@/lib/cellar-merge': f.load('@/lib/cellar-merge'),
+    '@/app/cellar-actions': { getCellarSnapshot: groupId => f.actions.getCellarSnapshot(groupId) },
+  });
+  const render = () => { index = 0; return Provider({ snapshot: openSnapshot, children: null }).props.value; };
+  assert.equal(render().operations.wastage.length, 0);
+  await render().refreshWorkspace();
+  assert.deepEqual(render().operations.wastage.map(row => row.id), ['staff-waste']);
+  assert.equal(render().operations.wastage[0].recordedBy, 'staff', 'actual staff identity is shared, not the reading manager');
+  assert.deepEqual(render().allowedSiteIds, ['pub']);
+  assert.equal(render().saveStatus, 'saved');
+}));
+
+test('wastage sync polls and refreshes on focus, pauses unsaved/hidden tabs, exposes failures and cleans up', async () => {
+  const oldWindow = globalThis.window, oldDocument = globalThis.document;
+  let hooks = [], index, effects = [], timers = new Map(), intervals = new Map(), listeners = {}, docs = {}, calls = 0, retried = false, fail = false, resolveRefresh;
+  let saveStatus = 'saved';
+  globalThis.window = { setTimeout: fn => { timers.set(1, fn); return 1; }, clearTimeout: id => timers.delete(id), setInterval: (fn, delay) => { assert.equal(delay, 15000); intervals.set(2, fn); return 2; }, clearInterval: id => intervals.delete(id), addEventListener: (key, fn) => { listeners[key] = fn; }, removeEventListener: key => { delete listeners[key]; } };
+  globalThis.document = { visibilityState: 'visible', addEventListener: (key, fn) => { docs[key] = fn; }, removeEventListener: key => { delete docs[key]; } };
+  try {
+    const Panel = component('WastageSyncPanel', {
+      react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], next => { hooks[i] = next; }]; }, useRef: initial => { const i = index++; return hooks[i] ??= { current: initial }; }, useCallback: fn => fn, useEffect: fn => { effects.push(fn); } },
+      '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ saveStatus, retrySave: () => { retried = true; }, refreshWorkspace: async () => { calls++; if (fail) throw Error('Offline'); if (resolveRefresh) await new Promise(resolve => { resolveRefresh = resolve; }); } }) },
+    });
+    const render = () => { index = 0; effects = []; return Panel(); };
+    render(); let cleanup = effects[0](); timers.get(1)(); await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 1);
+    intervals.get(2)(); await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 2);
+    listeners.focus(); await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 3);
+    globalThis.document.visibilityState = 'hidden'; intervals.get(2)(); assert.equal(calls, 3);
+    globalThis.document.visibilityState = 'visible'; docs.visibilitychange(); await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 4);
+    assert.match(JSON.stringify(render()), /Last checked at/);
+    cleanup(); assert.equal(intervals.size, 0); assert.equal(Object.keys(listeners).length, 0); assert.equal(Object.keys(docs).length, 0);
+    saveStatus = 'saving'; let tree = render(); cleanup = effects[0](); timers.get(1)(); await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 4);
+    assert.equal(nodes(tree).find(n => n.props?.children === 'Refresh wastage').props.disabled, true); cleanup();
+    saveStatus = 'error'; tree = render(); nodes(tree).find(n => n.props?.children === 'Retry saving changes').props.onClick(); assert.equal(retried, true);
+    assert.match(JSON.stringify(tree), /Other staff cannot see them yet/);
+    saveStatus = 'saved'; fail = true; tree = render(); nodes(tree).find(n => n.props?.children === 'Refresh wastage').props.onClick(); await new Promise(resolve => setImmediate(resolve));
+    assert.match(JSON.stringify(render()), /Offline/); assert.match(JSON.stringify(render()), /Existing records and local edits have been kept/);
+    fail = false; resolveRefresh = true; tree = render(); nodes(tree).find(n => n.props?.children === 'Refresh wastage').props.onClick(); const before = calls;
+    nodes(tree).find(n => n.props?.children === 'Refresh wastage').props.onClick(); assert.equal(calls, before, 'overlapping refresh is ignored'); resolveRefresh(); await new Promise(resolve => setImmediate(resolve));
+  } finally { globalThis.window = oldWindow; globalThis.document = oldDocument; }
+});

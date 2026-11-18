@@ -1,5 +1,6 @@
 "use client";
 
+import WastageSyncPanel from "@/components/cellar-book/WastageSyncPanel";
 import PendingTransfersPanel from "@/components/cellar-book/PendingTransfersPanel";
 
 import { wastageTransferRows, wastageTransferCsv } from "@/lib/cellar-wastage-transfers";
@@ -429,6 +430,7 @@ export default function WastageView() {
 
   return (
     <div className="space-y-5">
+      <WastageSyncPanel />
       <PendingTransfersPanel />
       <section className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="max-w-2xl">

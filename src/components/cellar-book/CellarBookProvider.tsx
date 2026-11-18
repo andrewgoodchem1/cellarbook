@@ -250,7 +250,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       if (!remote) throw new Error("Access changed. Copy any edits before reloading.");
       const remotePayload = { data: { ...remote.data, users: [] }, reviewDrafts: remote.reviewDrafts, operations: remote.operations, rolePermissionOverrides: remote.rolePermissionOverrides };
       const merged = mergeCellarChanges(JSON.parse(persistedBase.current), JSON.parse(latestPayload.current), remotePayload);
-      if (merged.conflicts.length) throw new Error("The transfer was saved, but it overlaps your local edits. Copy those edits, then refresh; do not submit the transfer again.");
+      if (merged.conflicts.length) throw new Error("New shared records overlap your local edits. Your edits have been kept. Copy them before reloading; do not submit a stock movement again.");
       const remoteJson = JSON.stringify(remotePayload);
       const nextJson = JSON.stringify(merged.value);
       revision.current = remote.revision;
