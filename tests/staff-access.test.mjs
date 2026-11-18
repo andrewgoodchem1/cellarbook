@@ -2059,3 +2059,24 @@ test('wastage form offers saved mixes as full pours, previews premix and mixers,
   assert.equal(submitted[0].quantity, 1); assert.equal(submitted[0].unit, 'pour'); assert.equal(submitted[0].productId, 'mix');
   assert.equal(submitted[0].recordedBy, 'Alex');
 }));
+
+test('responsive shared controls retain scrolling, safe-area limits and touch targets for portrait and short landscape', () => {
+  const postcss = nativeRequire('postcss');
+  const css = postcss.parse(fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8'));
+  const rule = (selector, media) => {
+    let found;
+    css.walkRules(r => { if (r.selector.split(',').map(s => s.trim()).includes(selector) && (media ? r.parent.type === 'atrule' && r.parent.params === media : r.parent.type !== 'atrule')) found = Object.fromEntries(r.nodes.filter(n => n.type === 'decl').map(n => [n.prop, n.value])); });
+    return found;
+  };
+  const touch = '(max-width: 767px), (pointer: coarse)';
+  assert.equal(rule('[data-slot="input"]', touch)['font-size'], '16px');
+  assert.equal(rule('[data-slot="input"]', touch)['min-height'], '44px');
+  assert.equal(rule('[data-slot="button"]', touch)['white-space'], 'normal');
+  assert.equal(rule('.cellar-count-toolbar', '(max-height: 500px)').position, 'static');
+  assert.match(rule('[data-slot="dialog-content"]')['max-block-size'], /100dvh.*safe-area-inset/);
+  assert.match(rule('[data-slot="select-content"]')['max-inline-size'], /100vw.*safe-area-inset/);
+  assert.equal(rule('.cellar-mobile-nav > *')['flex-shrink'], '0');
+  const viewport = fs.readFileSync(path.join(root, 'src/app/layout.tsx'), 'utf8');
+  assert.match(viewport, /viewportFit: "cover"/);
+  assert.doesNotMatch(viewport, /userScalable:\s*false|maximumScale:\s*1/);
+});

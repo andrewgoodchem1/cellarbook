@@ -159,8 +159,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
+    <div className="cellar-workspace min-h-dvh bg-background text-foreground">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col overflow-y-auto overscroll-contain border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
         <div className="flex h-[76px] items-center gap-3 border-b border-sidebar-border px-5">
           <span className="flex size-9 items-center justify-center rounded-full bg-sidebar-primary text-sidebar-primary-foreground"><Beer size={18} strokeWidth={1.8} /></span>
           <div className="min-w-0">
@@ -187,17 +187,18 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <div className="min-h-dvh lg:pl-[248px]">
-        <header className="sticky top-0 z-20 flex min-h-[76px] items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+      <div className="min-h-dvh min-w-0 lg:pl-[248px]">
+        <header className="cellar-workspace-header sticky top-0 z-30 flex min-h-[76px] items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur-md sm:px-6 lg:px-8">
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger render={<Button aria-label="Open navigation" variant="outline" size="icon" className="shrink-0 lg:hidden" />}><Menu size={18} /></SheetTrigger>
-            <SheetContent side="left" showCloseButton={false} className="w-[min(85vw,320px)] gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground">
+            <SheetContent side="left" showCloseButton={false} className="cellar-mobile-nav w-[min(85vw,320px)] gap-0 overflow-y-auto overscroll-contain border-sidebar-border bg-sidebar p-0 text-sidebar-foreground">
               <div className="flex items-center justify-between border-b border-sidebar-border px-5 py-5">
                 <SheetTitle className="font-heading text-2xl">CellarBook</SheetTitle>
                 <Button variant="ghost" size="icon" aria-label="Close navigation" onClick={() => setMobileOpen(false)}><X size={18} /></Button>
               </div>
               <div className="px-3 pt-4"><p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Your site</p>{siteSelector}{organisationLink}</div>
               <div className="mt-5 px-3"><p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Workspace</p>{renderNav(true)}</div>
+              <div className="mt-auto space-y-2 border-t border-sidebar-border p-4"><p className="break-words text-xs">{memberName} · {role}</p><Button variant="outline" className="w-full text-foreground" onClick={async () => { if (saveStatus !== "saved") { toast.error("Wait for Saved before signing out."); return; } await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /> Sign out</Button></div>
             </SheetContent>
           </Sheet>
           <div className="min-w-0 flex-1">
@@ -225,8 +226,8 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
           <div className="hidden min-w-0 sm:block"><p className="max-w-[150px] truncate text-xs font-semibold">{memberName}</p><p className="max-w-[150px] truncate text-[10px] text-muted-foreground">{role} · {memberEmail}</p></div>
           <Button variant="outline" size="icon" className="shrink-0 sm:hidden" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /></Button>
         </header>
-        <main className="mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-          <div role="status" aria-live="polite" className="mb-3 flex items-center justify-end gap-2 text-xs text-muted-foreground">{saveStatus === "saved" ? "Saved" : saveStatus === "saving" ? "Saving…" : <><span>Changes not saved — keep this page open.</span><Button variant="outline" size="sm" onClick={retrySave}>Retry save</Button></>}</div>{children}</main>
+        <main className="cellar-workspace-main mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+          <div role="status" aria-live="polite" className="mb-3 flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">{saveStatus === "saved" ? "Saved" : saveStatus === "saving" ? "Saving…" : <><span>Changes not saved — keep this page open.</span><Button variant="outline" size="sm" onClick={retrySave}>Retry save</Button></>}</div>{children}</main>
         {isPricesHidden && <div className="fixed right-4 bottom-4 z-10 hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium shadow-sm sm:flex"><ShieldCheck size={14} className="text-primary" /> Quantities-only view</div>}
       </div>
     </div>

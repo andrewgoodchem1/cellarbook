@@ -289,3 +289,91 @@ button.h-9 {
   min-height: 2.25rem;
   white-space: normal;
 }
+
+/* Responsive safeguards shared by workspace controls and portalled forms.
+   No orientation lock or zoom restriction: resize/reflow preserves React state. */
+[data-slot="dialog-content"],
+[data-slot="alert-dialog-content"] {
+  max-inline-size: calc(100vw - 2rem - env(safe-area-inset-left) - env(safe-area-inset-right));
+  max-block-size: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+[data-slot="dialog-content"] > *,
+[data-slot="alert-dialog-content"] > * {
+  min-inline-size: 0;
+}
+[data-slot="dialog-header"] {
+  padding-inline-end: 2rem;
+}
+[data-slot="select-content"] {
+  max-inline-size: calc(100vw - 2rem - env(safe-area-inset-left) - env(safe-area-inset-right));
+}
+[data-slot="select-trigger"],
+[data-slot="select-value"] {
+  min-inline-size: 0;
+}
+[data-slot="select-value"] {
+  overflow: hidden;
+}
+.cellar-workspace-main {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}
+.cellar-mobile-nav {
+  max-block-size: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+.cellar-mobile-nav > * {
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="select-content"] input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  [data-slot="button"],
+  [data-slot="select-trigger"],
+  [data-slot="select-item"],
+  .cellar-workspace nav a,
+  .cellar-workspace summary {
+    min-height: 44px;
+  }
+  [data-slot="button"] {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    padding-block: .5rem;
+  }
+  [data-slot="button"][aria-label] {
+    min-width: 44px;
+  }
+  [data-slot="dialog-footer"],
+  [data-slot="alert-dialog-footer"] {
+    flex-wrap: wrap;
+  }
+}
+
+/* Short landscape screens and on-screen keyboards need vertical room more
+   than sticky chrome. The page and dialog each keep their own scroll area. */
+@media (max-height: 500px) {
+  .cellar-workspace-header,
+  .cellar-count-toolbar {
+    position: static;
+  }
+  .cellar-workspace-header {
+    min-height: 60px;
+  }
+  .cellar-count-row,
+  #live-count-sheet {
+    scroll-margin-top: 1rem;
+  }
+  [data-slot="dialog-content"],
+  [data-slot="alert-dialog-content"] {
+    gap: .75rem;
+  }
+}

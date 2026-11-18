@@ -547,7 +547,7 @@ export default function WastageView() {
       {canAddProducts && <p className="text-xs leading-5 text-muted-foreground">Need to record a cocktail mix or another house item? <Link href="/products" className="font-semibold text-primary underline underline-offset-4">Add it to the stock catalogue</Link>, then select it in a wastage entry.</p>}
 
       <Dialog open={wastageOpen} onOpenChange={setWastageOpen}>
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-heading text-2xl">Record daily wastage</DialogTitle>
             <DialogDescription>Add affected items at this pub. Cocktail and shot recipes use full configured pours: prepared premix plus the mixers in that pour/deal. Draught and spirits are recorded in ml.</DialogDescription>
@@ -580,7 +580,7 @@ export default function WastageView() {
                     ? product.category === "Soft Drinks" ? `${compactNumber(Math.round(quantity))} ml${product.unit === "litre" ? " finished drink" : ""}` : `${compactNumber(Math.round(quantity))} ml · ${volumeEquivalent(product.category, Math.round(quantity), product.containerMl ?? inferContainerMl(product.pack) ?? 700)}`
                     : "";
                   return (
-                    <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
+                    <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 lg:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
                       <div className="min-w-0 space-y-1.5">
                         <Label htmlFor={`wastage-product-${index}`}>Stock item {formatQuantity(index + 1)}</Label>
                         <Select value={line.productId || "choose-item"} items={{ "choose-item": "Choose an item", ...getProductCategorySelectItems(data.products.filter((item) => !item.archived), (item) => `${productLabel(item)} · ${item.pack} · ${item.recipeId ? "full pour/deal + mixers" : item.category === "Soft Drinks" ? item.unit === "litre" ? "ml finished drink" : "each or ml" : item.category === "Draught" ? "ml or UK pints" : item.category === "Spirits" ? "ml" : `per ${item.unit}`}`) }} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
