@@ -1,5 +1,6 @@
 "use client";
 
+import { wastageTransferRows, wastageTransferCsv } from "@/lib/cellar-wastage-transfers";
 import { recipeWastageDescription, recipeWastageSnapshot } from "@/lib/cellar-recipe-wastage";
 import { draughtWastageMl, UK_PINT_ML } from "@/lib/cellar-draught-wastage";
 import { softDrinkWastageUnits, softDrinkWastageStockQuantity } from "@/lib/cellar-soft-drink-wastage";
@@ -265,6 +266,8 @@ export default function WastageView() {
       };
     });
   })();
+  const reportTransfers = wastageTransferRows({ transfers: data.transfers, products: data.products, sites: data.sites, allowedSiteIds, selectedSiteIds: reportSiteIds, fromDate: reportFrom, toDate: reportTo, showPrices: canDo("view-prices") });
+  const transferEstimatedTotal = reportTransfers.reduce((total, row) => total + (row.estimatedCost ?? 0), 0);
   const reportEstimatedTotal = reportRows.reduce((total, row) => total + row.estimatedValue, 0);
   const invalidReportRange = Boolean(reportFrom && reportTo && reportFrom > reportTo);
   const reportScopeName = reportSiteId === "all"
@@ -406,10 +409,10 @@ export default function WastageView() {
   const exportWastageCsv = () => {
     const headers = ["Date range", "Pub", "Stock item", "Total quantity", "Entries", "Entry details"];
     if (canDo("view-prices")) headers.push("Estimated stock value");
-    downloadCsv("cellarbook-wastage-report.csv", [headers, ...reportRows.map((row) => [row.dateRange, row.siteName, row.itemName, row.quantityLabel, row.entryCount, row.entryDetails, ...(canDo("view-prices") ? [row.estimatedValue.toFixed(2)] : [])])]);
+    downloadCsv("cellarbook-wastage-report.csv", [headers, ...reportRows.map((row) => [row.dateRange, row.siteName, row.itemName, row.quantityLabel, row.entryCount, row.entryDetails, ...(canDo("view-prices") ? [row.estimatedValue.toFixed(2)] : [])]), ...wastageTransferCsv(reportTransfers, canDo("view-prices"))]);
   };
   const exportWastagePdf = () => {
-    downloadWastageReportPdf({ rows: reportRows, fromDate: reportFrom, toDate: reportTo, scopeName: reportScopeName, showPrices: canDo("view-prices"), estimatedTotal: reportEstimatedTotal });
+    downloadWastageReportPdf({ rows: reportRows, transfers: reportTransfers, fromDate: reportFrom, toDate: reportTo, scopeName: reportScopeName, showPrices: canDo("view-prices"), estimatedTotal: reportEstimatedTotal });
   };
   const exportCleaningCsv = () => downloadCsv("cellarbook-line-cleaning-report.csv", [
     ["Date range", "Pub", "Line", "Number of cleans", "Total draw-off (ml)", "Total draw-off (pints)", "Methods / solutions", "Cleaned by", "Checked by", "Next due", "Notes"],
@@ -459,14 +462,25 @@ export default function WastageView() {
           </section>
           <section className="rounded-md border border-border bg-card p-4 sm:p-5">
             <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
-              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a wastage report</h3><p className="mt-1 text-sm text-muted-foreground">Choose a pub and date range, then download one total per product with its original entries.</p></div>
+              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a wastage report</h3><p className="mt-1 text-sm text-muted-foreground">Choose a pub and date range. Downloads include wastage totals and a separate transfer section showing where stock went. Transfers are not added to wastage.</p></div>
               <div className="rounded-sm bg-secondary px-3 py-2 text-sm font-semibold tabular-nums">{formatQuantity(reportRows.length)} product {reportRows.length === 1 ? "total" : "totals"} · {formatQuantity(reportWastage.length)} {reportWastage.length === 1 ? "entry" : "entries"}{canDo("view-prices") && <span className="ml-2 text-muted-foreground">· {money(reportEstimatedTotal)}</span>}</div>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="space-y-1.5"><Label htmlFor="wastage-report-from">From</Label><Input id="wastage-report-from" type="date" value={reportFrom} max={reportTo || undefined} onChange={(event) => setReportFrom(event.target.value)} /></div>
               <div className="space-y-1.5"><Label htmlFor="wastage-report-to">To</Label><Input id="wastage-report-to" type="date" value={reportTo} min={reportFrom || undefined} onChange={(event) => setReportTo(event.target.value)} /></div>
               <div className="space-y-1.5"><Label htmlFor="wastage-report-pub">Pub</Label><Select value={reportSiteId} onValueChange={(value) => value && setReportSiteId(value)}><SelectTrigger id="wastage-report-pub" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All visible pubs</SelectItem>{visibleSiteIds.map((id) => { const site = data.sites.find((item) => item.id === id); return site ? <SelectItem key={site.id} value={site.id}>{site.name}</SelectItem> : null; })}</SelectContent></Select></div>
-              <div className="flex items-end gap-2"><Button variant="outline" className="min-w-0 flex-1 gap-2" onClick={exportWastageCsv} disabled={!reportRows.length || invalidReportRange}><FileSpreadsheet size={15} /> CSV</Button><Button className="min-w-0 flex-1 gap-2" onClick={exportWastagePdf} disabled={!reportRows.length || invalidReportRange}><Download size={15} /> PDF</Button></div>
+              <div className="flex items-end gap-2"><Button variant="outline" className="min-w-0 flex-1 gap-2" onClick={exportWastageCsv} disabled={(!reportRows.length && !reportTransfers.length) || invalidReportRange}><FileSpreadsheet size={15} /> CSV</Button><Button className="min-w-0 flex-1 gap-2" onClick={exportWastagePdf} disabled={(!reportRows.length && !reportTransfers.length) || invalidReportRange}><Download size={15} /> PDF</Button></div>
+            </div>
+            <div className="mt-4 border-t border-border pt-4" aria-label="Stock transfers on wastage sheet">
+              <h4 className="text-sm font-semibold">Stock transfers · {formatQuantity(reportTransfers.length)}</h4>
+              <p className="mt-1 text-xs text-muted-foreground">Incoming, outgoing and internal kitchen movements for the selected pub and dates. Transfers stay separate from wastage.{canDo("view-prices") && " Costs are estimates at current catalogue prices, not historical transfer-time costs."}</p>
+              {canDo("view-prices") && <p className="mt-2 text-sm font-medium">Estimated transfer cost: {money(transferEstimatedTotal)}{reportTransfers.some((row) => row.estimatedCost === null) && " + unavailable costs"}</p>}
+              {!reportTransfers.length ? <p className="mt-3 text-xs text-muted-foreground">No transfers in this range.</p> : <div className="mt-3 divide-y divide-border">{reportTransfers.map((row) => <article key={row.id} className="space-y-1 py-3 text-xs">
+                <p className="break-words font-semibold">{row.itemName} · {row.quantityLabel}</p>
+                <p className="break-words">From: {row.from}</p><p className="break-words">Destination: {row.to}</p>
+                <p className="break-words text-muted-foreground">{dateLabel(row.date)} · {row.transferredBy}{row.notes ? ` · ${row.notes}` : ""}</p>
+                {canDo("view-prices") && <p>Estimated cost: {row.estimatedCost === null ? "Unavailable" : money(row.estimatedCost)}</p>}
+              </article>)}</div>}
             </div>
             {invalidReportRange && <p className="mt-2 text-xs text-destructive">The end date must be on or after the start date.</p>}
           </section>

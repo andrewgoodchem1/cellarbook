@@ -2046,6 +2046,7 @@ test('wastage form offers saved mixes as full pours, previews premix and mixers,
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
     '@/lib/cellar-soft-drink-wastage': f.load('@/lib/cellar-soft-drink-wastage'),
     '@/lib/cellar-draught-wastage': f.load('@/lib/cellar-draught-wastage'),
+    '@/lib/cellar-wastage-transfers': f.load('@/lib/cellar-wastage-transfers'),
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
     '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
     '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, role: 'Bar Staff', siteId: 'pub', allowedSiteIds: ['pub'], canDo: action => action === 'record-wastage', ready: true, memberName: 'Alex', operations: { wastage: [], cleaning: [] }, recordWastage: records => { submitted = records; return null; } }) },
@@ -2167,4 +2168,75 @@ test('bar-staff stocktake and supplier-price grants use real server checks and c
   assert.equal(snapshot.data.products.find(product => product.id === 'vodka').cost, 0);
   snapshot.data.counts[0].quantities.vodka = 3;
   await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /record stock takes/);
+}));
+
+test('wastage sheet transfers filter dates and both permitted pubs, count internal moves once and use canonical stock costs', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-wastage-transfers');
+  const product = { id: 'beer', name: 'Beer', pack: '24 x 330ml', cost: 48, unit: 'case' };
+  const base = { id: 'out', date: '2026-11-18', productId: 'beer', quantity: 1 / 24, unit: 'case', itemQuantity: 1, itemsPerCase: 24, fromSiteId: 'pub', toSiteId: 'other', transferredBy: 'Alex', notes: 'For event' };
+  const input = { transfers: [base, { ...base, id: 'incoming', fromSiteId: 'other', toSiteId: 'pub' }, { ...base, id: 'kitchen', fromSiteId: 'pub', toSiteId: 'pub', toLocation: 'Kitchen', quantity: .5, itemQuantity: 12 }, { ...base, id: 'old', date: '2026-11-17' }, { ...base, id: 'private', toSiteId: 'private' }, { ...base, id: 'missing', productId: 'gone' }], products: [product], sites: [{ id: 'pub', name: 'Pub One' }, { id: 'other', name: 'Pub Two' }], allowedSiteIds: ['pub', 'other'], selectedSiteIds: ['pub'], fromDate: '2026-11-18', toDate: '2026-11-18', showPrices: true };
+  const before = structuredClone(input);
+  const rows = lib.wastageTransferRows(input);
+  assert.deepEqual(input, before, 'report must not change stock or transfers');
+  assert.equal(rows.length, 4);
+  assert.equal(rows.find(row => row.id === 'out').estimatedCost, 2, 'one can is 1/24 case, not one case');
+  assert.match(rows.find(row => row.id === 'out').quantityLabel, /1 individual/);
+  assert.equal(rows.find(row => row.id === 'kitchen').estimatedCost, 24);
+  assert.equal(rows.find(row => row.id === 'kitchen').to, 'Pub One · Kitchen');
+  assert.equal(rows.find(row => row.id === 'missing').estimatedCost, null);
+  assert.equal(lib.wastageTransferRows({ ...input, selectedSiteIds: ['pub', 'other'] }).length, 4, 'all-pub report deduplicates incoming/outgoing');
+  assert.equal(lib.wastageTransferRows({ ...input, selectedSiteIds: ['private'] }).length, 0);
+  const privateRows = lib.wastageTransferRows({ ...input, showPrices: false });
+  assert.ok(privateRows.every(row => row.estimatedCost === null));
+  const csv = lib.wastageTransferCsv(rows, true);
+  assert.match(JSON.stringify(csv), /Destination/); assert.match(JSON.stringify(csv), /Kitchen/);
+  assert.match(JSON.stringify(csv), /2.00/); assert.match(JSON.stringify(csv), /Unavailable/);
+  assert.doesNotMatch(JSON.stringify(lib.wastageTransferCsv(rows, false)), /Estimated|cost|48.00|24.00/);
+}));
+
+test('wastage PDF includes separate destination/cost pages, hides prices and paginates long transfer details', () => withFixture(async f => {
+  const report = f.load('@/lib/cellar-wastage-report');
+  const row = { id: 't', date: '2026-11-18', itemName: 'Beer', quantityLabel: '1 case', from: 'Pub One', to: 'Pub Two Kitchen', transferredBy: 'Alex', notes: 'Event delivery', estimatedCost: 12.34 };
+  const options = { rows: [], transfers: [row], fromDate: '2026-11-18', toDate: '2026-11-18', scopeName: 'Our pubs', showPrices: true, estimatedTotal: 0 };
+  let pdf = report.createWastageReportPdf(options);
+  let output = pdf.output();
+  assert.match(output, /Stock transfers/); assert.match(output, /not wastage/);
+  assert.match(output, /Destination: Pub Two Kitchen/); assert.match(output, /12.34/);
+  assert.match(output, /current catalogue cost/);
+  output = report.createWastageReportPdf({ ...options, showPrices: false }).output();
+  assert.doesNotMatch(output, /12.34|Estimated cost|Estimated transfer cost/);
+  const long = { ...row, notes: 'Detailed movement note '.repeat(500) + 'END OF NOTES' };
+  pdf = report.createWastageReportPdf({ ...options, transfers: [long] });
+  assert.ok(pdf.getNumberOfPages() > 2);
+  assert.match(pdf.output(), /END OF NOTES/);
+}));
+
+
+test('wastage view shows destinations and exports transfer-only sheets without exposing hidden prices', () => withFixture(async f => {
+  const data = cocktailWastageData(f);
+  data.transfers = [{ id: 't', date: '2026-11-18', productId: 'vodka', quantity: 1, unit: 'bottle', fromSiteId: 'pub', toSiteId: 'pub', toLocation: 'Kitchen', transferredBy: 'Alex', notes: '' }];
+  let showPrices = true, index, csv, pdf;
+  const View = component('WastageView', {
+    react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
+    '@/lib/cellar-soft-drink-wastage': f.load('@/lib/cellar-soft-drink-wastage'),
+    '@/lib/cellar-draught-wastage': f.load('@/lib/cellar-draught-wastage'),
+    '@/lib/cellar-wastage-transfers': f.load('@/lib/cellar-wastage-transfers'),
+    '@/lib/cellar-wastage-report': { downloadWastageReportPdf: options => { pdf = options; } },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: value => `GBP ${value}`, downloadCsv: (name, rows) => { csv = rows; } },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'pub', allowedSiteIds: ['pub'], canDo: action => action === 'view-prices' && showPrices, ready: true, memberName: 'Alex', operations: { wastage: [], cleaning: [] } }) },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render();
+  const section = nodes(tree).find(n => n.props?.['aria-label'] === 'Stock transfers on wastage sheet');
+  assert.match(JSON.stringify(section), /Kitchen/); assert.match(JSON.stringify(section), /Estimated cost/);
+  const exports = nodes(tree).filter(n => n.props?.onClick && [n.props?.children].flat().some(child => child === ' CSV' || child === ' PDF'));
+  assert.equal(exports.length, 2);
+  for (const button of exports) { assert.equal(button.props.disabled, false); button.props.onClick(); }
+  assert.equal(pdf.rows.length, 0); assert.equal(pdf.transfers.length, 1); assert.equal(pdf.estimatedTotal, 0);
+  assert.match(JSON.stringify(csv), /Kitchen/);
+  showPrices = false; tree = render();
+  assert.doesNotMatch(JSON.stringify(nodes(tree).find(n => n.props?.['aria-label'] === 'Stock transfers on wastage sheet')), /Estimated cost|Estimated transfer cost/);
 }));
