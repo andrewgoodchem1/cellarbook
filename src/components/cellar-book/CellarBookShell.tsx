@@ -86,7 +86,7 @@ export default function CellarBookShell({ children, snapshot }: { children: Reac
 function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo, saveStatus, retrySave } = useCellarBook();
+  const { data, role, siteId, allowedSiteIds, memberName, memberEmail, groupName, setSiteId, canDo, saveStatus, retrySave, flushSave } = useCellarBook();
   const sites = data.sites;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -106,6 +106,10 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   const siteOptions = role === "Group Admin" ? [{ id: "group", name: "All sites", town: "Group" }, ...sites] : allowedSites;
   const selectedSite = siteOptions.find((site) => site.id === siteId);
 
+  const saveBeforeSignOut = async () => {
+    if (!await flushSave()) { toast.error("Your edits have not saved. Stay here and use Retry save before signing out."); return; }
+    await signOut(); router.push("/login"); router.refresh();
+  };
   const organisationLink = <Button nativeButton={false} variant="outline" className="mt-2 w-full text-xs text-foreground" render={<Link href="/organisations" onClick={(event) => { if (saveStatus !== "saved") { event.preventDefault(); window.alert("Wait for your changes to save before switching organisations. Use Retry if saving failed."); } }} />}>Switch organisation</Button>;
 
   const handleSiteChange = (value: string | null) => {
@@ -159,7 +163,17 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="cellar-workspace min-h-dvh bg-background text-foreground">
+    <div className="cellar-workspace min-h-dvh bg-background text-foreground" onClickCapture={async (event) => {
+      const link = (event.target as HTMLElement).closest?.("a[href]");
+      if (!link || link.hasAttribute("download") || link.getAttribute("aria-disabled") === "true" || saveStatus === "saved") return;
+      const url = new URL(link.getAttribute("href")!, window.location.href);
+      if (url.origin !== window.location.origin || url.pathname === window.location.pathname && url.search === window.location.search) return;
+      event.preventDefault(); event.stopPropagation();
+      if (await flushSave()) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || link.getAttribute("target") === "_blank") { toast.info("Changes saved. Open the link again to use a new tab."); return; }
+        setMobileOpen(false); router.push(`${url.pathname}${url.search}${url.hash}`);
+      } else toast.error("Count edits are still on screen, but not saved. Use Retry save before leaving.");
+    }}>
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col overflow-y-auto overscroll-contain border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex">
         <div className="flex h-[76px] items-center gap-3 border-b border-sidebar-border px-5">
           <span className="flex size-9 items-center justify-center rounded-full bg-sidebar-primary text-sidebar-primary-foreground"><Beer size={18} strokeWidth={1.8} /></span>
@@ -183,7 +197,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             <p className="mt-1 text-xs leading-5 text-sidebar-foreground/80">{formatQuantity(pendingCount)} documents need a match or approval.</p>
             <Link href="/inbox" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--brass)] hover:underline">Open inbox <ChevronDown size={13} className="-rotate-90" /></Link>
           </div>
-          <div className="flex items-center gap-2 border-t border-sidebar-border pt-3 text-xs text-sidebar-foreground/85"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-sidebar-accent text-[10px] font-semibold text-sidebar-foreground">{memberName.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><span className="min-w-0 flex-1 truncate">{memberName}</span><Button variant="ghost" size="icon" className="size-8 text-sidebar-foreground hover:bg-sidebar-accent" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={15} /></Button></div>
+          <div className="flex items-center gap-2 border-t border-sidebar-border pt-3 text-xs text-sidebar-foreground/85"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-sidebar-accent text-[10px] font-semibold text-sidebar-foreground">{memberName.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><span className="min-w-0 flex-1 truncate">{memberName}</span><Button variant="ghost" size="icon" className="size-8 text-sidebar-foreground hover:bg-sidebar-accent" aria-label="Sign out" onClick={() => void saveBeforeSignOut()}><LogOut size={15} /></Button></div>
         </div>
       </aside>
 
@@ -198,7 +212,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
               </div>
               <div className="px-3 pt-4"><p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Your site</p>{siteSelector}{organisationLink}</div>
               <div className="mt-5 px-3"><p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.15em] text-sidebar-foreground/80">Workspace</p>{renderNav(true)}</div>
-              <div className="mt-auto space-y-2 border-t border-sidebar-border p-4"><p className="break-words text-xs">{memberName} · {role}</p><Button variant="outline" className="w-full text-foreground" onClick={async () => { if (saveStatus !== "saved") { toast.error("Wait for Saved before signing out."); return; } await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /> Sign out</Button></div>
+              <div className="mt-auto space-y-2 border-t border-sidebar-border p-4"><p className="break-words text-xs">{memberName} · {role}</p><Button variant="outline" className="w-full text-foreground" onClick={() => void saveBeforeSignOut()}><LogOut size={16} /> Sign out</Button></div>
             </SheetContent>
           </Sheet>
           <div className="min-w-0 flex-1">
@@ -224,7 +238,7 @@ function WorkspaceFrame({ children }: { children: React.ReactNode }) {
             {pendingCount > 0 && <span className="absolute top-1.5 right-1.5 size-2 rounded-full border-2 border-background bg-[var(--brass)]" />}
           </Button>
           <div className="hidden min-w-0 sm:block"><p className="max-w-[150px] truncate text-xs font-semibold">{memberName}</p><p className="max-w-[150px] truncate text-[10px] text-muted-foreground">{role} · {memberEmail}</p></div>
-          <Button variant="outline" size="icon" className="shrink-0 sm:hidden" aria-label="Sign out" onClick={async () => { await signOut(); router.push("/login"); router.refresh(); }}><LogOut size={16} /></Button>
+          <Button variant="outline" size="icon" className="shrink-0 sm:hidden" aria-label="Sign out" onClick={() => void saveBeforeSignOut()}><LogOut size={16} /></Button>
         </header>
         <main className="cellar-workspace-main mx-auto min-w-0 max-w-[1600px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
           <div role="status" aria-live="polite" className="mb-3 flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">{saveStatus === "saved" ? "Saved" : saveStatus === "saving" ? "Saving…" : <><span>Changes not saved — keep this page open.</span><Button variant="outline" size="sm" onClick={retrySave}>Retry save</Button></>}</div>{children}</main>

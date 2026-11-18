@@ -2632,3 +2632,90 @@ test('large variances complete only with explicit exact-review acknowledgement, 
   await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
   snapshot = await f.actions.getCellarSnapshot('group'); assert.equal(snapshot.data.counts[0].completedAt, stamp);
 }));
+
+test('stocktake edits flush on tab hiding, await server save before leaving, and remain retryable after failure', () => withFixture(async f => {
+  const oldWindow = globalThis.window, oldDocument = globalThis.document;
+  const timers = new Map(), win = {}, doc = {}; let timerId = 0;
+  globalThis.window = { setTimeout: fn => { timers.set(++timerId, fn); return timerId; }, clearTimeout: id => timers.delete(id), addEventListener: (key, fn) => { win[key] = fn; }, removeEventListener: key => { delete win[key]; } };
+  globalThis.document = { visibilityState: 'visible', addEventListener: (key, fn) => { doc[key] = fn; }, removeEventListener: key => { delete doc[key]; } };
+  try {
+    const data = f.workspace.emptyCellarPayload().data;
+    data.sites = [{ id: 'pub' }]; data.counts = [{ id: 'count', siteId: 'pub', status: 'In progress', quantities: { gin: 0 }, expected: { gin: 2 } }];
+    const snapshot = { data, operations: { wastage: [], cleaning: [] }, reviewDrafts: [], role: 'Group Admin', allowedSiteIds: ['pub'], rolePermissionOverrides: {}, memberName: 'Admin', revision: 1, groupId: 'group' };
+    let hooks = [], index, effects = [], cleanups = [], saved, fail = false, release, calls = 0;
+    const Provider = component('CellarBookProvider', {
+      react: { createContext: () => ({ Provider: 'Provider' }), useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = typeof initial === 'function' ? initial() : initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useRef: initial => { const i = index++; return hooks[i] ??= { current: initial }; }, useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => effects.push(fn) },
+      '@/lib/cellar-data': f.load('@/lib/cellar-data'), '@/lib/cellar-merge': f.load('@/lib/cellar-merge'),
+      '@/app/cellar-actions': { saveCellarSnapshot: async (payload, revision, groupId) => { calls++; assert.equal(groupId, 'group'); if (release) await new Promise(resolve => { release = resolve; }); if (fail) throw Error('Offline'); saved = structuredClone(payload); return { revision: revision + 1 }; } },
+      sonner: { toast: { error() {} } },
+    });
+    const render = () => { index = 0; effects = []; return Provider({ snapshot, children: null }).props.value; };
+    const commit = () => { cleanups.forEach(fn => fn?.()); cleanups = effects.map(fn => fn()); };
+    let api = render(); commit();
+    api.updateCount({ ...data.counts[0], quantities: { gin: 1.5 } }); api = render(); commit();
+    assert.equal(calls, 0, '500ms debounce pending');
+    globalThis.document.visibilityState = 'hidden'; doc.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(saved.data.counts[0].quantities.gin, 1.5, 'switching tabs immediately flushes count');
+    api = render(); commit(); assert.equal(api.saveStatus, 'saved');
+    api.updateCount({ ...api.data.counts[0], quantities: { gin: 1.75 } }); api = render(); commit();
+    release = true; let finished = false;
+    const flushing = api.flushSave().then(ok => { finished = true; return ok; });
+    await new Promise(resolve => setImmediate(resolve)); assert.equal(finished, false, 'navigation must wait for server');
+    release(); release = undefined; assert.equal(await flushing, true);
+    api = render(); commit();
+    fail = true; api.updateCount({ ...api.data.counts[0], quantities: { gin: 2 } }); api = render(); commit();
+    assert.equal(await api.flushSave(), false); api = render(); commit();
+    assert.equal(api.saveStatus, 'error'); assert.equal(api.data.counts[0].quantities.gin, 2);
+    let prevented = false; win.beforeunload({ preventDefault() { prevented = true; } }); assert.equal(prevented, true);
+    fail = false; assert.equal(await api.flushSave(), true);
+    assert.equal(saved.data.counts[0].quantities.gin, 2);
+    cleanups.forEach(fn => fn?.()); assert.equal(doc.visibilitychange, undefined); assert.equal(win.pagehide, undefined);
+  } finally { globalThis.window = oldWindow; globalThis.document = oldDocument; }
+}));
+
+test('internal navigation and every sign-out wait for confirmed saves and stay put on failure', async () => {
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { href: 'https://example.test/stock-take', origin: 'https://example.test', pathname: '/stock-take', search: '' } };
+  try {
+    let status = 'saving', ok = true, release, pushed = [], signedOut = 0, errors = 0;
+    const Shell = component('CellarBookShell', {
+      react: { useState: initial => [initial, () => {}] },
+      'next/navigation': { usePathname: () => '/stock-take', useRouter: () => ({ push: path => pushed.push(path), refresh() {} }) },
+      '@/lib/auth-client': { signOut: async () => { signedOut++; } },
+      '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [], documents: [], suppliers: [] }, role: 'Group Admin', siteId: 'pub', allowedSiteIds: ['pub'], memberName: 'Admin', memberEmail: '', groupName: 'Group', canDo: () => true, saveStatus: status, flushSave: async () => { if (release) await new Promise(resolve => { release = resolve; }); return ok; } }) },
+      sonner: { toast: { error() { errors++; }, info() {} } },
+    });
+    const outer = Shell({ snapshot: {}, children: 'Count' });
+    const Workspace = nodes(outer).find(n => typeof n.type === 'function' && n.type.name === 'WorkspaceFrame');
+    assert.ok(Workspace);
+    const render = () => Workspace.type(Workspace.props);
+    let prevented = 0;
+    const event = () => ({ target: { closest: () => ({ hasAttribute: () => false, getAttribute: name => name === 'href' ? '/wastage' : null }) }, preventDefault() { prevented++; }, stopPropagation() {} });
+    release = true;
+    const pending = render().props.onClickCapture(event()); await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(pushed, []);
+    release(); release = undefined; await pending; assert.deepEqual(pushed, ['/wastage']); assert.equal(prevented, 1);
+    ok = false; pushed = []; await render().props.onClickCapture(event()); assert.deepEqual(pushed, []); assert.equal(errors, 1);
+    const buttons = nodes(render()).filter(n => n.props?.['aria-label'] === 'Sign out'); assert.ok(buttons.length >= 2);
+    buttons[0].props.onClick(); await new Promise(resolve => setImmediate(resolve)); assert.equal(signedOut, 0);
+    ok = true; buttons[0].props.onClick(); await new Promise(resolve => setImmediate(resolve)); assert.equal(signedOut, 1);
+    status = 'saved'; pushed = []; await render().props.onClickCapture(event()); assert.deepEqual(pushed, [], 'saved links use native Next navigation');
+  } finally { globalThis.window = oldWindow; }
+});
+
+test('unfinished stocktake remains saved after leaving and reopening the workspace without completing or changing other-pub stock', () => withFixture(async f => {
+  f.as('admin'); let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.products = [{ id: 'wine', name: 'Wine', pack: '750ml', category: 'Wine', unit: 'bottle', supplierId: 's', stock: { pub: 5, privatePub: 9 }, opening: {}, cost: 5, par: 1 }];
+  snapshot.data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub'], categories: ['Wine'] }];
+  snapshot.data.counts = [{ id: 'unfinished', siteId: 'pub', date: '2026-11-18', type: 'Full', status: 'In progress', takenBy: 'Admin', quantities: { wine: 0 }, expected: { wine: 5 }, locations: [{ id: 'cellar', name: 'Cellar', quantities: {} }, { id: 'bar', name: 'Bar', quantities: {} }], progress: {} }];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'); snapshot = await f.actions.getCellarSnapshot('group');
+  const progress = f.load('@/lib/cellar-count-progress');
+  snapshot.data.counts[0] = progress.recordCountQuantity(snapshot.data.counts[0], 'bar', 'wine', 1.25);
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  const reopened = await f.actions.getCellarSnapshot('group');
+  assert.equal(reopened.data.counts[0].status, 'In progress');
+  assert.equal(reopened.data.counts[0].quantities.wine, 1.25);
+  assert.equal(reopened.data.counts[0].locations[1].quantities.wine, 1.25);
+  assert.equal(progress.areaChecked(reopened.data.counts[0], 'wine', 'bar'), true);
+  assert.deepEqual(reopened.data.products[0].stock, { pub: 5, privatePub: 9 }, 'saving unfinished work is not completing/reconciling stock');
+}));

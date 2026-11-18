@@ -91,6 +91,7 @@ interface CellarBookContextValue {
   ready: boolean;
   saveStatus: "saving" | "saved" | "error";
   retrySave: () => void;
+  flushSave: () => Promise<boolean>;
   refreshWorkspace: () => Promise<void>;
   canDo: (action: Parameters<typeof can>[1]) => boolean;
   canForRole: (role: Role, action: PermissionAction) => boolean;
@@ -170,20 +171,21 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   latestPayload.current = payloadJson;
   const applyingRemote = useRef<string | null>(null);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const saveNow = useRef<() => void>(() => {});
   const saveStatus = savedPayload === payloadJson ? "saved" : failedPayload === payloadJson ? "error" : "saving";
   const retrySave = useCallback(() => {
     setFailedPayload(null);
     setRetryAttempt((attempt) => attempt + 1);
   }, []);
 
+  const flushSave = useCallback(async () => {
+    saveNow.current();
+    await saveQueue.current;
+    return latestPayload.current === persistedBase.current;
+  }, []);
+
   useEffect(() => {
-    if (applyingRemote.current === payloadJson) {
-      applyingRemote.current = null;
-      lastQueued.current = payloadJson;
-      return;
-    }
-    if (lastQueued.current === payloadJson) return;
-    const timer = window.setTimeout(() => {
+    const queueSave = () => {
       lastQueued.current = payloadJson;
       saveQueue.current = saveQueue.current.then(async () => {
         try {
@@ -230,8 +232,24 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
           // Keep unsaved edits visible; never reload and discard them automatically.
         }
       });
-    }, 500);
-    return () => window.clearTimeout(timer);
+    };
+    saveNow.current = queueSave;
+    const leavingTab = () => { if (document.visibilityState === "hidden") queueSave(); };
+    const backToTab = () => { if (latestPayload.current !== persistedBase.current) queueSave(); };
+    document.addEventListener("visibilitychange", leavingTab);
+    window.addEventListener("pagehide", queueSave);
+    window.addEventListener("focus", backToTab);
+    let timer: number | undefined;
+    if (applyingRemote.current === payloadJson) {
+      applyingRemote.current = null;
+      lastQueued.current = payloadJson;
+    } else if (lastQueued.current !== payloadJson) timer = window.setTimeout(queueSave, 500);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", leavingTab);
+      window.removeEventListener("pagehide", queueSave);
+      window.removeEventListener("focus", backToTab);
+    };
   }, [payloadJson, retryAttempt, groupId]);
 
   useEffect(() => {
@@ -769,6 +787,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     groupId,
     saveStatus,
     retrySave,
+    flushSave,
     refreshWorkspace,
     canDo: (action) => can(role, action, rolePermissionOverrides),
     canForRole: (targetRole, action) => can(targetRole, action, rolePermissionOverrides),
@@ -815,7 +834,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, groupId, saveStatus, retrySave, refreshWorkspace, inviteUser]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, groupId, saveStatus, retrySave, flushSave, refreshWorkspace, inviteUser]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }
