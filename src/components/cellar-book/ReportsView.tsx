@@ -1,5 +1,7 @@
 "use client";
 
+import { transferMovements } from "@/lib/cellar-transfer-units";
+
 import { formatQuantity } from "@/lib/cellar-utils";
 
 import { useMemo, useRef, useState } from "react";
@@ -142,7 +144,9 @@ function varianceTotals(rows: WeeklyProductSale[], products: Product[], sites: S
       const credits = sumBy(history, (row) => row.creditsOut);
       const recordedTransfers = transfersInPeriod
         .filter((transfer) => transfer.productId === product.id)
-        .reduce((sum, transfer) => sum + (transfer.toSiteId === siteId ? transfer.quantity : 0) - (transfer.fromSiteId === siteId ? transfer.quantity : 0), 0);
+        .flatMap(transferMovements)
+        .filter((movement) => movement.siteId === siteId && history.some((row) => row.weekStart === mondayForDate(movement.date)))
+        .reduce((sum, movement) => sum + movement.quantity, 0);
       const transfers = sumBy(history, (row) => row.transfers) + recordedTransfers;
       const closing = useLiveClosing
         ? product.stock[siteId] ?? 0
@@ -333,7 +337,7 @@ export default function ReportsView() {
   const siteIds = scopedSiteIds(allowedSiteIds, siteId);
   const weeks = scopedWeeks(period);
   const weekSet = new Set(weeks);
-  const transfersInPeriod = data.transfers.filter((transfer) => weekSet.has(mondayForDate(transfer.date)) && (siteIds.includes(transfer.fromSiteId) || siteIds.includes(transfer.toSiteId)));
+  const transfersInPeriod = data.transfers.filter((transfer) => transferMovements(transfer).some((movement) => weekSet.has(mondayForDate(movement.date)) && siteIds.includes(movement.siteId)));
   const useLiveClosing = weekSet.has(mondayForDate(new Date().toISOString().slice(0, 10)));
   const allSalesRows = data.weeklySales.filter((row) => weekSet.has(row.weekStart) && siteIds.includes(row.siteId));
   const salesRows = allSalesRows.filter((row) => {

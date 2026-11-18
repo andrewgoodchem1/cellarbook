@@ -278,6 +278,15 @@ export interface StockCount {
 }
 
 export interface StockTransfer {
+  /** Missing status means a historical completed movement; never post it again. */
+  status?: "Pending" | "Accepted" | "Rejected";
+  fromSiteName?: string;
+  toSiteName?: string;
+  dispatchedById?: string;
+  dispatchedAt?: string;
+  receivedBy?: string;
+  receivedById?: string;
+  receivedAt?: string;
   /** Optional original individual-container entry; quantity remains canonical stock units. */
   itemQuantity?: number;
   itemsPerCase?: number;

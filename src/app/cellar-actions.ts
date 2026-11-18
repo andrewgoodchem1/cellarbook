@@ -314,19 +314,37 @@ async function assertWorkspaceChanges(
     }), (count) => inScope(count.siteId));
   }
 
-  const currentTransfers = stored.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
-  const nextTransfers = incoming.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
-  if (!same(currentTransfers, nextTransfers)) {
+  if (new Set(incoming.data.transfers.map((transfer) => transfer.id)).size !== incoming.data.transfers.length) fail("Transfer references must be unique.");
+  // Cross-pub transfers are immutable here: only the dedicated locked dispatch /
+  // receive actions may change them or post their stock deltas.
+  const transferContent = (record: CellarState["transfers"][number]) => {
+    const { fromSiteName, toSiteName, ...content } = record;
+    void fromSiteName; void toSiteName; return content;
+  };
+  const crossTransfers = stored.data.transfers.filter((record) => record.fromSiteId !== record.toSiteId && (inScope(record.fromSiteId) || inScope(record.toSiteId)));
+  const incomingCross = incoming.data.transfers.filter((record) => record.fromSiteId !== record.toSiteId);
+  if (!same(crossTransfers.map(transferContent), incomingCross.map(transferContent))) fail("Inter-site transfers must be dispatched and accepted through the stock-transfer controls. Refresh older tabs before saving.");
+  for (const transfer of stored.data.transfers.filter((record) => record.status === "Pending")) {
+    if (!nextData.products.some((product) => product.id === transfer.productId) || !nextData.sites.some((site) => site.id === transfer.fromSiteId) || !nextData.sites.some((site) => site.id === transfer.toSiteId)) fail("Resolve pending transfers before removing their product or pub.");
+  }
+  const internal = (record: CellarState["transfers"][number]) => record.fromSiteId === record.toSiteId && inScope(record.fromSiteId);
+  const currentTransfers = stored.data.transfers.filter(internal);
+  const nextTransfers = incoming.data.transfers.filter(internal);
+  if (!same(currentTransfers.map(transferContent), nextTransfers.map(transferContent))) {
     if (!can(member.role, "transfer-stock", overrides)) fail("Your role can’t transfer stock.");
-    const previousTransfers = new Map(stored.data.transfers.map((record) => [record.id, record]));
     for (const transfer of nextTransfers) {
-      if (same(previousTransfers.get(transfer.id), transfer)) continue;
+      const previous = currentTransfers.find((record) => record.id === transfer.id);
+      if (previous && same(transferContent(previous), transferContent(transfer))) continue;
       const product = nextData.products.find((item) => item.id === transfer.productId);
       if (!Number.isFinite(transfer.quantity) || transfer.quantity <= 0 || !validIndividualTransfer(transfer, product)
-        || (transfer.itemQuantity !== undefined && !product)) fail("Individual transfers require a valid whole container count and matching case size.");
+        || transfer.status !== undefined || (transfer.itemQuantity !== undefined && !product)) fail("Internal transfers require a valid whole container count and matching case size, without acceptance status.");
     }
-    nextData.transfers = mergeScoped(stored.data.transfers, nextTransfers, (record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
   }
+  nextData.transfers = [...stored.data.transfers.filter((record) => !internal(record)).map((record) => ({
+    ...record,
+    fromSiteName: record.fromSiteName ?? stored.data.sites.find((site) => site.id === record.fromSiteId)?.name,
+    toSiteName: record.toSiteName ?? stored.data.sites.find((site) => site.id === record.toSiteId)?.name,
+  })), ...nextTransfers];
 
   const currentSales = stored.data.weeklySales.filter((record) => inScope(record.siteId));
   const nextSales = incoming.data.weeklySales.filter((record) => inScope(record.siteId));

@@ -14,7 +14,7 @@ import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draugh
 import { toast } from "sonner";
 import { canManageProducts, canUseProductSupplier } from "@/lib/cellar-product-access";
 import { mergeCellarChanges } from "@/lib/cellar-merge";
-import { createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
+import { getCellarSnapshot, createCellarInvite, removeCellarMember, saveCellarSnapshot, updateCellarMember } from "@/app/cellar-actions";
 import {
   can,
   cocktailPremixYieldMl,
@@ -91,6 +91,7 @@ interface CellarBookContextValue {
   ready: boolean;
   saveStatus: "saving" | "saved" | "error";
   retrySave: () => void;
+  refreshWorkspace: () => Promise<void>;
   canDo: (action: Parameters<typeof can>[1]) => boolean;
   canForRole: (role: Role, action: PermissionAction) => boolean;
   rolePermissionOverrides: RolePermissionOverrides;
@@ -243,6 +244,29 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, [saveStatus]);
 
+  const refreshWorkspace = useCallback(async () => {
+    const refresh = saveQueue.current.then(async () => {
+      const remote = await getCellarSnapshot(groupId);
+      if (!remote) throw new Error("Access changed. Copy any edits before reloading.");
+      const remotePayload = { data: { ...remote.data, users: [] }, reviewDrafts: remote.reviewDrafts, operations: remote.operations, rolePermissionOverrides: remote.rolePermissionOverrides };
+      const merged = mergeCellarChanges(JSON.parse(persistedBase.current), JSON.parse(latestPayload.current), remotePayload);
+      if (merged.conflicts.length) throw new Error("The transfer was saved, but it overlaps your local edits. Copy those edits, then refresh; do not submit the transfer again.");
+      const remoteJson = JSON.stringify(remotePayload);
+      const nextJson = JSON.stringify(merged.value);
+      revision.current = remote.revision;
+      persistedBase.current = remoteJson;
+      lastQueued.current = remoteJson;
+      latestPayload.current = nextJson;
+      if (nextJson === remoteJson) applyingRemote.current = nextJson;
+      setSavedPayload(remoteJson); setFailedPayload(null);
+      setData({ ...merged.value.data, users: remote.data.users });
+      setReviewDraftsState(merged.value.reviewDrafts);
+      setOperations(merged.value.operations);
+      setRolePermissionOverrides(merged.value.rolePermissionOverrides);
+    });
+    saveQueue.current = refresh.catch(() => {});
+    await refresh;
+  }, [groupId]);
   const setSiteId = (nextSiteId: string) => {
     if (nextSiteId === DEFAULT_SITE && role === "Group Admin") setSiteState(nextSiteId);
     else if (allowedSiteIds.includes(nextSiteId)) setSiteState(nextSiteId);
@@ -394,6 +418,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     const fromLocation = input.fromLocation?.trim() || "Pub stock";
     const toLocation = input.toLocation?.trim() || "Pub stock";
     const internalMove = input.fromSiteId === input.toSiteId;
+    if (!internalMove) return null; // Cross-pub dispatch uses the locked server action.
     if (!can(role, "transfer-stock", rolePermissionOverrides) || (internalMove && fromLocation === toLocation) || !input.date || !Number.isFinite(input.quantity) || input.quantity <= 0) return null;
     if (!allowedSiteIds.includes(input.fromSiteId) || !allowedSiteIds.includes(input.toSiteId)) return null;
     if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return null;
@@ -417,21 +442,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     setData((current) => {
       const currentProduct = current.products.find((item) => item.id === transfer.productId);
       if (!currentProduct || currentProduct.archived || (currentProduct.stock[transfer.fromSiteId] ?? 0) + 1e-9 < transfer.quantity) return current;
-      if (internalMove) return { ...current, transfers: [transfer, ...current.transfers] };
-      const sourceBalance = currentProduct.stock[transfer.fromSiteId] ?? 0;
-      const destinationBalance = currentProduct.stock[transfer.toSiteId] ?? 0;
-      return {
-        ...current,
-        transfers: [transfer, ...current.transfers],
-        products: current.products.map((item) => item.id !== transfer.productId ? item : {
-          ...item,
-          stock: {
-            ...item.stock,
-            [transfer.fromSiteId]: Number(Math.max(0, sourceBalance - transfer.quantity).toFixed(10)),
-            [transfer.toSiteId]: Number((destinationBalance + transfer.quantity).toFixed(10)),
-          },
-        }),
-      };
+      return { ...current, transfers: [transfer, ...current.transfers] };
     });
     return transfer;
   };
@@ -668,6 +679,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const deleteSite = (id: string) => {
+    if (data.transfers.some((transfer) => transfer.status === "Pending" && (transfer.fromSiteId === id || transfer.toSiteId === id))) { toast.error("Resolve this pub’s pending transfers before removing it."); return false; }
     if (role !== "Group Admin" || data.sites.length <= 1 || !data.sites.some((site) => site.id === id)) return false;
     setData((current) => ({
       ...current,
@@ -675,7 +687,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       suppliers: current.suppliers.map((supplier) => ({ ...supplier, sites: supplier.sites.filter((siteId) => siteId !== id) })),
       documents: current.documents.filter((document) => document.siteId !== id),
       counts: current.counts.filter((count) => count.siteId !== id),
-      transfers: current.transfers.filter((transfer) => transfer.fromSiteId !== id && transfer.toSiteId !== id),
+      transfers: current.transfers.filter((transfer) => transfer.fromSiteId !== transfer.toSiteId || (transfer.fromSiteId !== id && transfer.toSiteId !== id)),
       weeklySales: current.weeklySales.filter((record) => record.siteId !== id),
       users: current.users.map((user) => ({ ...user, sites: user.sites.filter((siteId) => siteId !== id) })),
       products: current.products.map((product) => {
@@ -757,6 +769,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     groupId,
     saveStatus,
     retrySave,
+    refreshWorkspace,
     canDo: (action) => can(role, action, rolePermissionOverrides),
     canForRole: (targetRole, action) => can(targetRole, action, rolePermissionOverrides),
     rolePermissionOverrides,
@@ -802,7 +815,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     removeUser,
     setThreshold,
     replaceWeeklySales,
-  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, groupId, saveStatus, retrySave, inviteUser]);
+  }), [data, viewData, role, siteId, allowedSiteIds, memberName, memberEmail, memberId, groupName, operations, reviewDrafts, lastSupplierId, rolePermissionOverrides, ready, groupId, saveStatus, retrySave, refreshWorkspace, inviteUser]);
 
   return <CellarBookContext.Provider value={value}>{children}</CellarBookContext.Provider>;
 }

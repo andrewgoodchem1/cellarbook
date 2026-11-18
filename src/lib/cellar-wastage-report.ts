@@ -150,6 +150,7 @@ export function createWastageReportPdf(options: WastageReportOptions) {
     for (const row of transfers) {
       y += 12;
       line(`${formatDate(row.date)} | ${row.itemName} | ${row.quantityLabel}`);
+      line(`Status: ${row.status ?? "Completed (historical)"}`);
       line(`From: ${row.from}`); line(`Destination: ${row.to}`);
       line(`Transferred by: ${row.transferredBy}`);
       if (row.notes) line(`Notes: ${row.notes}`);

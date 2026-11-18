@@ -1,5 +1,5 @@
 import { productChecked } from "@/lib/cellar-count-progress";
-import { transferDisplay } from "@/lib/cellar-transfer-units";
+import { transferDisplay, transferStatusLabel } from "@/lib/cellar-transfer-units";
 import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
 import { productLabel } from "@/lib/cellar-data";
@@ -395,12 +395,12 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
 
   const transferRows = transfers.map((transfer) => [
     reportDate(transfer.date),
-    siteNames.get(transfer.fromSiteId) ?? "Unknown pub",
-    siteNames.get(transfer.toSiteId) ?? "Unknown pub",
+    siteNames.get(transfer.fromSiteId) ?? transfer.fromSiteName ?? "Unknown pub",
+    siteNames.get(transfer.toSiteId) ?? transfer.toSiteName ?? "Unknown pub",
     productNames.get(transfer.productId) ?? "Removed product",
     `${quantity(transferDisplay(transfer).quantity)} ${transferDisplay(transfer).unit}`,
     transfer.transferredBy,
-    transfer.notes,
+    `${transferStatusLabel(transfer)}${transfer.notes ? ` · ${transfer.notes}` : ""}`,
   ]);
   drawTableSection("Site transfer report", ["DATE", "SENDING PUB", "RECEIVING PUB", "PRODUCT", "QUANTITY", "MOVED BY", "NOTE"], [54, 65, 65, 100, 60, 75, contentWidth - 419], transferRows);
 

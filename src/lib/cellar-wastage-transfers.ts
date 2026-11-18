@@ -1,6 +1,6 @@
 import { productLabel, type Product, type Site, type StockTransfer } from "@/lib/cellar-data";
 import { formatQuantity } from "@/lib/cellar-utils";
-import { transferDisplay } from "@/lib/cellar-transfer-units";
+import { transferDisplay, transferStatusLabel } from "@/lib/cellar-transfer-units";
 
 export interface WastageTransferRow {
   id: string;
@@ -11,6 +11,7 @@ export interface WastageTransferRow {
   to: string;
   transferredBy: string;
   notes: string;
+  status?: string;
   /** Current catalogue cost, not a historical transfer-time valuation. */
   estimatedCost: number | null;
 }
@@ -26,8 +27,8 @@ export function wastageTransferRows(input: {
   showPrices: boolean;
 }): WastageTransferRow[] {
   const { transfers, products, sites, allowedSiteIds, selectedSiteIds, fromDate, toDate, showPrices } = input;
-  const location = (id: string, name?: string) => `${sites.find((site) => site.id === id)?.name ?? "Removed pub"} · ${name || "Pub stock"}`;
-  return transfers.filter((transfer) => allowedSiteIds.includes(transfer.fromSiteId) && allowedSiteIds.includes(transfer.toSiteId)
+  const location = (id: string, name?: string, pubName?: string) => `${sites.find((site) => site.id === id)?.name ?? pubName ?? "Removed pub"} · ${name || "Pub stock"}`;
+  return transfers.filter((transfer) => (allowedSiteIds.includes(transfer.fromSiteId) || allowedSiteIds.includes(transfer.toSiteId))
     && (selectedSiteIds.includes(transfer.fromSiteId) || selectedSiteIds.includes(transfer.toSiteId))
     && (!fromDate || transfer.date >= fromDate) && (!toDate || transfer.date <= toDate))
     .sort((a, b) => `${b.date}${b.id}`.localeCompare(`${a.date}${a.id}`))
@@ -39,9 +40,9 @@ export function wastageTransferRows(input: {
         id: transfer.id, date: transfer.date,
         itemName: product ? productLabel(product) : "Removed product",
         quantityLabel: `${formatQuantity(display.quantity)} ${display.unit}`,
-        from: location(transfer.fromSiteId, transfer.fromLocation),
-        to: location(transfer.toSiteId, transfer.toLocation),
-        transferredBy: transfer.transferredBy, notes: transfer.notes,
+        from: location(transfer.fromSiteId, transfer.fromLocation, transfer.fromSiteName),
+        to: location(transfer.toSiteId, transfer.toLocation, transfer.toSiteName),
+        transferredBy: transfer.transferredBy, notes: transfer.notes, status: transferStatusLabel(transfer),
         estimatedCost: showPrices && Number.isFinite(cost) ? cost : null,
       };
     });
@@ -51,8 +52,8 @@ export function wastageTransferCsv(rows: WastageTransferRow[], showPrices: boole
   return [
     [], ["Stock transfers (not wastage)"],
     ...(showPrices ? [["Estimated at current catalogue cost; not historical transfer-time cost. Missing product costs are unavailable."]] : []),
-    ["Date", "Stock item", "Quantity", "From", "Destination", "Transferred by", "Notes", ...(showPrices ? ["Estimated cost (GBP)"] : [])],
-    ...rows.map((row) => [row.date, row.itemName, row.quantityLabel, row.from, row.to, row.transferredBy, row.notes,
+    ["Date", "Stock item", "Quantity", "From", "Destination", "Transferred by", "Status", "Notes", ...(showPrices ? ["Estimated cost (GBP)"] : [])],
+    ...rows.map((row) => [row.date, row.itemName, row.quantityLabel, row.from, row.to, row.transferredBy, row.status ?? "Completed (historical)", row.notes,
       ...(showPrices ? [row.estimatedCost === null ? "Unavailable" : row.estimatedCost.toFixed(2)] : [])]),
   ];
 }

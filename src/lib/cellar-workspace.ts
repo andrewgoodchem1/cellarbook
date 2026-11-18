@@ -245,7 +245,11 @@ export function scopeCellarPayload(
       serves: recipe.serves.filter((serve) => siteSet.has(serve.siteId)),
     })),
     counts: payload.data.counts.filter((count) => siteSet.has(count.siteId)).map((count) => { const { audit, ...visible } = count; void audit; return visible; }),
-    transfers: payload.data.transfers.filter((transfer) => siteSet.has(transfer.fromSiteId) && siteSet.has(transfer.toSiteId)),
+    transfers: payload.data.transfers.filter((transfer) => siteSet.has(transfer.fromSiteId) || siteSet.has(transfer.toSiteId)).map((transfer) => ({
+      ...transfer,
+      fromSiteName: transfer.fromSiteName ?? payload.data.sites.find((site) => site.id === transfer.fromSiteId)?.name,
+      toSiteName: transfer.toSiteName ?? payload.data.sites.find((site) => site.id === transfer.toSiteId)?.name,
+    })),
     weeklySales: payload.data.weeklySales
       .filter((record) => siteSet.has(record.siteId))
       .map((record) => maySeePrices ? record : ({ ...record, netSales: 0, catalogueCost: 0 })),

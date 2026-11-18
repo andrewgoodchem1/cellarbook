@@ -1,5 +1,7 @@
 "use client";
 
+import PendingTransfersPanel from "@/components/cellar-book/PendingTransfersPanel";
+
 import { wastageTransferRows, wastageTransferCsv } from "@/lib/cellar-wastage-transfers";
 import { recipeWastageDescription, recipeWastageSnapshot } from "@/lib/cellar-recipe-wastage";
 import { draughtWastageMl, UK_PINT_ML } from "@/lib/cellar-draught-wastage";
@@ -427,6 +429,7 @@ export default function WastageView() {
 
   return (
     <div className="space-y-5">
+      <PendingTransfersPanel />
       <section className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="max-w-2xl">
           <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Daily cellar records</p>
@@ -477,7 +480,7 @@ export default function WastageView() {
               {canDo("view-prices") && <p className="mt-2 text-sm font-medium">Estimated transfer cost: {money(transferEstimatedTotal)}{reportTransfers.some((row) => row.estimatedCost === null) && " + unavailable costs"}</p>}
               {!reportTransfers.length ? <p className="mt-3 text-xs text-muted-foreground">No transfers in this range.</p> : <div className="mt-3 divide-y divide-border">{reportTransfers.map((row) => <article key={row.id} className="space-y-1 py-3 text-xs">
                 <p className="break-words font-semibold">{row.itemName} · {row.quantityLabel}</p>
-                <p className="break-words">From: {row.from}</p><p className="break-words">Destination: {row.to}</p>
+                <p>{row.status}</p><p className="break-words">From: {row.from}</p><p className="break-words">Destination: {row.to}</p>
                 <p className="break-words text-muted-foreground">{dateLabel(row.date)} · {row.transferredBy}{row.notes ? ` · ${row.notes}` : ""}</p>
                 {canDo("view-prices") && <p>Estimated cost: {row.estimatedCost === null ? "Unavailable" : money(row.estimatedCost)}</p>}
               </article>)}</div>}

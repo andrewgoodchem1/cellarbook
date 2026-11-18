@@ -24,3 +24,20 @@ export function validIndividualTransfer(transfer: StockTransfer, product?: Produ
   if (product && transferCaseSize(product) !== transfer.itemsPerCase) return false;
   return Math.abs(transfer.quantity - transfer.itemQuantity / transfer.itemsPerCase!) < 1e-10;
 }
+
+/** Missing status is a historical immediate transfer, already included in balances. */
+export function transferMovements(transfer: StockTransfer): Array<{ siteId: string; date: string; quantity: number }> {
+  if (transfer.fromSiteId === transfer.toSiteId) return [];
+  const sent = { siteId: transfer.fromSiteId, date: transfer.date, quantity: -transfer.quantity };
+  if (transfer.status === "Pending") return [sent];
+  if (transfer.status === "Rejected") return [sent, { siteId: transfer.fromSiteId, date: transfer.receivedAt?.slice(0, 10) ?? transfer.date, quantity: transfer.quantity }];
+  return [sent, { siteId: transfer.toSiteId, date: transfer.status === "Accepted" ? transfer.receivedAt?.slice(0, 10) ?? transfer.date : transfer.date, quantity: transfer.quantity }];
+}
+
+export function transferStatusLabel(transfer: StockTransfer): string {
+  const receipt = `${transfer.receivedBy ? ` by ${transfer.receivedBy}` : ""}${transfer.receivedAt ? ` on ${transfer.receivedAt.slice(0, 10)}` : ""}`;
+  if (transfer.status === "Pending") return "Awaiting acceptance (in transit)";
+  if (transfer.status === "Rejected") return `Rejected${receipt} - returned to sender`;
+  if (transfer.status === "Accepted") return `Accepted${receipt}`;
+  return "Completed (historical / internal)";
+}
