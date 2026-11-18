@@ -2796,3 +2796,82 @@ test('copying a spirit catalogue preserves the chosen type but still resets stoc
   assert.equal(copied.data.products[0].spiritType, 'Rum'); assert.equal(copied.data.products[0].category, 'Spirits');
   assert.deepEqual(copied.data.products[0].stock, {}); assert.equal(copied.data.products[0].par, 0);
 }));
+
+const classificationCsv = (overrides = {}) => {
+  const row = { Product: 'House spirit', 'Flavour / variation': '', Category: 'Spirits', 'Pack / format': '', 'Container volume (ml)': '700', Unit: 'each', Supplier: 'Supplier', 'Spirit type': 'Vodka', 'Current cost': '9999', 'Pub stock': '9999', ...overrides };
+  const quote = value => `"${String(value).replaceAll('"', '""')}"`;
+  return '\ufeff' + Object.keys(row).map(quote).join(',') + '\r\n' + Object.values(row).map(quote).join(',') + '\r\n';
+};
+
+test('classification CSV exact matching rejects ambiguity and malformed files, handles quoting and ignores stock and cost columns', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-classification-import');
+  const product = { id: 'v', name: 'House spirit', category: 'Spirits', containerMl: 700, unit: 'each', supplierId: 's', stock: { pub: 4 }, cost: 12 };
+  const suppliers = [{ id: 's', name: 'Supplier' }];
+  const before = structuredClone(product);
+  let preview = lib.previewClassifications(classificationCsv(), [product], suppliers);
+  assert.equal(preview.changes[0].id, 'v'); assert.equal(preview.changes[0].spiritType, 'Vodka'); assert.equal(preview.issues.length, 0);
+  assert.deepEqual(product, before);
+  assert.equal(lib.previewClassifications(classificationCsv(), [product, { ...product, id: 'duplicate' }], suppliers).issues.length, 1);
+  assert.equal(lib.previewClassifications(classificationCsv({ Supplier: 'Wrong' }), [product], suppliers).issues.length, 1);
+  assert.equal(lib.previewClassifications(classificationCsv({ 'Container volume (ml)': '1000' }), [product], suppliers).issues.length, 1);
+  assert.equal(lib.previewClassifications(classificationCsv({ 'Spirit type': 'Invented' }), [product], suppliers).issues.length, 1);
+  assert.throws(() => lib.previewClassifications('Product,Category\nHouse,Spirits', [product], suppliers), /reviewed classified CSV/);
+  assert.throws(() => lib.parseClassificationCsv('"unfinished'), /unfinished/);
+  assert.deepEqual(lib.parseClassificationCsv('"a","b"\n"hello, there","line 1\nline ""2"""'), [['a','b'], ['hello, there','line 1\nline "2"']]);
+  preview = lib.previewClassifications(classificationCsv({ Product: 'Grenadine', Category: 'Soft Drinks', 'Spirit type': '' }), [{ ...product, id: 'syrup', name: 'Grenadine' }], suppliers);
+  assert.equal(preview.changes[0].category, 'Soft Drinks'); assert.equal(preview.changes[0].spiritType, undefined);
+}));
+
+test('classification preview/apply locks group admin scope, refuses stale or mismatched previews and never imports balances or prices', () => withFixture(async f => {
+  const actions = f.load('@/app/cellar-classification-actions');
+  const payload = f.workspace.emptyCellarPayload();
+  payload.data.products = [{ id: 'v', name: 'House spirit', category: 'Spirits', containerMl: 700, unit: 'each', pack: '700ml', supplierId: 's', stock: { pub: 4, privatePub: 5 }, opening: { pub: 3 }, cost: 12, par: 2 }];
+  payload.data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub'] }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  const csv = classificationCsv();
+  f.as('staff'); await assert.rejects(actions.previewCatalogueClassifications('group', csv), /Group Admin/);
+  f.as('otherAdmin'); await assert.rejects(actions.previewCatalogueClassifications('group', csv), /Group Admin/);
+  f.as('admin');
+  let preview = await actions.previewCatalogueClassifications('group', csv);
+  let stored = (await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')))[0];
+  assert.equal(stored.payload.data.products[0].spiritType, undefined, 'preview does not mutate');
+  await assert.rejects(actions.applyCatalogueClassifications('group', classificationCsv({ 'Spirit type': 'Gin' }), preview), /changed after preview/);
+  await f.db.update(f.schema.cellarWorkspace).set({ revision: stored.revision + 1 }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await assert.rejects(actions.applyCatalogueClassifications('group', csv, preview), /changed after preview/);
+  preview = await actions.previewCatalogueClassifications('group', csv);
+  const result = await actions.applyCatalogueClassifications('group', csv, preview); assert.equal(result.applied, true);
+  stored = (await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')))[0];
+  assert.deepEqual(stored.payload.data.products[0], { ...payload.data.products[0], spiritType: 'Vodka' });
+  assert.deepEqual(stored.payload.data.suppliers, payload.data.suppliers);
+  const done = await actions.previewCatalogueClassifications('group', csv); assert.equal(done.changes.length, 0); assert.equal(done.unchanged, 1);
+  const bad = await actions.previewCatalogueClassifications('group', classificationCsv({ Supplier: 'Wrong' }));
+  await assert.rejects(actions.applyCatalogueClassifications('group', classificationCsv({ Supplier: 'Wrong' }), bad), /Resolve all/);
+}));
+
+test('classification import UI requires preview and confirmation, applies once and exposes failure without claiming success', async () => {
+  let hooks = [], index, role = 'Group Admin', calls = [], failed = false;
+  const preview = { changes: [{ id: 'v', name: 'House', supplier: 'Supplier', beforeCategory: 'Spirits', beforeType: 'Uncategorised', category: 'Spirits', spiritType: 'Vodka' }], issues: [], unchanged: 0, skipped: 0, revision: 1, digest: 'digest', applied: false };
+  const View = component('ClassificationImport', {
+    react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], next => { hooks[i] = next; }]; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ role, groupId: 'group', groupName: 'Our group', saveStatus: 'saved', flushSave: async () => true, refreshWorkspace: async () => { calls.push('refresh'); } }) },
+    '@/app/cellar-classification-actions': { previewCatalogueClassifications: async (groupId, csv) => { calls.push(['preview', groupId, csv]); return preview; }, applyCatalogueClassifications: async (...args) => { calls.push(['apply', ...args]); if (failed) throw Error('Preview is stale'); return { ...preview, applied: true }; } },
+  });
+  const render = () => { index = 0; return View(); };
+  const button = label => nodes(render()).find(n => n.props?.children === label);
+  let tree = render();
+  nodes(tree).find(n => n.props?.type === 'file').props.onChange({ target: { files: [{ size: 100, text: async () => 'reviewed CSV' }] } });
+  await new Promise(resolve => setImmediate(resolve));
+  button('Preview classification matches').props.onClick(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(button('Apply reviewed classifications').props.disabled, true);
+  nodes(render()).find(n => n.props?.['aria-label'] === 'Confirm classification changes for this organisation').props.onCheckedChange(true);
+  button('Apply reviewed classifications').props.onClick(); await new Promise(resolve => setImmediate(resolve));
+  assert.ok(calls.some(call => call[0] === 'apply' && call[1] === 'group')); assert.equal(calls.at(-1), 'refresh');
+  assert.match(JSON.stringify(render()), /Applied 1 classification changes/);
+  hooks = []; calls = []; failed = true; render();
+  nodes(render()).find(n => n.props?.type === 'file').props.onChange({ target: { files: [{ size: 100, text: async () => 'reviewed CSV' }] } }); await new Promise(resolve => setImmediate(resolve));
+  button('Preview classification matches').props.onClick(); await new Promise(resolve => setImmediate(resolve));
+  nodes(render()).find(n => n.props?.['aria-label'] === 'Confirm classification changes for this organisation').props.onCheckedChange(true);
+  button('Apply reviewed classifications').props.onClick(); await new Promise(resolve => setImmediate(resolve));
+  assert.match(JSON.stringify(render()), /Preview is stale/); assert.doesNotMatch(JSON.stringify(render()), /Applied 1/); assert.equal(calls.includes('refresh'), false);
+  role = 'Site Manager'; assert.equal(render(), null);
+});

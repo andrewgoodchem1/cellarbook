@@ -2,6 +2,7 @@
 
 import { spiritTypes, UNCLASSIFIED_SPIRITS, type SpiritType } from "@/lib/cellar-spirit-types";
 
+import ClassificationImport from "@/components/cellar-book/ClassificationImport";
 import SiteParLevels from "@/components/cellar-book/SiteParLevels";
 
 import { pendingCountItems, unlistedItemTotal } from "@/lib/cellar-unlisted-count";
@@ -271,6 +272,7 @@ export default function ProductsView() {
   return (
     <div className="space-y-5">
       <SiteParLevels />
+      <ClassificationImport />
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Product catalogue</p>
