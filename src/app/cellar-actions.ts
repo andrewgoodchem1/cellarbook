@@ -1,5 +1,6 @@
 "use server";
 
+import { applyCellarRetention } from "@/lib/cellar-retention";
 import { applyRecipeWastage, validCocktailRecipe } from "@/lib/cellar-recipe-wastage";
 import { canCompleteReviewedCount, validCountProgress } from "@/lib/cellar-count-progress";
 import { auditCountChange } from "@/lib/cellar-count-audit";
@@ -31,6 +32,7 @@ import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draught-setup";
 import { siteUrl } from "@/lib/site";
 import {
+  cleanupCellarRetention,
   emptyCellarPayload,
   getCellarMembership,
   getCellarMemberships,
@@ -267,6 +269,7 @@ async function assertWorkspaceChanges(
     const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
     for (const count of nextCounts) {
       const previous = previousCounts.get(count.id);
+      count.completedAt = previous?.completedAt;
       if (!validCountLocationRules(count, previous, nextData.products)) fail("Invalid cellar-only draught setup. Location rules cannot change on an existing sheet.");
       if (!validCountProgress(count, previous)) fail("Invalid counting progress. Reload older stocktake tabs before saving.");
       if (!validCountExclusions(count, previous)) fail("Invalid removed stocktake products. Completed sheets cannot change their removed lines; reload older tabs.");
@@ -310,7 +313,10 @@ async function assertWorkspaceChanges(
     }
     nextData.counts = mergeScoped(stored.data.counts, nextCounts.map((count) => {
       const previous = previousCounts.get(count.id);
-      const event = auditCountChange(previous, count, nextData.products, actor.id, actor.name, new Date().toISOString());
+      count.completedAt = previous?.completedAt;
+      const at = new Date().toISOString();
+      if (count.status === "Complete" && previous?.status !== "Complete") count.completedAt = at;
+      const event = auditCountChange(previous, count, nextData.products, actor.id, actor.name, at);
       return event ? { ...count, audit: [...(previous?.audit ?? []), event] } : count;
     }), (count) => inScope(count.siteId));
   }
@@ -549,12 +555,20 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
   if (!Number.isInteger(expectedRevision) || expectedRevision < 0) fail("Refresh CellarBook before saving these changes.");
   if (jsonSize(payloadValue) > 850_000) fail("These records are too large to save together.");
 
+  await cleanupCellarRetention(member.groupId);
   let incoming = normaliseCellarPayload(payloadValue);
   const rows = await db.select({ payload: cellarWorkspace.payload, revision: cellarWorkspace.revision })
     .from(cellarWorkspace).where(eq(cellarWorkspace.groupId, member.groupId)).limit(1);
   const row = rows[0];
   if ((row?.revision ?? 0) !== expectedRevision) return { conflict: await readCellarSnapshot(member, currentUser.id) };
   const stored = normaliseCellarPayload(row?.payload);
+  // Do not let a client extend retention with a forged completion date. A genuinely
+  // old unfinished sheet completed now starts its twelve months now, not on sheet date.
+  incoming.data.counts = incoming.data.counts.map((count) => {
+    const previous = stored.data.counts.find((entry) => entry.id === count.id);
+    return { ...count, audit: previous?.audit, completedAt: previous?.status === "In progress" && count.status === "Complete" ? new Date().toISOString() : previous?.completedAt };
+  });
+  if (applyCellarRetention(incoming).changed) fail("Some entries are outside the retention period (12 months for completed counts, two months for wastage). Refresh to remove expired history; new entries must be within the retained period.");
   if (member.role !== "Group Admin") incoming.data.suppliers = stored.data.suppliers;
   if (!can(member.role, "view-prices", stored.rolePermissionOverrides)) {
     const savedProducts = new Map(stored.data.products.map((product) => [product.id, product]));
@@ -596,7 +610,8 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
       }),
     };
   }
-  const merged = await assertWorkspaceChanges(member, stored, incoming, { id: currentUser.id, name: currentUser.name });
+  const validated = await assertWorkspaceChanges(member, stored, incoming, { id: currentUser.id, name: currentUser.name });
+  const merged = applyCellarRetention(validated).payload;
   if (jsonSize(merged) > 850_000) fail("These records and their count history are too large to save together. Contact your administrator before continuing.");
   const nextRevision = expectedRevision + 1;
 

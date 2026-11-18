@@ -435,7 +435,7 @@ export default function WastageView() {
       <section className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="max-w-2xl">
           <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Daily cellar records</p>
-          <h2 className="mt-1 font-heading text-3xl tracking-tight">Keep the small losses visible.</h2>
+          <h2 className="mt-1 font-heading text-3xl tracking-tight">Keep the small losses visible.</h2><p className="mt-2 text-xs text-muted-foreground">Wastage older than two calendar months is permanently cleared on workspace access or save, without reversing stock. Export reports before expiry.</p>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">Log wastage by pub and item, and keep a dated record of every draught line clean.</p>
         </div>
         <div className="flex flex-wrap gap-2">

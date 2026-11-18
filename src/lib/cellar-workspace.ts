@@ -1,4 +1,5 @@
 import "server-only";
+import { applyCellarRetention } from "@/lib/cellar-retention";
 
 import { cookies } from "next/headers";
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
@@ -288,7 +289,22 @@ export function scopeCellarPayload(
   };
 }
 
+/** Cleanup runs on authenticated workspace access. Revision CAS prevents stale saves
+ * from restoring expired history; no stock, recipes, transfers or paperwork is reversed. */
+export async function cleanupCellarRetention(groupId: string): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const rows = await db.select({ payload: cellarWorkspace.payload, revision: cellarWorkspace.revision }).from(cellarWorkspace).where(eq(cellarWorkspace.groupId, groupId)).limit(1);
+    if (!rows[0]) return;
+    const retained = applyCellarRetention(normaliseCellarPayload(rows[0].payload));
+    if (!retained.changed) return;
+    const updated = await db.update(cellarWorkspace).set({ payload: retained.payload as unknown as Record<string, unknown>, revision: rows[0].revision + 1, updatedAt: new Date() })
+      .where(and(eq(cellarWorkspace.groupId, groupId), eq(cellarWorkspace.revision, rows[0].revision))).returning({ revision: cellarWorkspace.revision });
+    if (updated.length) return;
+  }
+}
+
 export async function readCellarSnapshot(member: CellarMembershipRecord, userId: string): Promise<CellarSnapshot> {
+  await cleanupCellarRetention(member.groupId);
   const [rows, roster, userRows] = await Promise.all([
     db.select({ payload: cellarWorkspace.payload, revision: cellarWorkspace.revision })
       .from(cellarWorkspace)

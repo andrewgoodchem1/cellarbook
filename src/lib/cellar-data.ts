@@ -257,6 +257,9 @@ export interface StockCountAudit {
 }
 
 export interface StockCount {
+  /** Server completion timestamp; historical sheets fall back to completion audit/date. */
+  completedAt?: string;
+  largeVarianceAcknowledgement?: string;
   /** Frozen location eligibility for new sheets; absent on historical sheets. */
   cellarOnlyProductIds?: string[];
   cellarAreaId?: string;

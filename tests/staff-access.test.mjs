@@ -75,7 +75,7 @@ function reviewedTestCount(f, original) {
   for (const area of progress.countAreas(count)) for (const id of Object.keys(count.quantities)) {
     if (!count.excludedProductIds?.includes(id)) count = progress.markCountChecked(count, area.id, id, true);
   }
-  return { ...count, completionReview: progress.countReviewKey(count) };
+  return { ...count, completionReview: progress.countReviewKey(count), largeVarianceAcknowledgement: progress.countReviewKey(count) };
 }
 
 test('request → admin approval → only assigned pubs; existing pending requests survive a release', () => withFixture(async f => {
@@ -1609,7 +1609,7 @@ test('count progress distinguishes blank, confirmed zero, partial locations and 
   assert.deepEqual(lib.largeCountDifferences(count).map(line => line.productId), ['gin']);
   count = range.setCountProductSold(count, 'beer', false);
   assert.equal(lib.uncheckedCountCells(count).length, 0, 'removed products do not block completion');
-  count = { ...count, completionReview: lib.countReviewKey(count) };
+  count = { ...count, completionReview: lib.countReviewKey(count), largeVarianceAcknowledgement: lib.countReviewKey(count) };
   assert.equal(lib.canCompleteReviewedCount(count), true);
   assert.equal(lib.canCompleteReviewedCount({ ...count, quantities: { ...count.quantities, gin: .1 } }), false);
   assert.equal(lib.canCompleteReviewedCount(lib.markCountChecked(count, 'bar', 'gin', false)), false);
@@ -1658,8 +1658,9 @@ test('completion review blocks unchecked locations, lists large differences and 
   const lib = f.load('@/lib/cellar-count-progress');
   const products = [{ id: 'gin', name: 'Gin', pack: '700ml', category: 'Spirits' }];
   let count = { id: 'c', siteId: 'pub', status: 'In progress', quantities: { gin: .5 }, expected: { gin: 4 }, progress: {}, locations: [{ id: 'bar', name: 'Bar', quantities: { gin: .5 } }] };
-  let completed, located;
+  let completed, located, acknowledged = "";
   const View = component('StockCountReview', {
+    react: { useState: () => [acknowledged, next => { acknowledged = next; }] },
     '@/lib/cellar-count-progress': lib,
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
@@ -1670,6 +1671,9 @@ test('completion review blocks unchecked locations, lists large differences and 
   nodes(render()).find(n => n.props?.children?.[0] === 'Gin · 700ml').props.onClick();
   assert.deepEqual(located, ['gin', 'bar']);
   count = lib.markCountChecked(count, 'bar', 'gin', true);
+  assert.equal(confirm(render()).props.disabled, true);
+  confirm(render()).props.onClick(); assert.equal(completed, undefined);
+  nodes(render()).find(n => n.props?.["aria-label"] === "I have checked and accept the large stock variances").props.onCheckedChange(true);
   assert.equal(confirm(render()).props.disabled, false);
   assert.match(JSON.stringify(render()), /Recheck item/);
   confirm(render()).props.onClick();
@@ -2493,7 +2497,7 @@ test('cellar-only draught skips Bar checks but spirits, wine and soft drinks req
     assert.equal(count.quantities[id], 1.5);
   }
   assert.equal(progress.uncheckedCountCells(count).length, 0);
-  count.completionReview = progress.countReviewKey(count); assert.equal(progress.canCompleteReviewedCount(count), true);
+  count.completionReview = progress.countReviewKey(count); count.largeVarianceAcknowledgement = progress.countReviewKey(count); assert.equal(progress.canCompleteReviewedCount(count), true);
   const forged = structuredClone(count); forged.locations[1].quantities.keg = 1;
   assert.equal(areas.validCountLocations(forged, count), false);
   assert.equal(areas.validCountLocationRules({ ...count, cellarOnlyProductIds: [] }, count, []), false);
@@ -2541,7 +2545,7 @@ test('server persists cellar-only count, refuses rule removal and draught Bar qu
   await assert.rejects(f.actions.saveCellarSnapshot(bad, bad.revision, 'group'), /location/);
   const progress = f.load('@/lib/cellar-count-progress');
   count = progress.recordCountQuantity(snapshot.data.counts[0], 'cellar', 'keg', 1.5);
-  count.completionReview = progress.countReviewKey(count); count.status = 'Complete';
+  count.completionReview = progress.countReviewKey(count); count.largeVarianceAcknowledgement = progress.countReviewKey(count); count.status = 'Complete';
   snapshot.data.counts = [count]; snapshot.data.products[0].stock.pub = 1.5;
   await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
   snapshot = await f.actions.getCellarSnapshot('group');
@@ -2562,4 +2566,69 @@ test('unlisted draught retains cellar-only eligibility on registration; other ca
   const forged = structuredClone(count); forged.unlistedItems[0].quantities.bar = 1;
   assert.equal(lib.validUnlistedItems(forged, count, true, [product]), false);
   assert.equal(lib.resolveUnlistedItem(forged, 'found', product), null);
+}));
+
+test('retention uses calendar month boundaries, retains unfinished/unknown dates and never changes balances or other record types', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-retention');
+  assert.equal(lib.calendarMonthsAgo(new Date('2028-02-29T12:00:00Z'), 12), '2027-02-28');
+  assert.equal(lib.calendarMonthsAgo(new Date('2026-04-30T12:00:00Z'), 2), '2026-02-28');
+  const payload = f.workspace.emptyCellarPayload();
+  const base = { status: 'Complete', date: '2020-01-01', quantities: {}, expected: {} };
+  payload.data.counts = [{ ...base, id: 'expired', completedAt: '2025-11-17T12:00:00Z' }, { ...base, id: 'boundary', completedAt: '2025-11-18T12:00:00Z' }, { ...base, id: 'audit', audit: [{ action: 'Completed', at: '2026-01-01T00:00:00Z' }] }, { ...base, id: 'old-no-timestamp' }, { ...base, id: 'unfinished', status: 'In progress' }, { ...base, id: 'bad-date', date: 'unknown' }];
+  payload.operations.wastage = [{ id: 'old', date: '2026-09-17' }, { id: 'boundary', date: '2026-09-18' }, { id: 'new', date: '2026-11-18' }, { id: 'bad-date', date: 'unknown' }];
+  payload.data.products = [{ id: 'beer', stock: { pub: 25 } }];
+  payload.operations.cleaning = [{ id: 'clean', date: '2020-01-01' }];
+  const before = structuredClone(payload);
+  const retained = lib.applyCellarRetention(payload, new Date('2026-11-18T12:00:00Z'));
+  assert.deepEqual(payload, before, 'pure calculation never mutates source');
+  assert.equal(retained.changed, true);
+  assert.deepEqual(retained.payload.data.counts.map(c => c.id), ['boundary','audit','unfinished','bad-date']);
+  assert.deepEqual(retained.payload.operations.wastage.map(c => c.id), ['boundary','new','bad-date']);
+  assert.deepEqual(retained.payload.data.products, before.data.products);
+  assert.deepEqual(retained.payload.operations.cleaning, before.operations.cleaning);
+}));
+
+test('authenticated access clears expired saved history without stock reversal, stale tabs cannot resurrect it and organisations remain isolated', () => withFixture(async f => {
+  const payload = f.workspace.emptyCellarPayload(); payload.data = cocktailWastageData(f);
+  payload.data.counts = [{ id: 'old-count', date: '2020-01-01', status: 'Complete', siteId: 'pub', type: 'Full', takenBy: 'Old staff', quantities: { vodka: 2 }, expected: { vodka: 3 } }];
+  const waste = { id: 'old-waste', date: '2020-01-01', siteId: 'pub', productId: 'vodka', itemName: 'Vodka', quantity: 25, unit: 'ml', notes: '', recordedBy: 'Staff' };
+  payload.operations.wastage = [waste];
+  const originalStock = structuredClone(payload.data.products);
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await f.db.insert(f.schema.cellarWorkspace).values({ groupId: 'other', payload });
+  const stale = structuredClone(payload);
+  f.as('staff'); await assert.rejects(f.actions.getCellarSnapshot('group'), /Set up/);
+  let rows = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')); assert.equal(rows[0].payload.operations.wastage.length, 1);
+  f.as('admin'); let snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.counts.length, 0); assert.equal(snapshot.operations.wastage.length, 0);
+  assert.deepEqual(snapshot.data.products.map(product => ({ id: product.id, stock: product.stock, opening: product.opening })), originalStock.map(product => ({ id: product.id, stock: product.stock, opening: product.opening })));
+  const result = await f.actions.saveCellarSnapshot(stale, 1, 'group'); assert.ok(result.conflict);
+  await assert.rejects(f.actions.saveCellarSnapshot({ ...snapshot, operations: { ...snapshot.operations, wastage: [waste] } }, snapshot.revision, 'group'), /outside the retention/);
+  snapshot = await f.actions.getCellarSnapshot('group'); assert.equal(snapshot.operations.wastage.length, 0);
+  rows = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'other'));
+  assert.equal(rows[0].payload.operations.wastage.length, 1, 'inactive other org waits for its own authenticated access');
+}));
+
+test('large variances complete only with explicit exact-review acknowledgement, and server owns completion time', () => withFixture(async f => {
+  f.as('admin'); const payload = f.workspace.emptyCellarPayload();
+  payload.data.sites = [{ id: 'pub', name: 'Pub' }];
+  payload.data.products = [{ id: 'gin', name: 'Gin', category: 'Spirits', supplierId: 's', unit: 'each', pack: '700ml', cost: 10, stock: { pub: 1000 }, opening: {}, par: 1 }];
+  payload.data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub'], categories: ['Spirits'] }];
+  payload.data.counts = [{ id: 'big', siteId: 'pub', date: '2020-01-01', type: 'Full', status: 'In progress', takenBy: 'Admin', quantities: { gin: 0 }, expected: { gin: 1000 }, progress: { cellar: ['gin'] }, locations: [{ id: 'cellar', name: 'Cellar', quantities: { gin: 0 } }] }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  let snapshot = await f.actions.getCellarSnapshot('group');
+  const progress = f.load('@/lib/cellar-count-progress');
+  snapshot.data.counts[0].completionReview = progress.countReviewKey(snapshot.data.counts[0]);
+  snapshot.data.counts[0].status = 'Complete'; snapshot.data.products[0].stock.pub = 0;
+  await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /review the final count/);
+  snapshot.data.counts[0].largeVarianceAcknowledgement = snapshot.data.counts[0].completionReview;
+  snapshot.data.counts[0].completedAt = '2099-01-01T00:00:00Z';
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.counts[0].status, 'Complete'); assert.equal(snapshot.data.products[0].stock.pub, 0);
+  assert.notEqual(snapshot.data.counts[0].completedAt, '2099-01-01T00:00:00Z');
+  const stamp = snapshot.data.counts[0].completedAt; assert.ok(stamp);
+  snapshot.data.counts[0].completedAt = '2099-01-01T00:00:00Z'; snapshot.data.threshold += 1;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group'); assert.equal(snapshot.data.counts[0].completedAt, stamp);
 }));

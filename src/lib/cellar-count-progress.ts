@@ -58,7 +58,8 @@ export function largeCountDifferences(count: StockCount) {
 }
 
 export function canCompleteReviewedCount(count: StockCount): boolean {
-  return Boolean(count.progress && uncheckedCountCells(count).length === 0 && count.completionReview === countReviewKey(count));
+  return Boolean(count.progress && uncheckedCountCells(count).length === 0 && count.completionReview === countReviewKey(count)
+    && (largeCountDifferences(count).length === 0 || count.largeVarianceAcknowledgement === countReviewKey(count)));
 }
 
 /** Only fully checked products can produce an order; search never changes this list. */
