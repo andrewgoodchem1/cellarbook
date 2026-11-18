@@ -13,9 +13,10 @@
  *
  * After any change here run `npm run db:push` once to apply it.
  */
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -119,7 +120,8 @@ export const cellarMembership = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("cellar_membership_user_idx").on(t.userId),
+    uniqueIndex("cellar_membership_group_user_idx").on(t.groupId, t.userId),
+    index("cellar_membership_user_idx").on(t.userId),
     index("cellar_membership_group_idx").on(t.groupId),
   ],
 );
@@ -171,3 +173,23 @@ export const cellarWorkspace = pgTable("cellar_workspace", {
 //   // on user_id, and without this each one is a full table scan.
 //   (t) => [index("note_user_idx").on(t.userId)],
 // );
+
+export const cellarJoinRequest = pgTable("cellar_join_request", {
+  id: text("id").primaryKey(),
+  inviteId: text("invite_id").notNull().references(() => cellarInvite.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("cellar_join_request_invite_user_idx").on(t.inviteId, t.userId)]);
+
+// Each enable creates a new audit row; revocation never deletes grant history.
+export const cellarGlobalAdminGrant = pgTable("cellar_global_admin_grant", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  grantedBy: text("granted_by").notNull().references(() => user.id),
+  grantedAt: timestamp("granted_at").notNull().defaultNow(),
+  revokedBy: text("revoked_by").references(() => user.id),
+  revokedAt: timestamp("revoked_at"),
+}, (t) => [
+  uniqueIndex("cellar_global_admin_active_user_idx").on(t.userId).where(sql`${t.revokedAt} is null`),
+  check("cellar_global_admin_grant_check", sql`(${t.revokedAt} is null) = (${t.revokedBy} is null)`),
+]);

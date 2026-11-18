@@ -5,7 +5,8 @@ export type Role =
   | "Area Manager"
   | "Site Manager"
   | "Stock Taker"
-  | "Bar Supervisor";
+  | "Bar Supervisor"
+  | "Bar Staff";
 
 export type DocumentType = "Delivery note" | "Credit note" | "Invoice";
 export type DocumentStatus = "Uploaded" | "Scanning" | "Needs review" | "Approved" | "Disputed";
@@ -28,6 +29,8 @@ export interface Site {
   manager: string;
   suppliers: number;
   draughtLines?: SiteDraughtLine[];
+  /** Products not sold here; only affects new stocktake ranges. */
+  stockCountExcludedProductIds?: string[];
 }
 
 export interface Supplier {
@@ -49,6 +52,8 @@ export interface Product {
   flavour?: string;
   archived?: boolean;
   category: StockCategory;
+  spiritType?: "Vodka" | "Gin" | "Rum" | "Whisky" | "Tequila" | "Brandy" | "Liqueurs" | "Other spirits";
+  draughtType?: "Draught beer" | "Draught cider" | "Cask ale";
   pack: string;
   unit: string;
   bottlesPerCase?: number;
@@ -85,9 +90,10 @@ export function productUnitLabel(product: Product): string {
   return product.unit === "case" && product.bottlesPerCase ? `case of ${product.bottlesPerCase}` : product.unit;
 }
 
-export function suggestedOrderQuantity(product: Product, onHand: number, par: number): number {
+export function suggestedOrderQuantity(_product: Product, onHand: number, par: number): number {
   const shortfall = Math.max(0, par - onHand);
-  return product.category === "Draught" ? Math.ceil(shortfall) : shortfall;
+  // Ignore binary decimal noise (e.g. 4.4 - 1.4) before rounding up.
+  return Math.ceil(Number(shortfall.toFixed(10)));
 }
 
 export function stockUnitVolumeMl(product: Product): number | undefined {
@@ -140,11 +146,13 @@ export interface CocktailServeRecord {
 }
 
 export interface CocktailRecipe {
+  kind?: "cocktail" | "shot";
   id: string;
   name: string;
   premixYieldMl: number;
   premixIngredients: RecipeIngredient[];
   measureMl: number;
+  cocktailsPerMeasure?: number;
   servingIngredients: RecipeIngredient[];
   premixStockMlBySite: Record<string, number>;
   batches: CocktailBatchRecord[];
@@ -210,6 +218,7 @@ export interface UploadReviewDraft {
 }
 
 export interface TeamMember {
+  allOrganisations?: boolean;
   id: string;
   name: string;
   email: string;
@@ -219,18 +228,75 @@ export interface TeamMember {
   status: "Active" | "Invited";
 }
 
+export interface StockCountLocation {
+  id: string;
+  name: string;
+  quantities: Record<string, number>;
+}
+
+export interface UnlistedCountItem {
+  id: string;
+  name: string;
+  pack: string;
+  unit: string;
+  category: StockCategory;
+  quantities: Record<string, number>; // location ID -> quantity in the recorded unit
+  productId?: string;
+}
+
+export interface StockCountAudit {
+  id: string;
+  actorId: string;
+  actorName: string;
+  at: string;
+  action: "Started" | "Updated" | "Completed";
+  changes: Array<{ productId: string; product: string; unit: string; area: string; before: number | null; after: number; checkedBefore: boolean; checkedAfter: boolean }>;
+  removed: string[];
+  restored: string[];
+  areasChanged: boolean;
+  notes?: string[];
+}
+
 export interface StockCount {
+  /** Server completion timestamp; historical sheets fall back to completion audit/date. */
+  completedAt?: string;
+  largeVarianceAcknowledgement?: string;
+  /** Frozen location eligibility for new sheets; absent on historical sheets. */
+  cellarOnlyProductIds?: string[];
+  cellarAreaId?: string;
   id: string;
   date: string;
   siteId: string;
   takenBy: string;
   type: "Full" | "Spot" | "Order check";
   status: "In progress" | "Complete";
+  /** Optional for legacy sheets. quantities remains the pub-wide sum. */
+  locations?: StockCountLocation[];
+  unlistedItems?: UnlistedCountItem[];
+  /** Removed lines retain their figures for undo, but do not reconcile stock. */
+  excludedProductIds?: string[];
+  /** Explicit product checks per location; absent on historical sheets. */
+  progress?: Record<string, string[]>;
+  completionReview?: string;
+  /** Appended only on the server; read separately to avoid autosave conflicts. */
+  audit?: StockCountAudit[];
   quantities: Record<string, number>;
   expected: Record<string, number>;
 }
 
 export interface StockTransfer {
+  /** Missing status means a historical completed movement; never post it again. */
+  status?: "Pending" | "Accepted" | "Rejected";
+  fromSiteName?: string;
+  toSiteName?: string;
+  dispatchedById?: string;
+  dispatchedAt?: string;
+  receivedBy?: string;
+  receivedById?: string;
+  receivedAt?: string;
+  /** Optional original individual-container entry; quantity remains canonical stock units. */
+  itemQuantity?: number;
+  itemsPerCase?: number;
   id: string;
   date: string;
   fromSiteId: string;
@@ -273,7 +339,7 @@ export interface CellarState {
   threshold: number;
 }
 
-export const roles: Role[] = ["Group Admin", "Area Manager", "Site Manager", "Stock Taker", "Bar Supervisor"];
+export const roles: Role[] = ["Group Admin", "Area Manager", "Site Manager", "Stock Taker", "Bar Supervisor", "Bar Staff"];
 
 export const permissionActions = [
   "approve",
@@ -281,9 +347,12 @@ export const permissionActions = [
   "upload-delivery",
   "edit",
   "manage-users",
+  "manage-products",
   "stock-take",
   "transfer-stock",
   "record-wastage",
+  "record-cleaning",
+  "record-recipes",
   "view-prices",
   "view-sites",
   "view-team",
@@ -540,9 +609,14 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
 
 export function can(role: Role, action: PermissionAction, overrides?: RolePermissionOverrides): boolean {
   if (role === "Group Admin") return true;
-  if (role === "Bar Supervisor" && action === "view-team") return false;
+  // Team administration cannot be delegated through workspace permissions.
+  if (action === "manage-users") return false;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;
+  if (action === "record-cleaning" || action === "record-recipes") return role !== "Bar Staff" && can(role, "record-wastage", overrides);
+  if (role === "Bar Staff") return action === "record-wastage";
+  if (role === "Bar Supervisor" && action === "view-team") return false;
+  if (action === "manage-products") return role === "Site Manager" && can(role, "edit", overrides);
   if (action === "record-wastage") return role !== "Stock Taker";
   if (role === "Area Manager") return ["approve", "transfer-stock", "view-prices", "view-sites", "view-team"].includes(action);
   if (role === "Site Manager") return ["approve", "upload-any", "upload-delivery", "edit", "stock-take", "transfer-stock", "view-prices", "view-sites", "view-team"].includes(action);

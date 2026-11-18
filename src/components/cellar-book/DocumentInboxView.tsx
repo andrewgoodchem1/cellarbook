@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -152,7 +154,7 @@ export default function DocumentInboxView() {
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="h-9 gap-2" onClick={exportList}><ArrowDownToLine size={15} /> Export CSV</Button>
           <Button variant="outline" className="h-9 gap-2" onClick={exportPdf} disabled={isExporting}><ArrowDownToLine size={15} /> {isExporting ? "Preparing PDF…" : "Download combined report"}</Button>
-          {canUpload && <Button className="h-9 gap-2" onClick={() => setUploadOpen(true)}><FilePlus2 size={15} /> Upload documents</Button>}
+          {canUpload && <Button className="h-9 gap-2" onClick={() => setUploadOpen(true)}><FilePlus2 size={15} /> Add document</Button>}
         </div>
       </section>
 
@@ -160,7 +162,7 @@ export default function DocumentInboxView() {
         <div className="border-b border-border px-4 pt-3 sm:px-5">
           <Tabs value={activeTab} onValueChange={(value) => updateUrl("tab", value)}>
             <TabsList variant="line" className="w-full justify-start gap-1 overflow-x-auto rounded-none p-0">
-              {tabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value} className="flex-none gap-1.5 px-3 py-2 text-xs sm:text-sm"><span className="whitespace-nowrap">{tab.label}</span>{tab.value === "review" && reviewCount > 0 && <span className="grid min-w-5 place-items-center rounded-full bg-warning/10 px-1 text-[9px] font-bold text-warning">{reviewCount}</span>}</TabsTrigger>)}
+              {tabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value} className="flex-none gap-1.5 px-3 py-2 text-xs sm:text-sm"><span className="whitespace-nowrap">{tab.label}</span>{tab.value === "review" && reviewCount > 0 && <span className="grid min-w-5 place-items-center rounded-full bg-warning/10 px-1 text-[9px] font-bold text-warning">{formatQuantity(reviewCount)}</span>}</TabsTrigger>)}
             </TabsList>
           </Tabs>
         </div>
@@ -190,7 +192,7 @@ export default function DocumentInboxView() {
           <Button variant="ghost" className="h-9 gap-1 text-xs" onClick={clearFilters}><FilterX size={14} /> Clear</Button>
         </div>
 
-        {canApprove && selectedIds.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-accent/35 px-4 py-2.5 sm:px-5"><p className="text-xs font-medium">{selectedIds.length} selected for review</p><Button size="sm" className="h-8 gap-1.5" onClick={bulkApprove}><FilePlus2 size={14} /> Approve selected</Button></div>}
+        {canApprove && selectedIds.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/20 bg-accent/35 px-4 py-2.5 sm:px-5"><p className="text-xs font-medium">{formatQuantity(selectedIds.length)} selected for review</p><Button size="sm" className="h-8 gap-1.5" onClick={bulkApprove}><FilePlus2 size={14} /> Approve selected</Button></div>}
 
         <div className="hidden overflow-x-auto md:block">
           <Table>
@@ -202,7 +204,7 @@ export default function DocumentInboxView() {
                 <TableCell className="whitespace-nowrap text-xs">{document.type}</TableCell>
                 <TableCell><Link href={`/documents/${document.id}`} className="block max-w-[190px] truncate text-sm font-semibold hover:text-primary">{supplierName(document.supplierId)}<span className="ml-1.5 text-xs font-normal text-muted-foreground">{document.number}</span></Link></TableCell>
                 <TableCell className="max-w-[150px] truncate text-xs">{siteName(document.siteId)}</TableCell>
-                <TableCell className="text-center text-xs tabular-nums">{document.lines.length}</TableCell>
+                <TableCell className="text-center text-xs tabular-nums">{formatQuantity(document.lines.length)}</TableCell>
                 <TableCell className="text-right text-xs font-semibold tabular-nums">{showPrices ? money(document.total) : document.lines.reduce((sum, line) => sum + line.quantity, 0)}</TableCell>
                 <TableCell><CellarStatus status={document.status} /></TableCell>
                 <TableCell className="max-w-[130px] truncate text-xs text-muted-foreground">{document.uploadedBy}</TableCell>
@@ -218,13 +220,13 @@ export default function DocumentInboxView() {
             <Link href={`/documents/${document.id}`} className="min-w-0 flex-1">
               <div className="flex items-start justify-between gap-2"><span className="min-w-0 truncate text-sm font-semibold">{supplierName(document.supplierId)}</span><CellarStatus status={document.status} /></div>
               <p className="mt-1 truncate text-xs text-muted-foreground">{document.type} · {document.number} · {dateLabel(document.date)}</p>
-              <div className="mt-3 flex items-center justify-between gap-3 text-xs"><span className="min-w-0 truncate text-muted-foreground">{siteName(document.siteId)} · {document.lines.length} lines</span><span className="shrink-0 font-semibold tabular-nums">{showPrices ? money(document.total) : `${document.lines.reduce((sum, line) => sum + line.quantity, 0)} units`}</span></div>
+              <div className="mt-3 flex items-center justify-between gap-3 text-xs"><span className="min-w-0 truncate text-muted-foreground">{siteName(document.siteId)} · {formatQuantity(document.lines.length)} lines</span><span className="shrink-0 font-semibold tabular-nums">{showPrices ? money(document.total) : `${document.lines.reduce((sum, line) => sum + line.quantity, 0)} units`}</span></div>
             </Link>
           </article>)}
         </div>
 
-        {filtered.length === 0 && <div className="grid min-h-64 place-items-center px-5 text-center"><div><span className="mx-auto grid size-11 place-items-center rounded-full bg-secondary text-primary"><SlidersHorizontal size={18} /></span>{data.documents.filter((document) => activeSiteIds.includes(document.siteId)).length === 0 && activeTab === "all" && canUpload ? <><p className="mt-3 text-sm font-semibold">No supplier paperwork yet</p><p className="mt-1 text-xs text-muted-foreground">Add your first delivery note, credit note or invoice to start the site’s stock record.</p><Button size="sm" className="mt-3 gap-2" onClick={() => setUploadOpen(true)}><FilePlus2 size={14} /> Upload documents</Button></> : <><p className="mt-3 text-sm font-semibold">No paperwork matches those filters</p><p className="mt-1 text-xs text-muted-foreground">Try widening the date range or clearing a filter.</p><Button variant="outline" size="sm" className="mt-3" onClick={clearFilters}>Clear filters</Button></>}</div></div>}
-        <div className="flex flex-col gap-1 border-t border-border px-4 py-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-5"><span>Showing {filtered.length} of {data.documents.filter((document) => activeSiteIds.includes(document.siteId)).length} documents</span><span className="tabular-nums">{showPrices ? `Queue value ${money(filtered.reduce((sum, document) => sum + document.total, 0))}` : `${filtered.reduce((sum, document) => sum + document.lines.reduce((lineSum, line) => lineSum + line.quantity, 0), 0)} total units`}</span></div>
+        {filtered.length === 0 && <div className="grid min-h-64 place-items-center px-5 text-center"><div><span className="mx-auto grid size-11 place-items-center rounded-full bg-secondary text-primary"><SlidersHorizontal size={18} /></span>{data.documents.filter((document) => activeSiteIds.includes(document.siteId)).length === 0 && activeTab === "all" && canUpload ? <><p className="mt-3 text-sm font-semibold">No supplier paperwork yet</p><p className="mt-1 text-xs text-muted-foreground">Add your first delivery note, credit note or invoice to start the site’s stock record.</p><Button size="sm" className="mt-3 gap-2" onClick={() => setUploadOpen(true)}><FilePlus2 size={14} /> Add document</Button></> : <><p className="mt-3 text-sm font-semibold">No paperwork matches those filters</p><p className="mt-1 text-xs text-muted-foreground">Try widening the date range or clearing a filter.</p><Button variant="outline" size="sm" className="mt-3" onClick={clearFilters}>Clear filters</Button></>}</div></div>}
+        <div className="flex flex-col gap-1 border-t border-border px-4 py-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-5"><span>Showing {formatQuantity(filtered.length)} of {formatQuantity(data.documents.filter((document) => activeSiteIds.includes(document.siteId)).length)} documents</span><span className="tabular-nums">{showPrices ? `Queue value ${money(filtered.reduce((sum, document) => sum + document.total, 0))}` : `${filtered.reduce((sum, document) => sum + document.lines.reduce((lineSum, line) => lineSum + line.quantity, 0), 0)} total units`}</span></div>
       </section>
       <UploadDocumentDialog open={uploadOpen} onOpenChange={closeUpload} />
     </div>

@@ -1,3 +1,5 @@
+import { productChecked } from "@/lib/cellar-count-progress";
+import { transferDisplay, transferStatusLabel } from "@/lib/cellar-transfer-units";
 import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
 import { productLabel } from "@/lib/cellar-data";
@@ -341,15 +343,15 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
   };
 
   const quantity = (value: number) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(value);
-  const stockTakeRows = counts.flatMap((count) => Object.entries(count.quantities).map(([productId, counted]) => {
+  const stockTakeRows = counts.flatMap((count) => Object.entries(count.quantities).filter(([id]) => !count.excludedProductIds?.includes(id)).map(([productId, counted]) => {
     const expected = count.expected[productId] ?? 0;
     const variance = counted - expected;
     return [
       `${siteNames.get(count.siteId) ?? "Unknown pub"} · ${reportDate(count.date)} · ${count.type} (${count.status})`,
       `${productNames.get(productId) ?? "Removed product"} · ${products.find((product) => product.id === productId)?.category ?? ""}`,
       quantity(expected),
-      quantity(counted),
-      `${variance > 0 ? "+" : ""}${quantity(variance)}`,
+      productChecked(count, productId) ? quantity(counted) : "Not checked",
+      productChecked(count, productId) ? `${variance > 0 ? "+" : ""}${quantity(variance)}` : "Not checked",
     ];
   }));
   drawTableSection("Stocktake reports", ["PUB · DATE · TYPE", "PRODUCT · CATEGORY", "EXPECTED", "COUNTED", "VARIANCE"], [96, 160, 78, 78, contentWidth - 412], stockTakeRows);
@@ -393,12 +395,12 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
 
   const transferRows = transfers.map((transfer) => [
     reportDate(transfer.date),
-    siteNames.get(transfer.fromSiteId) ?? "Unknown pub",
-    siteNames.get(transfer.toSiteId) ?? "Unknown pub",
+    siteNames.get(transfer.fromSiteId) ?? transfer.fromSiteName ?? "Unknown pub",
+    siteNames.get(transfer.toSiteId) ?? transfer.toSiteName ?? "Unknown pub",
     productNames.get(transfer.productId) ?? "Removed product",
-    `${quantity(transfer.quantity)} ${transfer.unit}`,
+    `${quantity(transferDisplay(transfer).quantity)} ${transferDisplay(transfer).unit}`,
     transfer.transferredBy,
-    transfer.notes,
+    `${transferStatusLabel(transfer)}${transfer.notes ? ` · ${transfer.notes}` : ""}`,
   ]);
   drawTableSection("Site transfer report", ["DATE", "SENDING PUB", "RECEIVING PUB", "PRODUCT", "QUANTITY", "MOVED BY", "NOTE"], [54, 65, 65, 100, 60, 75, contentWidth - 419], transferRows);
 

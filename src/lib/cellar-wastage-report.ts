@@ -1,3 +1,4 @@
+import type { WastageTransferRow } from "@/lib/cellar-wastage-transfers";
 import { jsPDF } from "jspdf";
 export interface WastageReportRow {
   dateRange: string;
@@ -10,6 +11,7 @@ export interface WastageReportRow {
 
 interface WastageReportOptions {
   rows: WastageReportRow[];
+  transfers?: WastageTransferRow[];
   fromDate: string;
   toDate: string;
   scopeName: string;
@@ -33,7 +35,7 @@ function formatMoney(value: number) {
   return new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" }).format(value);
 }
 
-export function downloadWastageReportPdf(options: WastageReportOptions) {
+export function createWastageReportPdf(options: WastageReportOptions) {
   const { rows, fromDate, toDate, scopeName, showPrices, estimatedTotal } = options;
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
   const pageWidth = pdf.internal.pageSize.getWidth();
@@ -98,7 +100,11 @@ export function downloadWastageReportPdf(options: WastageReportOptions) {
     pdf.setTextColor(...muted);
     pdf.text(`Estimated stock value: ${formatMoney(estimatedTotal)}`, margin, 166);
   }
-  y = showPrices ? 187 : 174;
+  if (showPrices) {
+    pdf.setFontSize(7);
+    pdf.text("Draught: combined sizes; estimate at average current cost per litre across active sizes.", margin, 179);
+  }
+  y = showPrices ? 195 : 174;
   drawTableHead();
 
   rows.forEach((row) => {
@@ -123,5 +129,41 @@ export function downloadWastageReportPdf(options: WastageReportOptions) {
     y += rowHeight;
   });
 
-  pdf.save(`cellarbook-wastage-${fromDate || "any-date"}-to-${toDate || "any-date"}.pdf`);
+  const transfers = options.transfers ?? [];
+  if (transfers.length) {
+    const transferHeader = (continued = false) => {
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(15); pdf.setTextColor(...green);
+      pdf.text(`Stock transfers${continued ? " - continued" : " (not wastage)"}`, margin, 45);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(9); pdf.setTextColor(...ink);
+      y = 65;
+    };
+    const line = (text: string) => {
+      const lines: string[] = pdf.splitTextToSize(text, contentWidth - 10);
+      for (const textLine of lines) {
+        if (y > pageHeight - 45) { pdf.addPage(); transferHeader(true); }
+        pdf.text(textLine, margin + 5, y); y += 12;
+      }
+    };
+    pdf.addPage(); transferHeader();
+    line(`${scopeName} | ${formatDate(fromDate)} - ${formatDate(toDate)}`);
+    line(`${transfers.length} transfers. Separate from wastage totals.`);
+    if (showPrices) {
+      line("Estimated at current catalogue cost, not historical transfer-time cost.");
+      line(`Estimated transfer cost: ${formatMoney(transfers.reduce((sum, row) => sum + (row.estimatedCost ?? 0), 0))}${transfers.some((row) => row.estimatedCost === null) ? " + unavailable costs" : ""}`);
+    }
+    for (const row of transfers) {
+      y += 12;
+      line(`${formatDate(row.date)} | ${row.itemName} | ${row.quantityLabel}`);
+      line(`Status: ${row.status ?? "Completed (historical)"}`);
+      line(`From: ${row.from}`); line(`Destination: ${row.to}`);
+      line(`Transferred by: ${row.transferredBy}`);
+      if (row.notes) line(`Notes: ${row.notes}`);
+      if (showPrices) line(`Estimated cost: ${row.estimatedCost === null ? "Unavailable" : formatMoney(row.estimatedCost)}`);
+    }
+  }
+  return pdf;
+}
+
+export function downloadWastageReportPdf(options: WastageReportOptions) {
+  createWastageReportPdf(options).save(`cellarbook-wastage-${options.fromDate || "any-date"}-to-${options.toDate || "any-date"}.pdf`);
 }
