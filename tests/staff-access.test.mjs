@@ -1995,6 +1995,7 @@ test('provider records prepared-drink wastage with matching stock updates and al
     react: { createContext: () => ({ Provider: 'Provider' }), useState: initial => [initial, next => { if (initial === data) data = typeof next === 'function' ? next(data) : next; if (initial === operations) operations = typeof next === 'function' ? next(operations) : next; }], useMemo: fn => fn(), useRef: current => ({ current }), useCallback: fn => fn, useEffect: () => {} },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
+    '@/lib/cellar-wastage-products': f.load('@/lib/cellar-wastage-products'),
     '@/lib/cellar-product-access': f.load('@/lib/cellar-product-access'),
   });
   const api = () => Provider({ snapshot: { data, operations, reviewDrafts: [], role, allowedSiteIds: ['pub'], memberName: 'Actual staff', memberId: 'member', revision: 1, groupId: 'group', rolePermissionOverrides: {} }, children: null }).props.value;
@@ -2052,9 +2053,11 @@ test('wastage form offers saved mixes as full pours, previews premix and mixers,
     react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : n === 9 ? form : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
+    '@/lib/cellar-wastage-products': f.load('@/lib/cellar-wastage-products'),
     '@/lib/cellar-soft-drink-wastage': f.load('@/lib/cellar-soft-drink-wastage'),
     '@/lib/cellar-draught-wastage': f.load('@/lib/cellar-draught-wastage'),
     '@/lib/cellar-draught-wastage-groups': f.load('@/lib/cellar-draught-wastage-groups'),
+    '@/lib/cellar-wastage-products': f.load('@/lib/cellar-wastage-products'),
     '@/lib/cellar-wastage-transfers': f.load('@/lib/cellar-wastage-transfers'),
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
     '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
@@ -2229,9 +2232,11 @@ test('wastage view shows destinations and exports transfer-only sheets without e
     react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
+    '@/lib/cellar-wastage-products': f.load('@/lib/cellar-wastage-products'),
     '@/lib/cellar-soft-drink-wastage': f.load('@/lib/cellar-soft-drink-wastage'),
     '@/lib/cellar-draught-wastage': f.load('@/lib/cellar-draught-wastage'),
     '@/lib/cellar-draught-wastage-groups': f.load('@/lib/cellar-draught-wastage-groups'),
+    '@/lib/cellar-wastage-products': f.load('@/lib/cellar-wastage-products'),
     '@/lib/cellar-wastage-transfers': f.load('@/lib/cellar-wastage-transfers'),
     '@/lib/cellar-wastage-report': { downloadWastageReportPdf: options => { pdf = options; } },
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: value => `GBP ${value}`, downloadCsv: (name, rows) => { csv = rows; } },
@@ -3004,11 +3009,12 @@ test('draught wastage picker combines keg sizes by name/flavour/type, estimates 
 test('wastage view offers Bare Bones once without pack labels and exports combined ml totals with averaged estimated cost', () => withFixture(async f => {
   const data = f.workspace.emptyCellarPayload().data;
   data.sites = [{ id: 'pub', name: 'Pub' }];
+  data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub'] }];
   data.products = [{ id: '30', name: 'Bare Bones', category: 'Draught', pack: '30L keg', unit: 'keg', cost: 60, stock: { pub: 2 }, supplierId: 's' }, { id: '50', name: 'Bare Bones', category: 'Draught', pack: '50L keg', unit: 'keg', cost: 150, stock: { pub: 3 }, supplierId: 's' }];
   const waste = { date: '2026-11-18', siteId: 'pub', itemName: 'Bare Bones', unit: 'ml', recordedBy: 'Staff', notes: '' };
   const operations = { wastage: [{ ...waste, id: 'w30', productId: '30', quantity: 300 }, { ...waste, id: 'w50', productId: '50', quantity: 700 }], cleaning: [] };
   let index, pdf, submitted;
-  const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
+  const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
   const View = component('WastageView', {
     ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
     react: { useState: initial => { const i = index++; return [i === 2 ? '2026-11-18' : i === 9 ? { date: '2026-11-18', siteId: 'pub', lines: [{ productId: '30', quantity: '500', unit: 'ml' }], recordedBy: '', notes: '' } : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn() },
@@ -3026,4 +3032,87 @@ test('wastage view offers Bare Bones once without pack labels and exports combin
   nodes(tree).find(n => n.props?.children === 'Save all wastage').props.onClick();
   assert.equal(submitted[0].quantity, 500); assert.equal(submitted[0].unit, 'ml');
   assert.deepEqual(data.products.map(p => p.stock.pub), [2,3]);
+}));
+
+test('pub wastage range excludes foreign/archived suppliers and excluded products before combining draught sizes', () => withFixture(async f => {
+  const { productsForPubWastage } = f.load('@/lib/cellar-wastage-products');
+  const data = f.workspace.emptyCellarPayload().data;
+  data.sites = [{ id: 'hop', name: 'Hop Pole', stockCountExcludedProductIds: ['excluded'] }, { id: 'other', name: 'Other' }];
+  data.suppliers = [{ id: 'hop-s', sites: ['hop'] }, { id: 'other-s', sites: ['other'] }, { id: 'retired', sites: ['hop'], archived: true }];
+  const base = { name: 'Bare Bones', category: 'Draught', unit: 'keg', pack: '30L keg', cost: 60 };
+  data.products = [{ ...base, id: 'hop', supplierId: 'hop-s' }, { ...base, id: 'foreign', supplierId: 'other-s', cost: 999 }, { ...base, id: 'excluded', supplierId: 'hop-s' }, { ...base, id: 'retired', supplierId: 'retired' }, { ...base, id: 'archived', supplierId: 'hop-s', archived: true }, { ...base, id: 'recipe', recipeId: 'mix' }];
+  data.cocktailRecipes = [{ id: 'mix', premixStockMlBySite: { other: 1000 } }];
+  const before = structuredClone(data);
+  assert.deepEqual(productsForPubWastage(data, 'hop').map(p => p.id), ['hop']);
+  assert.deepEqual(productsForPubWastage(data, 'other').map(p => p.id), ['foreign', 'recipe']);
+  assert.deepEqual(productsForPubWastage(data, '').map(p => p.id), []);
+  const groups = f.load('@/lib/cellar-draught-wastage-groups');
+  const eligible = productsForPubWastage(data, 'hop');
+  assert.equal(groups.draughtWastageEstimate(eligible[0], eligible, 1000), 2);
+  assert.deepEqual(data, before);
+}));
+
+test('server refuses a new wastage entry for another pub supplier but keeps saved historical wastage after reassignment', () => withFixture(async f => {
+  const payload = f.workspace.emptyCellarPayload(); payload.data = cocktailWastageData(f);
+  payload.data.suppliers[0].sites = ['privatePub'];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  f.as('admin'); let snapshot = await f.actions.getCellarSnapshot('group');
+  const waste = { id: 'w', productId: 'vodka', siteId: 'pub', date: '2026-11-18', itemName: 'Vodka', unit: 'ml', quantity: 25, recordedBy: 'Staff', notes: '' };
+  snapshot.operations.wastage.push(waste);
+  await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /positive wastage/);
+  const stored = (await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')))[0];
+  stored.payload.operations.wastage = [waste];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload: stored.payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  snapshot = await f.actions.getCellarSnapshot('group'); snapshot.data.threshold += 1;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  const reopened = await f.actions.getCellarSnapshot('group'); assert.equal(reopened.operations.wastage[0].id, 'w');
+}));
+
+test('wastage form lists only selected-pub products, places Add item last and resets rows when pub changes', () => withFixture(async f => {
+  const data = cocktailWastageData(f);
+  data.suppliers = [{ id: 'supplier', name: 'Hop supplier', sites: ['pub'] }, { id: 'foreign-s', name: 'Other supplier', sites: ['privatePub'] }];
+  data.products.push({ ...data.products[0], id: 'foreign', name: 'Other pub only', supplierId: 'foreign-s' });
+  let hooks = [], index;
+  const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
+  const View = component('WastageView', {
+    ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
+    react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = i === 2 ? '2026-11-18' : i === 9 ? { date: '2026-11-18', siteId: 'pub', lines: [{ productId: 'vodka', quantity: '25', unit: 'ml' }], recordedBy: '', notes: 'Keep notes' } : initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useEffect() {}, useMemo: fn => fn() },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: (products, label) => Object.fromEntries(products.map(p => [p.id, label(p)])) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'pub', allowedSiteIds: ['pub', 'privatePub'], canDo: () => true, ready: true, memberName: 'Alex', operations: { wastage: [], cleaning: [] } }) },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render();
+  const picker = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-product-0'));
+  assert.equal('foreign' in picker.props.items, false); assert.ok('vodka' in picker.props.items);
+  const section = nodes(tree).find(n => n.props?.['aria-label'] === 'Wastage items');
+  const flat = nodes(section);
+  const add = flat.findIndex(n => [n.props?.children].flat().some(c => c === ' Add item'));
+  assert.ok(add > flat.findIndex(n => n.props?.id === 'wastage-quantity-0'));
+  flat[add].props.onClick(); tree = render(); assert.ok(nodes(tree).some(n => n.props?.id === 'wastage-product-1'));
+  const pub = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-site'));
+  pub.props.onValueChange('privatePub'); tree = render();
+  const nextPicker = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-product-0'));
+  assert.equal(nextPicker.props.value, 'choose-item'); assert.equal('vodka' in nextPicker.props.items, false); assert.equal('foreign' in nextPicker.props.items, true);
+  assert.equal(nodes(tree).some(n => n.props?.id === 'wastage-product-1'), false);
+  assert.equal(nodes(tree).find(n => n.props?.id === 'wastage-notes').props.value, 'Keep notes');
+}));
+
+test('wastage-only staff can save with untouched price-redacted document drafts; real draft edits stay forbidden', () => withFixture(async f => {
+  const payload = f.workspace.emptyCellarPayload(); payload.data = cocktailWastageData(f);
+  payload.reviewDrafts = [{ id: 'draft', reviewStatus: 'Unsaved', document: { id: 'unsaved-doc', siteId: 'pub', type: 'Invoice', supplierId: 'supplier', number: 'INV1', date: '2026-11-18', sourcePhotoId: 'private-photo', subtotal: 10, vat: 2, total: 12, lines: [{ id: 'line', description: 'Vodka', productId: 'vodka', quantity: 1, unitCost: 10, lineTotal: 10, credit: false }], status: 'Needs review', uploadedBy: 'Admin', comments: [] } }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'barstaff', userId: 'staff', groupId: 'group', role: 'Bar Staff', siteIds: ['pub'] });
+  f.as('staff'); const snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.reviewDrafts[0].document.total, 0); assert.equal(snapshot.reviewDrafts[0].document.sourcePhotoId, undefined);
+  snapshot.operations.wastage.push({ id: 'leo-wastage', productId: 'vodka', siteId: 'pub', date: '2026-11-18', itemName: 'Vodka', quantity: 25, unit: 'ml', recordedBy: 'Forged', notes: '' });
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  let reopened = await f.actions.getCellarSnapshot('group');
+  assert.equal(reopened.operations.wastage[0].recordedBy, 'staff');
+  const changed = structuredClone(reopened); changed.reviewDrafts[0].document.number = 'CHANGED';
+  await assert.rejects(f.actions.saveCellarSnapshot(changed, changed.revision, 'group'), /document reviews/);
+  const deleted = structuredClone(reopened); deleted.reviewDrafts = [];
+  await assert.rejects(f.actions.saveCellarSnapshot(deleted, deleted.revision, 'group'), /remove document reviews/);
+  f.as('admin'); reopened = await f.actions.getCellarSnapshot('group');
+  assert.deepEqual(reopened.reviewDrafts[0], payload.reviewDrafts[0], 'draft monetary values and private photo stay exactly intact');
 }));

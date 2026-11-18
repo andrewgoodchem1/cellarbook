@@ -1,5 +1,6 @@
 "use server";
 
+import { productsForPubWastage } from "@/lib/cellar-wastage-products";
 import { spiritTypes } from "@/lib/cellar-spirit-types";
 import { applyCellarRetention } from "@/lib/cellar-retention";
 import { applyRecipeWastage, validCocktailRecipe } from "@/lib/cellar-recipe-wastage";
@@ -58,6 +59,11 @@ function jsonSize(value: unknown): number {
 
 function same(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+function sameDocumentReview(left: unknown, right: unknown): boolean {
+  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
+    ? Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)])) : value;
+  return same(canonical(left), canonical(right));
 }
 
 // JSONB may reorder object keys; readonly checks compare values, not serialization order.
@@ -379,7 +385,7 @@ async function assertWorkspaceChanges(
   const newWastage = incoming.operations.wastage.filter((record) => !priorWastage.has(record.id));
   if (new Set(incoming.operations.wastage.map((record) => record.id)).size !== incoming.operations.wastage.length) fail("Wastage IDs must be unique.");
   for (const record of newWastage) {
-    if (!inScope(record.siteId) || !stored.data.products.some((product) => product.id === record.productId && !product.archived) || !Number.isFinite(record.quantity) || record.quantity <= 0 || !record.date) fail("Record positive wastage at an assigned pub.");
+    if (!inScope(record.siteId) || !productsForPubWastage(stored.data, record.siteId).some((product) => product.id === record.productId) || !Number.isFinite(record.quantity) || record.quantity <= 0 || !record.date) fail("Record positive wastage at an assigned pub.");
   }
   for (const before of stored.operations.wastage.filter((record) => inScope(record.siteId))) {
     const after = incoming.operations.wastage.find((record) => record.id === before.id);
@@ -424,10 +430,10 @@ async function assertWorkspaceChanges(
   const nextDrafts = incoming.reviewDrafts.filter((draft) => inScope(draft.document.siteId));
   const currentDraftById = new Map(currentDrafts.map((draft) => [draft.id, draft]));
   const nextDraftById = new Map(nextDrafts.map((draft) => [draft.id, draft]));
-  if (!same(currentDrafts, nextDrafts)) {
+  if (!sameDocumentReview(currentDrafts, nextDrafts)) {
     for (const draft of nextDrafts) {
       const previous = currentDraftById.get(draft.id);
-      if ((!previous || !same(previous, draft)) && !canUpload(member.role, draft.document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t update document reviews.");
+      if ((!previous || !sameDocumentReview(previous, draft)) && !canUpload(member.role, draft.document.type, overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t update document reviews.");
     }
     if (!admin && [...currentDraftById.keys()].some((id) => !nextDraftById.has(id))) fail("Only the Group Admin can remove document reviews.");
   }
@@ -603,7 +609,10 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
       },
       reviewDrafts: incoming.reviewDrafts.map((draft) => {
         const savedDraft = stored.reviewDrafts.find((saved) => saved.id === draft.id);
-        const restoredDocument = restoreHiddenDocumentPrices(stored.data, { ...stored.data, documents: [draft.document] })[0] ?? draft.document;
+        // Unposted reviews exist only in reviewDrafts, not data.documents.
+        // Restore their redacted prices from that draft before permission comparison.
+        const source = savedDraft ? { ...stored.data, documents: [savedDraft.document] } : stored.data;
+        const restoredDocument = restoreHiddenDocumentPrices(source, { ...stored.data, documents: [draft.document] })[0] ?? draft.document;
         return {
           ...draft,
           document: {
