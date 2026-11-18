@@ -1,5 +1,6 @@
 "use server";
 
+import { spiritTypes } from "@/lib/cellar-spirit-types";
 import { applyCellarRetention } from "@/lib/cellar-retention";
 import { applyRecipeWastage, validCocktailRecipe } from "@/lib/cellar-recipe-wastage";
 import { canCompleteReviewedCount, validCountProgress } from "@/lib/cellar-count-progress";
@@ -140,6 +141,9 @@ async function assertWorkspaceChanges(
   const inScope = (siteId: string) => allowedSiteIds.has(siteId);
   const admin = member.role === "Group Admin";
   const nextData: CellarState = { ...stored.data };
+  for (const product of incoming.data.products) {
+    if (product.spiritType !== undefined && (product.category !== "Spirits" || !spiritTypes.includes(product.spiritType))) fail("Choose a valid spirit type for a Spirits product.");
+  }
 
   if (admin) {
     nextData.sites = incoming.data.sites;
@@ -475,7 +479,7 @@ export async function copyCellarCatalogue(sourceId: string, destinationId: strin
     const eligible = source.data.products.filter((product) => !product.recipeId && supplierIds.has(product.supplierId));
     const products = eligible.map((product) => ({
       id: randomUUID(), name: product.name, flavour: product.flavour, archived: product.archived,
-      category: product.category, draughtType: product.draughtType, pack: product.pack, unit: product.unit,
+      category: product.category, draughtType: product.draughtType, spiritType: product.spiritType, pack: product.pack, unit: product.unit,
       bottlesPerCase: product.bottlesPerCase, containerMl: product.containerMl, postMixWaterParts: product.postMixWaterParts,
       cost: product.cost, supplierId: supplierIds.get(product.supplierId)!, par: 0, stock: {}, opening: {},
     }));

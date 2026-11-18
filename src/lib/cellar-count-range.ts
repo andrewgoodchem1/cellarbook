@@ -7,7 +7,7 @@ export function includedCountEntries(count: StockCount): [string, number][] {
 
 export function matchesCountSearch(product: Product, query: string, supplierName = ""): boolean {
   const normalise = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const haystack = normalise(`${productLabel(product)} ${product.pack} ${product.category} ${supplierName}`);
+  const haystack = normalise(`${productLabel(product)} ${product.pack} ${product.category} ${product.spiritType ?? ""} ${supplierName}`);
   return normalise(query).trim().split(/\s+/).every((word) => haystack.includes(word));
 }
 

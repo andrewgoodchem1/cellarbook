@@ -1,5 +1,7 @@
 "use client";
 
+import { spiritTypes, UNCLASSIFIED_SPIRITS, type SpiritType } from "@/lib/cellar-spirit-types";
+
 import SiteParLevels from "@/components/cellar-book/SiteParLevels";
 
 import { pendingCountItems, unlistedItemTotal } from "@/lib/cellar-unlisted-count";
@@ -66,7 +68,7 @@ export default function ProductsView() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [copyingProduct, setCopyingProduct] = useState(false);
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
-  const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, draughtType: "" as DraughtType | "", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
+  const [form, setForm] = useState({ name: "", flavour: "", category: "Draught" as StockCategory, spiritType: "" as SpiritType | "", draughtType: "" as DraughtType | "", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {} as Record<string, string>, cost: "0", supplierId: "" });
   const showPrices = canDo("view-prices");
   const canEdit = canDo("manage-products") && showPrices;
   const canRetire = role === "Group Admin";
@@ -87,7 +89,7 @@ export default function ProductsView() {
     const supplier = data.suppliers.find((item) => item.id === product.supplierId);
     return !supplier || supplier.sites.some((id) => activeSiteIds.includes(id)) || (role === "Group Admin" && supplier.sites.length === 0);
   }), [data.products, data.suppliers, activeSiteIds, role]);
-  const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${productCategoryLabel(product)}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
+  const products = useMemo(() => activeProducts.filter((product) => (category === "all" || product.category === category || productCategoryLabel(product) === category) && (supplierFilter === "all" || product.supplierId === supplierFilter) && `${productLabel(product)} ${product.pack} ${product.category} ${productCategoryLabel(product)}`.toLowerCase().includes(query.trim().toLowerCase())), [activeProducts, category, supplierFilter, query]);
   const catalogueSections = useMemo(() => productSections(products).map((section) => ({ ...section, groups: productSizeGroups(section.products) })), [products]);
   const pendingEntries = data.counts.filter((count) => allowedSiteIds.includes(count.siteId) && activeSiteIds.includes(count.siteId))
     .flatMap((count) => pendingCountItems(count).map((item) => ({ count, item })));
@@ -121,6 +123,7 @@ export default function ProductsView() {
     name: product.name,
     flavour: product.flavour ?? "",
     category: product.category,
+    spiritType: product.spiritType ?? ("" as const),
     draughtType: product.draughtType ?? ("" as const),
     pack: product.pack,
     unit: product.category === "Soft Drinks" && !["case", "litre"].includes(product.unit) ? "case" : product.unit,
@@ -153,7 +156,7 @@ export default function ProductsView() {
     setPendingSource(null);
     setEditingProduct(null);
     setCopyingProduct(false);
-    setForm({ name: "", flavour: "", category: "Draught", draughtType: "", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
+    setForm({ name: "", flavour: "", category: "Draught", spiritType: "", draughtType: "", pack: "", unit: "case", caseSize: "", containerMl: "", postMixWaterParts: "", par: "1", sitePars: {}, cost: "0", supplierId: suppliers[0].id });
     setProductDialogOpen(true);
   };
 
@@ -163,7 +166,7 @@ export default function ProductsView() {
     const supplier = count && suppliers.find((entry) => entry.sites.includes(count.siteId));
     if (role !== "Group Admin" || !item || !supplier) { toast.error("Add an active supplier assigned to this pub first, then return here."); return; }
     setPendingSource({ countId, itemId }); setEditingProduct(null); setCopyingProduct(false);
-    setForm({ name: item.name, flavour: "", category: item.category, draughtType: "", pack: item.pack, unit: item.unit, caseSize: String(inferCaseSize(item.pack) ?? ""), containerMl: String(inferContainerMl(item.pack) ?? ""), postMixWaterParts: "", par: "0", sitePars: {}, cost: "", supplierId: supplier.id });
+    setForm({ name: item.name, flavour: "", category: item.category, spiritType: "", draughtType: "", pack: item.pack, unit: item.unit, caseSize: String(inferCaseSize(item.pack) ?? ""), containerMl: String(inferContainerMl(item.pack) ?? ""), postMixWaterParts: "", par: "0", sitePars: {}, cost: "", supplierId: supplier.id });
     setProductDialogOpen(true);
   };
   const openEdit = (product: Product) => {
@@ -204,8 +207,8 @@ export default function ProductsView() {
       toast.error("Complete the product details", { description: "Choose a supplier and add a name, valid packaging details, and a valid par level before saving." });
       return;
     }
-    const { sitePars, caseSize, containerMl, postMixWaterParts, draughtType, ...productFields } = form;
-    const draughtDetails = { draughtType: form.category === "Draught" && draughtType ? draughtType : undefined };
+    const { sitePars, caseSize, containerMl, postMixWaterParts, draughtType, spiritType, ...productFields } = form;
+    const draughtDetails = { draughtType: form.category === "Draught" && draughtType ? draughtType : undefined, spiritType: form.category === "Spirits" && spiritType ? spiritType : undefined };
     const flavour = form.flavour.trim() || undefined;
     const parBySite = Object.fromEntries(Object.entries(sitePars).flatMap(([id, value]) => value.trim() === "" ? [] : [[id, Number(value)]]));
     const packDetails = tracksLiquidVolume ? {
@@ -253,13 +256,13 @@ export default function ProductsView() {
     }
   };
   const exportProducts = () => {
-    const headers: (string | number)[] = ["Product", "Flavour / variation", "Category", "Pack / format", "Container volume (ml)", "Containers per case", "Unit", "Default par", "Post-mix ratio (syrup:water)", ...(showPrices ? ["Current cost", "Poured cost per litre"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier"];
+    const headers: (string | number)[] = ["Product", "Flavour / variation", "Category", "Pack / format", "Container volume (ml)", "Containers per case", "Unit", "Default par", "Post-mix ratio (syrup:water)", ...(showPrices ? ["Current cost", "Poured cost per litre"] : []), ...activeSiteIds.flatMap((id) => [`${siteName(id)} stock`, `${siteName(id)} par`]), "Supplier", "Spirit type"];
     const rows = catalogueSections.flatMap((section) => section.groups.flatMap((group) => group.products)).map((product) => {
       const details = productContainerDetails(product);
       const hasPostMixRatio = product.category === "Soft Drinks" && product.unit === "litre" && product.postMixWaterParts !== undefined;
       const row: (string | number)[] = [product.name, product.flavour ?? "", product.category, details ? "" : product.pack, details ? product.containerMl ?? inferContainerMl(product.pack) ?? "" : "", details ? product.bottlesPerCase ?? inferCaseSize(product.pack) ?? "" : "", productUnitLabel(product), product.recipeId ? "" : product.par, hasPostMixRatio ? `1:${product.postMixWaterParts}` : "", ...(showPrices ? [product.cost.toFixed(2), hasPostMixRatio ? (product.cost / postMixDilutionFactor(product)).toFixed(2) : ""] : [])];
       activeSiteIds.forEach((id) => row.push(...(product.recipeId ? ["", ""] : [product.stock[id] ?? 0, parForSite(product, id)])));
-      row.push(supplierName(product.supplierId));
+      row.push(supplierName(product.supplierId), product.category === "Spirits" ? productCategoryLabel(product) : "");
       return row;
     });
     downloadCsv("cellarbook-products.csv", [headers, ...rows]);
@@ -304,7 +307,7 @@ export default function ProductsView() {
             </Select>}
             <Select value={category} onValueChange={(value) => setCategory(value ?? "all")}>
               <SelectTrigger aria-label="Filter product category" className="h-9"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
+              <SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((item) => <SelectItem key={item} value={item}>{item === "Spirits" ? "All spirits" : item}</SelectItem>)}{[...spiritTypes, UNCLASSIFIED_SPIRITS].map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
             </Select>
             <Select value={supplierFilter} onValueChange={(value) => setSupplierFilter(value ?? "all")}>
               <SelectTrigger aria-label="Filter product supplier" className="h-9"><SelectValue /></SelectTrigger>
@@ -411,6 +414,7 @@ export default function ProductsView() {
                 <SelectContent>{categories.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
               </Select>
             </div>
+            {form.category === "Spirits" && <div className="space-y-1.5"><Label htmlFor="product-spirit-type">Spirit type</Label><Select value={form.spiritType || "unclassified"} onValueChange={(value) => value && setForm({ ...form, spiritType: value === "unclassified" ? "" : value as SpiritType })}><SelectTrigger id="product-spirit-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unclassified">{UNCLASSIFIED_SPIRITS}</SelectItem>{spiritTypes.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">Groups this product in the catalogue and stocktakes. Bottle sizes, stock units and balances stay unchanged.</p></div>}
             {form.category === "Draught" && <div className="space-y-1.5"><Label htmlFor="product-draught-type">Draught type</Label><Select value={form.draughtType || "automatic"} onValueChange={(value) => value && setForm({ ...form, draughtType: value === "automatic" ? "" : value as DraughtType })}><SelectTrigger id="product-draught-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="automatic">From pack · {draughtTypeLabel({ pack: form.pack, unit: form.unit })}</SelectItem>{draughtTypes.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">Beer, cider and cask share draught counting/wastage. This label does not change keg or cask sizes.</p></div>}
             {!usesContainerDetails(form.category, form.unit) && <div className="space-y-1.5">
               <Label htmlFor="product-pack">Pack / format</Label>

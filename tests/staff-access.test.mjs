@@ -717,6 +717,7 @@ test('Products flags unlisted items and requires an explicit price before admin 
   const states = []; let index = 0, resolved;
   const count = { id: 'count', siteId: 'pub', date: '2026-11-15', status: 'In progress', unlistedItems: [{ id: 'item', name: 'Found wine', pack: '750ml bottle', category: 'Wine', unit: 'bottle', quantities: { cellar: 2 } }] };
   const View = component('ProductsView', {
+    '@/lib/cellar-spirit-types': f.load('@/lib/cellar-spirit-types'),
     sonner: { toast: { error: () => {}, success: () => {} } },
     react: { useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; }, useMemo: fn => fn() },
     '@/lib/cellar-data': lib,
@@ -875,6 +876,7 @@ test('supplier UI offers pub assignment for copied unassigned accounts instead o
 test('Products resolves unassigned copied supplier names and includes the supplier filter for admins', () => withFixture(async f => {
   const lib = f.load('@/lib/cellar-data');
   const View = component('ProductsView', {
+    '@/lib/cellar-spirit-types': f.load('@/lib/cellar-spirit-types'),
     '@/lib/cellar-data': lib,
     '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
     '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
@@ -2718,4 +2720,79 @@ test('unfinished stocktake remains saved after leaving and reopening the workspa
   assert.equal(reopened.data.counts[0].locations[1].quantities.wine, 1.25);
   assert.equal(progress.areaChecked(reopened.data.counts[0], 'wine', 'bar'), true);
   assert.deepEqual(reopened.data.products[0].stock, { pub: 5, privatePub: 9 }, 'saving unfinished work is not completing/reconciling stock');
+}));
+
+test('explicit spirit types group catalogue and supplier stocktakes without inferring brands or changing units', () => withFixture(async f => {
+  const types = f.load('@/lib/cellar-spirit-types'), groups = f.load('@/lib/cellar-draught-types');
+  const base = { category: 'Spirits', supplierId: 's', pack: '700ml', unit: 'each', cost: 10, stock: { pub: 2 }, opening: {} };
+  const products = types.spiritTypes.map((spiritType, i) => ({ ...base, id: String(i), name: `Spirit ${i}`, spiritType }));
+  products.push({ ...base, id: 'legacy', name: 'Gin brand name not classified' });
+  const before = structuredClone(products);
+  const sections = groups.productSections(products);
+  assert.deepEqual(sections.map(section => section.label), [...types.spiritTypes, 'Uncategorised spirits']);
+  assert.equal(groups.productCategoryLabel(products[0]), 'Vodka');
+  assert.equal(groups.productCategoryLabel(products.at(-1)), 'Uncategorised spirits');
+  assert.deepEqual(products, before);
+  const counts = f.load('@/lib/cellar-count-sections').countSupplierSections(products, [{ id: 's', name: 'Supplier' }]);
+  assert.deepEqual(counts[0].categories.map(section => section.label), sections.map(section => section.label));
+  assert.equal(f.load('@/lib/cellar-count-range').matchesCountSearch(products[0], 'vodka'), true);
+  const count = { id: 'count', date: '2026-11-18', siteId: 'pub', status: 'In progress', type: 'Full', takenBy: 'Staff', quantities: Object.fromEntries(products.map(p => [p.id, 0])), expected: {}, locations: [{ id: 'cellar', name: 'Cellar', quantities: {} }, { id: 'bar', name: 'Bar', quantities: {} }] };
+  const pdf = f.load('@/lib/cellar-count-pdf').createStockCountPdf({ count, products, suppliers: [{ id: 's', name: 'Supplier' }], siteName: 'Pub', blank: true }).output();
+  assert.match(pdf, /Supplier \/ Vodka/); assert.match(pdf, /Supplier \/ Gin/); assert.match(pdf, /Uncategorised spirits/);
+  assert.equal(f.load('@/lib/cellar-count-locations').countLocationApplies(count, '0', 'bar'), true);
+}));
+
+test('spirit subtype saves with the product and server rejects invalid/cross-category labels without balance changes', () => withFixture(async f => {
+  f.as('admin'); let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.products = [{ id: 'vodka', name: 'Vodka', category: 'Spirits', spiritType: 'Vodka', supplierId: 's', pack: '700ml', containerMl: 700, unit: 'each', cost: 14, par: 1, stock: { pub: 3, privatePub: 5 }, opening: {} }];
+  snapshot.data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub'], categories: ['Spirits'] }];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].spiritType, 'Vodka');
+  const bad = structuredClone(snapshot); bad.data.products[0].spiritType = 'Invented';
+  await assert.rejects(f.actions.saveCellarSnapshot(bad, bad.revision, 'group'), /valid spirit type/);
+  const cross = structuredClone(snapshot); cross.data.products[0].category = 'Wine';
+  await assert.rejects(f.actions.saveCellarSnapshot(cross, cross.revision, 'group'), /valid spirit type/);
+  snapshot.data.products[0].spiritType = 'Gin';
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].category, 'Spirits'); assert.equal(snapshot.data.products[0].spiritType, 'Gin');
+  assert.deepEqual(snapshot.data.products[0].stock, { pub: 3, privatePub: 5 }); assert.equal(snapshot.data.products[0].unit, 'each');
+}));
+
+test('catalogue spirit editor saves explicit subtype and its filter isolates that subtype', () => withFixture(async f => {
+  let hooks = [], index, saved;
+  const vodka = { id: 'v', name: 'House spirit', category: 'Spirits', spiritType: 'Vodka', supplierId: 's', unit: 'each', pack: '700ml', containerMl: 700, cost: 12, par: 2, stock: { pub: 4 }, opening: {} };
+  const gin = { ...vodka, id: 'g', name: 'House gin', spiritType: 'Gin' };
+  const mocks = Object.fromEntries(['cellar-data','cellar-draught-types','cellar-spirit-types','cellar-product-sizes','cellar-unlisted-count'].map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)]));
+  const View = component('ProductsView', {
+    ...mocks,
+    react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useMemo: fn => fn() },
+    '@/lib/cellar-utils': { formatQuantity: String, money: String, siteName: id => id, supplierName: () => 'Supplier' },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { products: [vodka, gin], sites: [{ id: 'pub', name: 'Pub' }], suppliers: [{ id: 's', name: 'Supplier', sites: ['pub'] }], counts: [] }, siteId: 'pub', role: 'Group Admin', allowedSiteIds: ['pub'], canDo: () => true, updateProduct: product => { saved = product; return true; } }) },
+    sonner: { toast: { success() {}, error() {} } },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render();
+  nodes(tree).find(n => n.props?.['aria-label'] === 'Edit House spirit · 700ml').props.onClick(); tree = render();
+  const select = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'product-spirit-type'));
+  assert.equal(select.props.value, 'Vodka'); select.props.onValueChange('Rum'); tree = render();
+  nodes(tree).find(n => [n.props?.children].flat().some(c => c === 'Save changes')).props.onClick();
+  assert.equal(saved.spiritType, 'Rum'); assert.equal(saved.category, 'Spirits'); assert.equal(saved.containerMl, 700); assert.deepEqual(saved.stock, { pub: 4 });
+  tree = render();
+  const category = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.['aria-label'] === 'Filter product category'));
+  category.props.onValueChange('Vodka'); tree = render();
+  assert.ok(nodes(tree).some(n => n.props?.['aria-label'] === 'Edit House spirit · 700ml'));
+  assert.equal(nodes(tree).some(n => n.props?.['aria-label'] === 'Edit House gin · 700ml'), false);
+}));
+
+test('copying a spirit catalogue preserves the chosen type but still resets stock and par', () => withFixture(async f => {
+  await catalogueFixture(f); f.as('admin');
+  let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.products[0].category = 'Spirits'; snapshot.data.products[0].spiritType = 'Rum';
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  await f.actions.copyCellarCatalogue('group', 'other');
+  const copied = await f.actions.getCellarSnapshot('other');
+  assert.equal(copied.data.products[0].spiritType, 'Rum'); assert.equal(copied.data.products[0].category, 'Spirits');
+  assert.deepEqual(copied.data.products[0].stock, {}); assert.equal(copied.data.products[0].par, 0);
 }));

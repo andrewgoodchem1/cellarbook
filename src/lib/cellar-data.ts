@@ -52,6 +52,7 @@ export interface Product {
   flavour?: string;
   archived?: boolean;
   category: StockCategory;
+  spiritType?: "Vodka" | "Gin" | "Rum" | "Whisky" | "Tequila" | "Brandy" | "Liqueurs" | "Other spirits";
   draughtType?: "Draught beer" | "Draught cider" | "Cask ale";
   pack: string;
   unit: string;
