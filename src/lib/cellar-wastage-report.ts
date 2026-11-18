@@ -100,7 +100,11 @@ export function createWastageReportPdf(options: WastageReportOptions) {
     pdf.setTextColor(...muted);
     pdf.text(`Estimated stock value: ${formatMoney(estimatedTotal)}`, margin, 166);
   }
-  y = showPrices ? 187 : 174;
+  if (showPrices) {
+    pdf.setFontSize(7);
+    pdf.text("Draught: combined sizes; estimate at average current cost per litre across active sizes.", margin, 179);
+  }
+  y = showPrices ? 195 : 174;
   drawTableHead();
 
   rows.forEach((row) => {

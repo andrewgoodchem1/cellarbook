@@ -2054,6 +2054,7 @@ test('wastage form offers saved mixes as full pours, previews premix and mixers,
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
     '@/lib/cellar-soft-drink-wastage': f.load('@/lib/cellar-soft-drink-wastage'),
     '@/lib/cellar-draught-wastage': f.load('@/lib/cellar-draught-wastage'),
+    '@/lib/cellar-draught-wastage-groups': f.load('@/lib/cellar-draught-wastage-groups'),
     '@/lib/cellar-wastage-transfers': f.load('@/lib/cellar-wastage-transfers'),
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
     '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
@@ -2230,6 +2231,7 @@ test('wastage view shows destinations and exports transfer-only sheets without e
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
     '@/lib/cellar-soft-drink-wastage': f.load('@/lib/cellar-soft-drink-wastage'),
     '@/lib/cellar-draught-wastage': f.load('@/lib/cellar-draught-wastage'),
+    '@/lib/cellar-draught-wastage-groups': f.load('@/lib/cellar-draught-wastage-groups'),
     '@/lib/cellar-wastage-transfers': f.load('@/lib/cellar-wastage-transfers'),
     '@/lib/cellar-wastage-report': { downloadWastageReportPdf: options => { pdf = options; } },
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: value => `GBP ${value}`, downloadCsv: (name, rows) => { csv = rows; } },
@@ -2980,3 +2982,48 @@ test('ledger refresh fetches shared transfers on entry, interval and focus, paus
     assert.match(JSON.stringify(render()), /Couldn’t refresh the ledger/);
   } finally { globalThis.window = oldWindow; globalThis.document = oldDocument; }
 });
+
+test('draught wastage picker combines keg sizes by name/flavour/type, estimates normalized size costs and never merges stock records', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-draught-wastage-groups');
+  const base = { id: '30', name: 'Bare Bones', category: 'Draught', pack: '30L keg', unit: 'keg', cost: 60, supplierId: 's', stock: { pub: 2 } };
+  const products = [base, { ...base, id: '50', pack: '50L keg', cost: 150 }, { ...base, id: '50-duplicate', pack: '50L keg', cost: 150, supplierId: 'other' }, { ...base, id: 'cask', pack: '9 gallon cask', unit: 'cask' }, { ...base, id: 'flavour', flavour: 'Berry' }, { ...base, id: 'archived', archived: true, cost: 999 }, { ...base, id: 'gin', category: 'Spirits', name: 'Gin', unit: 'each', pack: '700ml' }];
+  const before = structuredClone(products);
+  const picker = lib.wastagePickerProducts(products);
+  assert.equal(picker.filter(p => p.category === 'Draught' && p.unit === 'keg' && !p.flavour).length, 1);
+  assert.equal(picker.length, 4); assert.deepEqual(products, before);
+  assert.equal(lib.draughtWastageEstimate(base, products, 1000), 2.5, 'mean of £2/l and £3/l, duplicate size not overweighted');
+  const record = { siteId: 'pub', productId: '30', unit: 'ml', quantity: 100, itemName: 'Bare Bones 30L' };
+  assert.equal(lib.wastageGroupKey(record, products), lib.wastageGroupKey({ ...record, productId: '50' }, products));
+  assert.notEqual(lib.wastageGroupKey(record, products), lib.wastageGroupKey({ ...record, siteId: 'other' }, products));
+  assert.notEqual(lib.wastageGroupKey(record, products), lib.wastageGroupKey({ ...record, productId: 'cask' }, products));
+  assert.notEqual(lib.wastageGroupKey(record, products), lib.wastageGroupKey({ ...record, productId: '50', unit: 'keg' }, products));
+  assert.equal(lib.wastageDisplayName(record, products), 'Bare Bones');
+  assert.equal(lib.draughtWastageEstimate({ ...base, pack: 'Unknown' }, [{ ...base, pack: 'Unknown' }], 500), null);
+}));
+
+test('wastage view offers Bare Bones once without pack labels and exports combined ml totals with averaged estimated cost', () => withFixture(async f => {
+  const data = f.workspace.emptyCellarPayload().data;
+  data.sites = [{ id: 'pub', name: 'Pub' }];
+  data.products = [{ id: '30', name: 'Bare Bones', category: 'Draught', pack: '30L keg', unit: 'keg', cost: 60, stock: { pub: 2 }, supplierId: 's' }, { id: '50', name: 'Bare Bones', category: 'Draught', pack: '50L keg', unit: 'keg', cost: 150, stock: { pub: 3 }, supplierId: 's' }];
+  const waste = { date: '2026-11-18', siteId: 'pub', itemName: 'Bare Bones', unit: 'ml', recordedBy: 'Staff', notes: '' };
+  const operations = { wastage: [{ ...waste, id: 'w30', productId: '30', quantity: 300 }, { ...waste, id: 'w50', productId: '50', quantity: 700 }], cleaning: [] };
+  let index, pdf, submitted;
+  const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
+  const View = component('WastageView', {
+    ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
+    react: { useState: initial => { const i = index++; return [i === 2 ? '2026-11-18' : i === 9 ? { date: '2026-11-18', siteId: 'pub', lines: [{ productId: '30', quantity: '500', unit: 'ml' }], recordedBy: '', notes: '' } : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn() },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: () => 'Pub', money: String },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: (products, label) => Object.fromEntries(products.map(p => [p.id, label(p)])) },
+    '@/lib/cellar-wastage-report': { downloadWastageReportPdf: options => { pdf = options; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'pub', allowedSiteIds: ['pub'], canDo: () => true, ready: true, memberName: 'Staff', operations, recordWastage: records => { submitted = records; return null; } }) },
+    sonner: { toast: { success() {}, error() {} } },
+  });
+  index = 0; const tree = View();
+  const picker = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-product-0'));
+  assert.equal(Object.keys(picker.props.items).length, 2); assert.match(picker.props.items['30'], /Bare Bones/); assert.doesNotMatch(picker.props.items['30'], /30L|50L/);
+  const exportButton = nodes(tree).find(n => n.props?.onClick && [n.props?.children].flat().some(c => c === ' PDF')); exportButton.props.onClick();
+  assert.equal(pdf.rows.length, 1); assert.equal(pdf.rows[0].itemName, 'Bare Bones'); assert.match(pdf.rows[0].quantityLabel, /1000 ml/); assert.equal(pdf.rows[0].estimatedValue, 2.5);
+  nodes(tree).find(n => n.props?.children === 'Save all wastage').props.onClick();
+  assert.equal(submitted[0].quantity, 500); assert.equal(submitted[0].unit, 'ml');
+  assert.deepEqual(data.products.map(p => p.stock.pub), [2,3]);
+}));

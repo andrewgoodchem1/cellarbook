@@ -1,5 +1,6 @@
 "use client";
 
+import { wastagePickerProducts, wastageGroupKey, wastageDisplayName, draughtWastageEstimate } from "@/lib/cellar-draught-wastage-groups";
 import WastageSyncPanel from "@/components/cellar-book/WastageSyncPanel";
 import PendingTransfersPanel from "@/components/cellar-book/PendingTransfersPanel";
 
@@ -74,13 +75,14 @@ function productPackVolumeMl(product: Product) {
   return amount * multiplier * (packCount ? Number(packCount[1]) : 1);
 }
 
-function wastageValue(record: WastageRecord, product: Product | undefined) {
+function wastageValue(record: WastageRecord, product: Product | undefined, products: Product[]) {
   if (record.recipeWastage) return record.recipeWastage.estimatedCost;
   if (!product) return 0;
   if (product.category === "Soft Drinks" && ["each", "ml", "ml poured"].includes(record.unit)) {
     const stockQuantity = softDrinkWastageStockQuantity(product, record.quantity, record.unit, record.postMixWaterParts);
     return stockQuantity === null ? 0 : product.cost * stockQuantity;
   }
+  if (product.category === "Draught" && record.unit === "ml") return draughtWastageEstimate(product, products, record.quantity) ?? 0;
   if (record.unit !== "ml") return product.cost * record.quantity;
   const packVolume = productPackVolumeMl(product);
   return packVolume ? product.cost * record.quantity / packVolume : 0;
@@ -170,6 +172,8 @@ export default function WastageView() {
     setReportSiteId(siteId === "group" ? "all" : siteId);
   }, [siteId, timeNow, today]);
 
+  const pickerProducts = wastagePickerProducts(data.products);
+  const wastageOptionLabel = (item: Product) => item.category === "Draught" ? `${productLabel(item)} · ml or UK pints · estimated cost` : `${productLabel(item)} · ${item.pack} · ${item.recipeId ? "full pour/deal + mixers" : item.category === "Soft Drinks" ? item.unit === "litre" ? "ml finished drink" : "each or ml" : item.category === "Spirits" ? "ml" : `per ${item.unit}`}`;
   const visibleSites = data.sites.filter((site) => allowedSiteIds.includes(site.id));
   const visibleSiteIds = siteId === "group" ? allowedSiteIds : [siteId];
   const selectedSite = visibleSites.find((site) => site.id === siteId);
@@ -178,22 +182,22 @@ export default function WastageView() {
   const monthlyWastageGroups = useMemo(() => {
     const groups = new Map<string, { siteId: string; productId: string; itemName: string; unit: string; quantity: number; records: WastageRecord[]; estimatedValue: number }>();
     for (const record of visibleWastage) {
-      const key = JSON.stringify([record.siteId, record.productId, record.unit]);
+      const key = wastageGroupKey(record, data.products);
       const existing = groups.get(key);
       const product = data.products.find((item) => item.id === record.productId);
       if (existing) {
         existing.quantity += record.quantity;
         existing.records.push(record);
-        existing.estimatedValue += wastageValue(record, product);
+        existing.estimatedValue += wastageValue(record, product, data.products);
       } else {
         groups.set(key, {
           siteId: record.siteId,
           productId: record.productId,
-          itemName: record.itemName,
+          itemName: wastageDisplayName(record, data.products),
           unit: record.unit,
           quantity: record.quantity,
           records: [record],
-          estimatedValue: wastageValue(record, product),
+          estimatedValue: wastageValue(record, product, data.products),
         });
       }
     }
@@ -225,22 +229,22 @@ export default function WastageView() {
   const reportRows = (() => {
     const groups = new Map<string, { siteId: string; productId: string; itemName: string; unit: string; quantity: number; records: WastageRecord[]; estimatedValue: number }>();
     for (const record of reportWastage) {
-      const key = JSON.stringify([record.siteId, record.productId, record.unit]);
+      const key = wastageGroupKey(record, data.products);
       const existing = groups.get(key);
       const product = data.products.find((item) => item.id === record.productId);
       if (existing) {
         existing.quantity += record.quantity;
         existing.records.push(record);
-        existing.estimatedValue += wastageValue(record, product);
+        existing.estimatedValue += wastageValue(record, product, data.products);
       } else {
         groups.set(key, {
           siteId: record.siteId,
           productId: record.productId,
-          itemName: record.itemName,
+          itemName: wastageDisplayName(record, data.products),
           unit: record.unit,
           quantity: record.quantity,
           records: [record],
-          estimatedValue: wastageValue(record, product),
+          estimatedValue: wastageValue(record, product, data.products),
         });
       }
     }
@@ -290,11 +294,11 @@ export default function WastageView() {
       end.setDate(end.getDate() + 7);
       const weekEnd = dateKey(end);
       const entries = store.wastage.filter((record) => visibleSiteIds.includes(record.siteId) && record.date >= weekStart && record.date < weekEnd && record.date <= today);
-      const estimatedValue = entries.reduce((sum, record) => sum + wastageValue(record, data.products.find((product) => product.id === record.productId)), 0);
+      const estimatedValue = entries.reduce((sum, record) => sum + wastageValue(record, data.products.find((product) => product.id === record.productId), data.products), 0);
       return { weekStart, entries: entries.length, estimatedValue };
     });
   }, [data.products, store.wastage, today, visibleSiteIds]);
-  const estimatedLoss = visibleWastage.reduce((total, record) => total + wastageValue(record, data.products.find((product) => product.id === record.productId)), 0);
+  const estimatedLoss = visibleWastage.reduce((total, record) => total + wastageValue(record, data.products.find((product) => product.id === record.productId), data.products), 0);
   const canRecord = canDo("record-wastage");
   const canAddProducts = canDo("edit");
   const canClean = canDo("record-cleaning");
@@ -411,7 +415,7 @@ export default function WastageView() {
   };
   const exportWastageCsv = () => {
     const headers = ["Date range", "Pub", "Stock item", "Total quantity", "Entries", "Entry details"];
-    if (canDo("view-prices")) headers.push("Estimated stock value");
+    if (canDo("view-prices")) headers.push("Estimated stock value (draught: average current cost per litre across active sizes)");
     downloadCsv("cellarbook-wastage-report.csv", [headers, ...reportRows.map((row) => [row.dateRange, row.siteName, row.itemName, row.quantityLabel, row.entryCount, row.entryDetails, ...(canDo("view-prices") ? [row.estimatedValue.toFixed(2)] : [])]), ...wastageTransferCsv(reportTransfers, canDo("view-prices"))]);
   };
   const exportWastagePdf = () => {
@@ -467,7 +471,7 @@ export default function WastageView() {
           </section>
           <section className="rounded-md border border-border bg-card p-4 sm:p-5">
             <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
-              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a wastage report</h3><p className="mt-1 text-sm text-muted-foreground">Choose a pub and date range. Downloads include wastage totals and a separate transfer section showing where stock went. Transfers are not added to wastage.</p></div>
+              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a wastage report</h3><p className="mt-1 text-sm text-muted-foreground">Choose a pub and date range. Downloads include wastage totals and a separate transfer section showing where stock went. Draught sizes combine by name/type; draught values estimate the average current cost per litre across active sizes. Transfers are not added to wastage.</p></div>
               <div className="rounded-sm bg-secondary px-3 py-2 text-sm font-semibold tabular-nums">{formatQuantity(reportRows.length)} product {reportRows.length === 1 ? "total" : "totals"} · {formatQuantity(reportWastage.length)} {reportWastage.length === 1 ? "entry" : "entries"}{canDo("view-prices") && <span className="ml-2 text-muted-foreground">· {money(reportEstimatedTotal)}</span>}</div>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -514,7 +518,7 @@ export default function WastageView() {
           </section>
           <section className="overflow-hidden rounded-md border border-border bg-card">
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Wastage register</p><h3 className="mt-1 font-heading text-2xl">{period === "month" ? <>{formatQuantity(monthlyWastageGroups.length)} {monthlyWastageGroups.length === 1 ? "stock item" : "stock items"} · {formatQuantity(visibleWastage.length)} {visibleWastage.length === 1 ? "entry" : "entries"}</> : <>{formatQuantity(visibleWastage.length)} {visibleWastage.length === 1 ? "entry" : "entries"}</>}</h3></div>{canRecord && <Button variant="outline" size="sm" className="gap-2" onClick={() => setWastageOpen(true)}><Plus size={14} /> Add entry</Button>}</div>
-            {period === "month" && visibleWastage.length > 0 && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground sm:px-5">Repeated stock items are combined within each pub. Expand an item to see each saved entry; downloads use the same grouped totals.</p>}
+            {period === "month" && visibleWastage.length > 0 && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground sm:px-5">Repeated stock items and draught sizes of the same name/type are combined within each pub. Expand an item to see each saved entry; downloads use the same grouped totals.</p>}
             {visibleWastage.length ? period === "month" ? <div className="divide-y divide-border">{monthlyWastageGroups.map((group) => {
               const product = data.products.find((item) => item.id === group.productId);
               const newestDate = group.records[0]?.date ?? "";
@@ -522,7 +526,7 @@ export default function WastageView() {
               return <article key={group.key} className="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:px-5"><div className="min-w-0"><p className="truncate text-sm font-semibold">{group.itemName}</p><p className="mt-1 text-xs text-muted-foreground">{siteName(group.siteId, data.sites)} · {formatQuantity(group.records.length)} {group.records.length === 1 ? "entry" : "entries"} · {oldestDate === newestDate ? displayDate(newestDate) : `${displayDate(oldestDate)}–${displayDate(newestDate)}`}</p><details className="mt-3 text-sm"><summary className="cursor-pointer font-medium text-primary">View individual entries</summary><div className="mt-2 divide-y divide-border rounded-sm border border-border">{group.records.map((record) => <div key={record.id} className="grid gap-1 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start"><div className="min-w-0"><p className="text-xs font-medium">{displayDate(record.date)}{record.reason ? ` · ${record.reason}` : ""} · {record.recordedBy}</p>{record.notes && <p className="mt-1 break-words text-xs text-muted-foreground">{record.notes}</p>}</div><p className="text-xs font-semibold tabular-nums sm:text-right">{wastageQuantityLabel(record.quantity, record.unit, product)}</p></div>)}</div></details></div><div className="sm:text-right"><p className="text-sm font-semibold tabular-nums">{wastageQuantityLabel(group.quantity, group.unit, product)}</p>{canDo("view-prices") && <p className="mt-1 text-xs text-muted-foreground">{money(group.estimatedValue)} estimated</p>}</div></article>;
             })}</div> : <div className="divide-y divide-border">{visibleWastage.map((record) => {
               const product = data.products.find((item) => item.id === record.productId);
-              return <article key={record.id} className="grid gap-2 px-4 py-4 sm:grid-cols-[1fr_auto] sm:items-center sm:px-5"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-semibold">{record.itemName}</p>{record.reason && <span className="rounded-sm bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground">{record.reason}</span>}</div><p className="mt-1 text-xs text-muted-foreground">{siteName(record.siteId, data.sites)} · {displayDate(record.date)} · {record.recordedBy}</p>{record.notes && <p className="mt-2 text-sm text-muted-foreground">{record.notes}</p>}</div><p className="text-sm font-semibold tabular-nums sm:text-right">{wastageQuantityLabel(record.quantity, record.unit, product)}</p></article>;
+              return <article key={record.id} className="grid gap-2 px-4 py-4 sm:grid-cols-[1fr_auto] sm:items-center sm:px-5"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-semibold">{wastageDisplayName(record, data.products)}</p>{record.reason && <span className="rounded-sm bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground">{record.reason}</span>}</div><p className="mt-1 text-xs text-muted-foreground">{siteName(record.siteId, data.sites)} · {displayDate(record.date)} · {record.recordedBy}</p>{record.notes && <p className="mt-2 text-sm text-muted-foreground">{record.notes}</p>}</div><p className="text-sm font-semibold tabular-nums sm:text-right">{wastageQuantityLabel(record.quantity, record.unit, product)}</p></article>;
             })}</div> : <div className="grid min-h-52 place-items-center px-5 py-8 text-center"><div className="max-w-sm"><span className="mx-auto grid size-10 place-items-center rounded-full bg-muted text-muted-foreground"><AlertTriangle size={18} /></span><p className="mt-3 font-heading text-2xl">No wastage recorded {periodLabel}</p><p className="mt-1 text-sm leading-6 text-muted-foreground">When something is spilled, expired or written off, add it here to keep the pub’s stock picture honest.</p>{canRecord && <Button className="mt-4 gap-2" onClick={() => setWastageOpen(true)}><Plus size={15} /> Record wastage</Button>}</div></div>}
           </section>
         </>
@@ -584,6 +588,7 @@ export default function WastageView() {
                 <div><Label>Stock items</Label><p className="mt-0.5 text-xs text-muted-foreground">Add a separate quantity for each item.</p></div>
                 <Button type="button" variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => setWastageForm((current) => ({ ...current, lines: [...current.lines, { productId: "", quantity: "", unit: "" }] }))}><Plus size={14} /> Add item</Button>
               </div>
+              <p className="text-xs text-muted-foreground">Draught names appear once across keg sizes. Costs are estimates using the average current cost per litre of the active sizes, not a specific keg. Catalogue/stocktake size records and balances remain separate.</p>
               <div className="space-y-2">
                 {wastageForm.lines.map((line, index) => {
                   const product = data.products.find((item) => item.id === line.productId);
@@ -602,9 +607,9 @@ export default function WastageView() {
                     <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 lg:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
                       <div className="min-w-0 space-y-1.5">
                         <Label htmlFor={`wastage-product-${index}`}>Stock item {formatQuantity(index + 1)}</Label>
-                        <Select value={line.productId || "choose-item"} items={{ "choose-item": "Choose an item", ...getProductCategorySelectItems(data.products.filter((item) => !item.archived), (item) => `${productLabel(item)} · ${item.pack} · ${item.recipeId ? "full pour/deal + mixers" : item.category === "Soft Drinks" ? item.unit === "litre" ? "ml finished drink" : "each or ml" : item.category === "Draught" ? "ml or UK pints" : item.category === "Spirits" ? "ml" : `per ${item.unit}`}`) }} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
+                        <Select value={line.productId || "choose-item"} items={{ "choose-item": "Choose an item", ...getProductCategorySelectItems(pickerProducts, wastageOptionLabel) }} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
                           <SelectTrigger id={`wastage-product-${index}`} className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
-                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={data.products.filter((item) => !item.archived)} formatOption={(item) => `${productLabel(item)} · ${item.pack} · ${item.recipeId ? "full pour/deal + mixers" : item.category === "Soft Drinks" ? item.unit === "litre" ? "ml finished drink" : "each or ml" : item.category === "Draught" ? "ml or UK pints" : item.category === "Spirits" ? "ml" : `per ${item.unit}`}`} /></SelectContent>
+                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={pickerProducts} formatOption={wastageOptionLabel} /></SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1.5">
