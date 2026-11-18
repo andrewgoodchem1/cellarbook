@@ -774,6 +774,8 @@ test('ledger UI, summary and CSV follow selected-site changes; controls share al
   const data = { sites: [{ id: 'a', name: 'Pub A' }, { id: 'b', name: 'Pub B' }], suppliers: [{ id: 'sa', name: 'Supplier A', sites: ['a'] }, { id: 'sb', name: 'Supplier B', sites: ['b'] }],
     products: [{ id: 'pa', name: 'Alpha', supplierId: 'sa', stock: { a: 2 }, opening: { a: 3 }, category: 'Wine', unit: 'bottle', pack: '750ml', cost: 5, par: 4 }, { id: 'pb', name: 'Beta', supplierId: 'sb', stock: { b: 20 }, opening: { b: 25 }, category: 'Wine', unit: 'bottle', pack: '750ml', cost: 8, par: 30 }], documents: [], counts: [], transfers: [] };
   const View = component('StockLedgerView', {
+    '@/lib/cellar-ledger-tools': f.load('@/lib/cellar-ledger-tools'),
+    '@/lib/cellar-transfer-units': f.load('@/lib/cellar-transfer-units'),
     react: { useState: initial => [initial, () => {}], useEffect: () => {} },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-ledger-products': f.load('@/lib/cellar-ledger-products'),
@@ -2874,4 +2876,107 @@ test('classification import UI requires preview and confirmation, applies once a
   button('Apply reviewed classifications').props.onClick(); await new Promise(resolve => setImmediate(resolve));
   assert.match(JSON.stringify(render()), /Preview is stale/); assert.doesNotMatch(JSON.stringify(render()), /Applied 1/); assert.equal(calls.includes('refresh'), false);
   role = 'Site Manager'; assert.equal(render(), null);
+});
+
+test('ledger global value ordering uses only selected-pub on-hand balances and transfer history is not capped at eight', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-ledger-tools');
+  const products = [{ id: 'a', name: 'Alpha wine', category: 'Wine', cost: 10, stock: { pub: 1, other: 100 } }, { id: 'b', name: 'Beta gin', category: 'Spirits', cost: 20, stock: { pub: 4, other: 0 } }, { id: 'c', name: 'Charlie beer', category: 'Draught', cost: 15, stock: { pub: 2, other: 5 } }];
+  const before = structuredClone(products);
+  assert.deepEqual(lib.sortLedgerProducts(products, ['pub'], 'value-desc', true).map(p => p.id), ['b','c','a']);
+  assert.deepEqual(lib.sortLedgerProducts(products, ['pub'], 'value-asc', true).map(p => p.id), ['a','c','b']);
+  assert.deepEqual(lib.sortLedgerProducts(products, ['other'], 'value-desc', true).map(p => p.id), ['a','c','b']);
+  assert.deepEqual(lib.sortLedgerProducts(products, ['pub'], 'value-desc', false).map(p => p.id), ['a','b','c'], 'hidden prices cannot leak through ranking');
+  assert.deepEqual(products, before);
+  const base = { date: '2026-11-18', fromSiteId: 'pub', toSiteId: 'other', quantity: 1, productId: 'a', unit: 'bottle', transferredBy: 'Alex', notes: '' };
+  const transfers = Array.from({ length: 12 }, (_, i) => ({ ...base, id: String(i), dispatchedAt: `2026-11-18T${String(i).padStart(2, '0')}:00:00Z` }));
+  transfers.push({ ...base, id: 'private', fromSiteId: 'foreign', toSiteId: 'private' });
+  const history = lib.ledgerTransfers(transfers, ['other']); assert.equal(history.length, 12); assert.equal(history[0].id, '11');
+  assert.match(lib.transferDirection({ ...base, status: 'Pending' }, ['other']), /not yet added/);
+  assert.match(lib.transferDirection({ ...base, status: 'Accepted' }, ['other']), /added to stock/);
+  assert.match(lib.transferDirection(base, ['pub', 'other']), /net zero/);
+  assert.match(lib.transferDirection({ ...base, toSiteId: 'pub' }, ['pub']), /Internal/);
+}));
+
+test('supplier price comparison normalizes case/bottle/litre/UK keg costs and refuses unknown packaging assumptions', () => withFixture(async f => {
+  const { supplierUnitCosts: costs } = f.load('@/lib/cellar-ledger-tools');
+  const base = { id: 'p', name: 'Same brand', category: 'Spirits', pack: '700ml', unit: 'each', containerMl: 700, cost: 14 };
+  assert.equal(costs(base).costPerContainer, 14); assert.equal(costs(base).costPerLitre, 20);
+  const byCase = { ...base, unit: 'case', bottlesPerCase: 6, cost: 84 };
+  assert.equal(costs(byCase).costPerContainer, 14); assert.equal(costs(byCase).costPerLitre, 20);
+  assert.equal(costs({ ...byCase, unit: 'case of 6', bottlesPerCase: undefined }).costPerLitre, 20);
+  assert.equal(costs({ ...base, pack: 'Unknown', containerMl: undefined }).costPerLitre, null);
+  assert.equal(costs({ ...base, unit: 'case', pack: 'Unknown', containerMl: undefined }).costPerContainer, null);
+  assert.equal(costs({ ...base, category: 'Draught', unit: 'keg', pack: '30L keg', cost: 60 }).costPerLitre, 2);
+  assert.ok(Math.abs(costs({ ...base, category: 'Draught', unit: 'keg', pack: '11 gallon keg', cost: 100 }).costPerLitre - 100 / (11 * 4.54609)) < 1e-9);
+  const syrup = costs({ ...base, category: 'Soft Drinks', unit: 'litre', cost: 6, postMixWaterParts: 5 });
+  assert.equal(syrup.litreBasis, 'syrup'); assert.equal(syrup.costPerLitre, 6); assert.equal(syrup.finishedCostPerLitre, 1); assert.equal(syrup.costPerContainer, null);
+  assert.equal(costs({ ...base, cost: NaN }).costPerLitre, null);
+}));
+
+test('ledger value sort drives desktop/mobile rows and CSV, with full named source/destination transfer history', () => withFixture(async f => {
+  let hooks = [], index, csv, showPrices = true;
+  const products = [{ id: 'wine', name: 'Wine', category: 'Wine', cost: 5, stock: { pub: 2 }, opening: {}, pack: '750ml', unit: 'bottle', supplierId: 's', par: 1 }, { id: 'gin', name: 'Gin', category: 'Spirits', cost: 20, stock: { pub: 3 }, opening: {}, pack: '700ml', unit: 'each', supplierId: 's', par: 1 }];
+  const data = { products, sites: [{ id: 'pub', name: 'Sending pub' }], suppliers: [{ id: 's', name: 'Supplier', sites: ['pub'] }], counts: [], documents: [], transfers: Array.from({ length: 10 }, (_, i) => ({ id: String(i), productId: 'gin', fromSiteId: 'pub', toSiteId: 'other', fromSiteName: 'Sending pub', toSiteName: 'Receiving pub', toLocation: 'Kitchen', date: '2026-11-18', quantity: 1, unit: 'each', status: 'Pending', transferredBy: 'Alex', notes: '' })) };
+  const mocks = Object.fromEntries(['cellar-ledger-tools','cellar-ledger-products','cellar-draught-types','cellar-transfer-units','cellar-data'].map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)]));
+  const View = component('StockLedgerView', { ...mocks,
+    react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], next => { hooks[i] = next; }]; }, useEffect() {} },
+    '@/lib/cellar-utils': { formatQuantity: String, money: String, dateLabel: String, supplierName: () => 'Supplier', downloadCsv: (file, rows) => { csv = rows; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'pub', allowedSiteIds: ['pub'], canDo: action => action !== 'view-prices' || showPrices }) },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render();
+  const sort = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.['aria-label'] === 'Sort ledger items'));
+  sort.props.onValueChange('value-desc'); tree = render();
+  nodes(tree).find(n => [n.props?.children].flat().some(c => typeof c === 'string' && c.trim() === 'Export CSV')).props.onClick();
+  assert.deepEqual(csv.slice(1).map(row => row[0]), ['Gin','Wine']);
+  const historyArticles = nodes(tree).filter(n => n.type === 'article' && n.props?.children?.some?.(c => c?.props?.className === 'min-w-0 flex-1'));
+  assert.equal(historyArticles.length, 10);
+  assert.match(JSON.stringify(tree), /Receiving pub/); assert.match(JSON.stringify(tree), /Kitchen/);
+  nodes(tree).find(n => n.props?.children === 'Export transfer history CSV').props.onClick();
+  assert.equal(csv.length, 11); assert.equal(csv[1][7], 'Receiving pub'); assert.equal(csv[1][8], 'Kitchen');
+  showPrices = false; tree = render();
+  assert.equal(nodes(tree).some(n => n.props?.value === 'value-desc'), false);
+}));
+
+test('supplier comparison lets staff explicitly choose differently named offers, normalizes bottle/case costs and respects assigned pubs and price visibility', () => withFixture(async f => {
+  let hooks = [], index, prices = true;
+  const vodka = { id: 'venus', name: 'Absolut Vodka', category: 'Spirits', unit: 'each', containerMl: 700, pack: '700ml', cost: 14, supplierId: 'v' };
+  const offer = { ...vodka, id: 'sta', name: 'Absolut', unit: 'case', bottlesPerCase: 6, cost: 78, supplierId: 's' };
+  const data = { suppliers: [{ id: 'v', name: 'Venus', sites: ['pub'] }, { id: 's', name: 'St Austell', sites: ['otherPub'] }, { id: 'private', name: 'Private supplier', sites: ['privatePub'] }], products: [vodka, offer, { ...vodka, id: 'foreign', name: 'Private stock', supplierId: 'private' }] };
+  const View = component('SupplierCostComparison', {
+    react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], next => { hooks[i] = next; }]; } },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'), '@/lib/cellar-ledger-tools': f.load('@/lib/cellar-ledger-tools'),
+    '@/lib/cellar-utils': { money: value => `GBP ${value.toFixed(2)}`, formatQuantity: String },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, allowedSiteIds: ['pub', 'otherPub'], canDo: () => prices }) },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render(); assert.doesNotMatch(JSON.stringify(tree), /Private stock|Private supplier/);
+  const choose = (name, id) => nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.['aria-label'] === name)).props.onValueChange(id);
+  choose('First supplier product', 'venus'); tree = render(); choose('Second supplier product', 'sta'); tree = render();
+  const text = JSON.stringify(tree);
+  assert.match(text, /GBP 14.00/); assert.match(text, /GBP 13.00/); assert.match(text, /GBP 20.00/); assert.match(text, /St Austell is lower/);
+  assert.match(text, /same item/);
+  prices = false; assert.equal(render(), null);
+}));
+
+test('ledger refresh fetches shared transfers on entry, interval and focus, pauses while saving and reports failed refresh', async () => {
+  const oldWindow = globalThis.window, oldDocument = globalThis.document;
+  let timer, interval, listener, effects = [], hooks = [], index, calls = 0, status = 'saved', fail = false;
+  globalThis.window = { setTimeout: fn => { timer = fn; return 1; }, setInterval: (fn, delay) => { assert.equal(delay, 15000); interval = fn; return 2; }, clearTimeout() {}, clearInterval() { interval = undefined; }, addEventListener: (_, fn) => { listener = fn; }, removeEventListener() { listener = undefined; } };
+  globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
+  try {
+    const View = component('LedgerRefresh', {
+      react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], next => { hooks[i] = next; }]; }, useRef: initial => { const i = index++; return hooks[i] ??= { current: initial }; }, useEffect: fn => effects.push(fn), useCallback: fn => fn },
+      '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ saveStatus: status, refreshWorkspace: async () => { calls++; if (fail) throw Error('Offline'); } }) },
+    });
+    const render = () => { index = 0; effects = []; return View(); };
+    render(); let cleanup = effects[0](); timer(); await new Promise(resolve => setImmediate(resolve));
+    interval(); await new Promise(resolve => setImmediate(resolve)); listener(); await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 3);
+    assert.match(JSON.stringify(render()), /last checked/);
+    globalThis.document.visibilityState = 'hidden'; interval(); assert.equal(calls, 3); cleanup();
+    status = 'saving'; render(); cleanup = effects[0](); timer(); await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 3); cleanup();
+    status = 'saved'; fail = true; globalThis.document.visibilityState = 'visible';
+    nodes(render()).find(n => n.props?.children === 'Refresh ledger').props.onClick(); await new Promise(resolve => setImmediate(resolve));
+    assert.match(JSON.stringify(render()), /Couldn’t refresh the ledger/);
+  } finally { globalThis.window = oldWindow; globalThis.document = oldDocument; }
 });
