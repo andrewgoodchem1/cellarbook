@@ -335,6 +335,8 @@ export const permissionActions = [
   "stock-take",
   "transfer-stock",
   "record-wastage",
+  "record-cleaning",
+  "record-recipes",
   "view-prices",
   "view-sites",
   "view-team",
@@ -591,10 +593,13 @@ export function getDefaultDraughtLines(siteId: string, products: Product[]): Sit
 
 export function can(role: Role, action: PermissionAction, overrides?: RolePermissionOverrides): boolean {
   if (role === "Group Admin") return true;
-  if (role === "Bar Staff") return action === "record-wastage" && overrides?.[role]?.[action] !== false;
-  if (role === "Bar Supervisor" && action === "view-team") return false;
+  // Team administration cannot be delegated through workspace permissions.
+  if (action === "manage-users") return false;
   const override = overrides?.[role]?.[action];
   if (typeof override === "boolean") return override;
+  if (action === "record-cleaning" || action === "record-recipes") return role !== "Bar Staff" && can(role, "record-wastage", overrides);
+  if (role === "Bar Staff") return action === "record-wastage";
+  if (role === "Bar Supervisor" && action === "view-team") return false;
   if (action === "manage-products") return role === "Site Manager" && can(role, "edit", overrides);
   if (action === "record-wastage") return role !== "Stock Taker";
   if (role === "Area Manager") return ["approve", "transfer-stock", "view-prices", "view-sites", "view-team"].includes(action);

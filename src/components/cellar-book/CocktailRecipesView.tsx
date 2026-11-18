@@ -67,7 +67,7 @@ export default function CocktailRecipesView() {
   const canEdit = role === "Group Admin" && canDo("edit");
   const canViewPrices = canDo("view-prices");
   const canDeleteRecipe = role === "Group Admin" && canEdit;
-  const canRecord = role !== "Bar Staff" && canDo("record-wastage");
+  const canRecord = canDo("record-recipes");
   const recipes = data.cocktailRecipes ?? [];
   const measuredProducts = useMemo(
     () => data.products.filter((product) => !product.archived && !product.recipeId && stockUnitVolumeMl(product) !== undefined),

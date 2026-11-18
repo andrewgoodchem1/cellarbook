@@ -2080,3 +2080,91 @@ test('responsive shared controls retain scrolling, safe-area limits and touch ta
   assert.match(viewport, /viewportFit: "cover"/);
   assert.doesNotMatch(viewport, /userScalable:\s*false|maximumScale:\s*1/);
 });
+
+
+test('all non-admin roles accept explicit permissions without delegating administration', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  for (const role of lib.roles.filter(role => role !== 'Group Admin')) {
+    for (const action of lib.permissionActions) {
+      assert.equal(lib.can(role, action, { [role]: { [action]: true } }), action !== 'manage-users', `${role}: ${action} grant`);
+      assert.equal(lib.can(role, action, { [role]: { [action]: false } }), false, `${role}: ${action} revoke`);
+    }
+  }
+  assert.equal(lib.can('Bar Supervisor', 'view-team'), false);
+  for (const action of lib.permissionActions) assert.equal(lib.can('Group Admin', action, { 'Group Admin': { [action]: false } }), true);
+}));
+
+test('role selector enables bar-staff capabilities, keeps admin-only management locked and is read-only for staff', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  let role = 'Group Admin', selectedRole = 'Bar Staff', saved;
+  const View = component('SettingsView', {
+    react: { useState: initial => initial === 'overview' ? ['roles', () => {}] : [selectedRole, next => { selectedRole = next; }] },
+    '@/lib/cellar-data': lib,
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [], suppliers: [], users: [], products: [], documents: [] }, role, groupName: 'Group', allowedSiteIds: [], canDo: action => lib.can(role, action), canForRole: lib.can, setRolePermission: (...args) => { saved = args; }, setThreshold() {} }) },
+  });
+  const control = (label) => nodes(View()).find(n => n.props?.['aria-label'] === label);
+  let grant = control('Run stock takes for Bar Staff');
+  assert.equal(grant.props.disabled, false); assert.equal(grant.props.checked, false);
+  grant.props.onCheckedChange(true); assert.deepEqual(saved, ['Bar Staff', 'stock-take', true]);
+  assert.equal(control('Manage team members for Bar Staff').props.disabled, true);
+  const select = nodes(View()).find(n => n.props?.value === selectedRole && n.props?.onValueChange);
+  select.props.onValueChange('Bar Supervisor');
+  assert.equal(control('View team directory for Bar Supervisor').props.disabled, false);
+  role = 'Site Manager'; assert.equal(control('View team directory for Bar Supervisor').props.disabled, true);
+  selectedRole = 'Group Admin';
+  assert.equal(nodes(View()).some(n => n.props?.['aria-label']?.includes(' for Group Admin')), false);
+}));
+
+test('saved bar-staff role grants apply to current membership, revoke immediately and never allow self-escalation', () => withFixture(async f => {
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'barstaff', userId: 'staff', groupId: 'group', role: 'Bar Staff', siteIds: ['pub'] });
+  f.as('staff');
+  let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.rolePermissionOverrides = { 'Bar Staff': { 'view-prices': true, 'record-cleaning': true } };
+  await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /Only the Group Admin can change role permissions/);
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.rolePermissionOverrides = { 'Bar Staff': { 'view-team': true, 'view-sites': true, 'record-cleaning': true } };
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  f.as('staff'); snapshot = await f.actions.getCellarSnapshot('group');
+  assert.ok(snapshot.data.users.some(person => person.id === 'barstaff'));
+  assert.deepEqual(snapshot.allowedSiteIds, ['pub']);
+  snapshot.operations.cleaning.push({ id: 'clean', siteId: 'pub', date: '2026-11-18' });
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  await assert.rejects(f.actions.updateCellarMember({ id: 'barstaff', role: 'Group Admin', siteIds: ['pub'] }, 'group'), /Only a Group Admin/);
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.rolePermissionOverrides['Bar Staff']['record-cleaning'] = false;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  f.as('staff'); snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.operations.cleaning.push({ id: 'denied', siteId: 'pub', date: '2026-11-18' });
+  await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /not line cleaning/);
+  const foreign = await f.actions.getCellarSnapshot('group'); foreign.operations.cleaning.push({ id: 'foreign', siteId: 'privatePub' });
+  await f.actions.saveCellarSnapshot(foreign, foreign.revision, 'group');
+  f.as('admin'); const all = await f.actions.getCellarSnapshot('group');
+  assert.equal(all.operations.cleaning.some(record => record.id === 'foreign'), false);
+}));
+
+
+test('bar-staff stocktake and supplier-price grants use real server checks and can be revoked', () => withFixture(async f => {
+  const payload = f.workspace.emptyCellarPayload(); payload.data = cocktailWastageData(f);
+  payload.data.counts = [{ id: 'count', siteId: 'pub', date: '2026-11-18', type: 'Full', status: 'In progress', takenBy: 'staff', quantities: { vodka: 1 }, expected: { vodka: 10 } }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'barstaff', userId: 'staff', groupId: 'group', role: 'Bar Staff', siteIds: ['pub'] });
+  f.as('staff'); let snapshot = await f.actions.getCellarSnapshot('group');
+  const changed = structuredClone(snapshot); changed.data.counts[0].quantities.vodka = 2;
+  await assert.rejects(f.actions.saveCellarSnapshot(changed, snapshot.revision, 'group'), /record stock takes/);
+  assert.equal(snapshot.data.products.find(product => product.id === 'vodka').cost, 0);
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.rolePermissionOverrides = { 'Bar Staff': { 'stock-take': true, 'view-prices': true } };
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  f.as('staff'); snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products.find(product => product.id === 'vodka').cost, payload.data.products.find(product => product.id === 'vodka').cost);
+  snapshot.data.counts[0].quantities.vodka = 2;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.counts[0].quantities.vodka, 2);
+  snapshot.rolePermissionOverrides = { 'Bar Staff': { 'stock-take': false, 'view-prices': false } };
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  f.as('staff'); snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products.find(product => product.id === 'vodka').cost, 0);
+  snapshot.data.counts[0].quantities.vodka = 3;
+  await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /record stock takes/);
+}));

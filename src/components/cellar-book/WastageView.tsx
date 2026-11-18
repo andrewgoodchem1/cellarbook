@@ -138,7 +138,7 @@ function wastageQuantityLabel(quantity: number, unit: string, product: Product |
 }
 
 export default function WastageView() {
-  const { data, siteId, role, canDo, ready: cellarReady, allowedSiteIds, operations: store, setOperations: setStore, recordWastage, memberName } = useCellarBook();
+  const { data, siteId, canDo, ready: cellarReady, allowedSiteIds, operations: store, setOperations: setStore, recordWastage, memberName } = useCellarBook();
   const [view, setView] = useState<View>("wastage");
   const [period, setPeriod] = useState<Period>("day");
   const [today, setToday] = useState("");
@@ -291,7 +291,7 @@ export default function WastageView() {
   const estimatedLoss = visibleWastage.reduce((total, record) => total + wastageValue(record, data.products.find((product) => product.id === record.productId)), 0);
   const canRecord = canDo("record-wastage");
   const canAddProducts = canDo("edit");
-  const canClean = role !== "Bar Staff" && canRecord;
+  const canClean = canDo("record-cleaning");
   const cleaningSiteId = cleaningForm.siteId || (siteId !== "group" ? siteId : "");
   const cleaningSite = data.sites.find((site) => site.id === cleaningSiteId);
   const configuredDraughtLines = (cleaningSite?.draughtLines ?? [])

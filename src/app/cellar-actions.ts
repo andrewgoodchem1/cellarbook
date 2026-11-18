@@ -193,7 +193,7 @@ async function assertWorkspaceChanges(
       return Boolean(next && [...allowedSiteIds].some((id) => product.opening[id] !== next.opening[id]));
     });
     if (productBaselineChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides)) fail("Your role can’t change opening stock or par levels.");
-    if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update stock records.");
+    if (productStockChanged && !can(member.role, "stock-take", overrides) && !can(member.role, "approve", overrides) && !can(member.role, "record-wastage", overrides) && !can(member.role, "record-recipes", overrides) && !can(member.role, "transfer-stock", overrides)) fail("Your role can’t update stock records.");
     nextData.products = mergeProductSiteValues(stored.data.products, incoming.data.products, allowedSiteIds, can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides), member.role === "Site Manager" || can(member.role, "stock-take", overrides) || can(member.role, "approve", overrides));
     const savedProducts = new Map(stored.data.products.map((product) => [product.id, product]));
     const incomingProducts = new Map(incoming.data.products.map((product) => [product.id, product]));
@@ -219,7 +219,7 @@ async function assertWorkspaceChanges(
     }
     if (!same(stored.data.suppliers, incoming.data.suppliers)) fail("Only the Group Admin can update supplier details.");
     const recipesChanged = !same(scopedRecipeActivity(stored.data.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(incoming.data.cocktailRecipes, allowedSiteIds));
-    if (recipesChanged && !can(member.role, "record-wastage", overrides)) fail("Your role can’t update cocktail records.");
+    if (recipesChanged && !can(member.role, "record-wastage", overrides) && !can(member.role, "record-recipes", overrides)) fail("Your role can’t update cocktail records.");
     const savedRecipeIds = new Set(stored.data.cocktailRecipes.map((recipe) => recipe.id));
     if (incoming.data.cocktailRecipes.some((recipe) => !savedRecipeIds.has(recipe.id))) fail("Only the Group Admin can add cocktail recipes.");
     nextData.cocktailRecipes = mergeScopedRecipes(stored.data.cocktailRecipes, incoming.data.cocktailRecipes, allowedSiteIds);
@@ -370,12 +370,12 @@ async function assertWorkspaceChanges(
       if (nextData.products.find((product) => product.id === mixer.productId)?.stock[record.siteId] !== recipeResult.data.products.find((product) => product.id === mixer.productId)?.stock[record.siteId]) fail("Save recipe wastage and its mixer deductions together.");
     }
   }
-  if (member.role === "Bar Staff") {
-    if (!sameCountContent(scopedRecipeActivity(nextData.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(recipeResult.data.cocktailRecipes, allowedSiteIds))) fail("Bar Staff can deduct premix only through recipe wastage.");
+  if (!can(member.role, "record-recipes", overrides) && !sameCountContent(scopedRecipeActivity(nextData.cocktailRecipes, allowedSiteIds), scopedRecipeActivity(recipeResult.data.cocktailRecipes, allowedSiteIds))) fail("Without cocktail batch/serving permission, deduct premix only through recipe wastage.");
+  const canChangeStock = (["stock-take", "approve", "transfer-stock", "record-recipes"] as const).some((action) => can(member.role, action, overrides));
+  if (member.role === "Bar Staff" && !canChangeStock) {
     for (const product of nextData.products) for (const id of allowedSiteIds) {
       if (product.stock[id] !== recipeResult.data.products.find((entry) => entry.id === product.id)?.stock[id]) fail("Bar Staff can change stock only through configured recipe wastage.");
     }
-    if (!sameCountContent(stored.operations.cleaning.filter((record) => inScope(record.siteId)), incoming.operations.cleaning.filter((record) => inScope(record.siteId)))) fail("Bar Staff can record wastage, not line cleaning.");
   }
   incoming.operations.wastage = incoming.operations.wastage.map((record) => recipeResult.records.find((entry) => entry.id === record.id) ?? record);
   for (const recipe of nextData.cocktailRecipes) {
@@ -388,9 +388,8 @@ async function assertWorkspaceChanges(
   const nextWastage = incoming.operations.wastage.filter((record) => inScope(record.siteId));
   const currentCleaning = stored.operations.cleaning.filter((record) => inScope(record.siteId));
   const nextCleaning = incoming.operations.cleaning.filter((record) => inScope(record.siteId));
-  if (!same(currentWastage, nextWastage) || !same(currentCleaning, nextCleaning)) {
-    if (!can(member.role, "record-wastage", overrides)) fail("Your role can’t record wastage or line cleaning.");
-  }
+  if (!same(currentWastage, nextWastage) && !can(member.role, "record-wastage", overrides)) fail("Your role can’t record wastage.");
+  if (!same(currentCleaning, nextCleaning) && !can(member.role, "record-cleaning", overrides)) fail("Your role can record wastage, not line cleaning without permission.");
 
   const currentDrafts = stored.reviewDrafts.filter((draft) => inScope(draft.document.siteId));
   const nextDrafts = incoming.reviewDrafts.filter((draft) => inScope(draft.document.siteId));

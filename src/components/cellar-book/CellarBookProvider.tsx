@@ -248,7 +248,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     else if (allowedSiteIds.includes(nextSiteId)) setSiteState(nextSiteId);
   };
   const setRolePermission = (targetRole: Role, action: PermissionAction, allowed: boolean) => {
-    if (role !== "Group Admin" || targetRole === "Group Admin" || !permissionActions.includes(action)) return;
+    if (role !== "Group Admin" || targetRole === "Group Admin" || action === "manage-users" || !permissionActions.includes(action)) return;
     setRolePermissionOverrides((current) => ({
       ...current,
       [targetRole]: { ...current[targetRole], [action]: allowed },
@@ -553,7 +553,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
   };
   const canUseRecipeSite = (targetSiteId: string) => allowedSiteIds.includes(targetSiteId) && data.sites.some((site) => site.id === targetSiteId);
   const recordCocktailBatch = (recipeId: string, targetSiteId: string) => {
-    if (role === "Bar Staff" || !can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId)) return false;
+    if (!can(role, "record-recipes", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId)) return false;
     const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
     const changes = recipe ? recipeStockChanges(recipe.premixIngredients) : null;
     if (!recipe || !changes || Array.from(changes).some(([productId, quantity]) => (data.products.find((item) => item.id === productId)?.stock[targetSiteId] ?? 0) < quantity)) return false;
@@ -575,7 +575,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const recordCocktailServings = (recipeId: string, targetSiteId: string, servings: number) => {
-    if (role === "Bar Staff" || !can(role, "record-wastage", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId) || !Number.isInteger(servings) || servings <= 0) return false;
+    if (!can(role, "record-recipes", rolePermissionOverrides) || !canUseRecipeSite(targetSiteId) || !Number.isInteger(servings) || servings <= 0) return false;
     const recipe = data.cocktailRecipes.find((item) => item.id === recipeId);
     if (!recipe || (recipe.premixStockMlBySite[targetSiteId] ?? 0) < premixMlPerCocktail(recipe) * servings) return false;
     const mixerIngredients = recipe.servingIngredients.map((ingredient) => ({ ...ingredient, quantityMl: ingredient.quantityMl * servings }));

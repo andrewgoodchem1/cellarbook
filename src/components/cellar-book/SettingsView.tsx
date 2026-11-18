@@ -8,10 +8,11 @@ import { DatabaseBackup, Download, FileText, ShieldCheck, SlidersHorizontal } fr
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
-import { productLabel, roles, type PermissionAction } from "@/lib/cellar-data";
+import { productLabel, roles, type Role, type PermissionAction } from "@/lib/cellar-data";
 import { downloadCsv, siteName as getSiteName, supplierName as getSupplierName } from "@/lib/cellar-utils";
 
 const permissions: Array<{ action: PermissionAction; label: string }> = [
@@ -23,7 +24,9 @@ const permissions: Array<{ action: PermissionAction; label: string }> = [
   { action: "view-prices", label: "View supplier prices" },
   { action: "stock-take", label: "Run stock takes" },
   { action: "transfer-stock", label: "Transfer stock between pubs" },
-  { action: "record-wastage", label: "Record wastage & line cleaning" },
+  { action: "record-wastage", label: "Record wastage" },
+  { action: "record-cleaning", label: "Record line cleaning" },
+  { action: "record-recipes", label: "Record cocktail batches & servings" },
   { action: "manage-users", label: "Manage team members" },
   { action: "view-sites", label: "View assigned pub details" },
   { action: "view-team", label: "View team directory" },
@@ -32,6 +35,7 @@ const permissions: Array<{ action: PermissionAction; label: string }> = [
 export default function SettingsView() {
   const { data, role, groupName, setThreshold, canDo, canForRole, setRolePermission, allowedSiteIds } = useCellarBook();
   const [activeTab, setActiveTab] = useState("overview");
+  const [selectedRole, setSelectedRole] = useState<Role>("Bar Staff");
   const isAdmin = role === "Group Admin";
   const visibleSites = data.sites.filter((site) => allowedSiteIds.includes(site.id));
   const visibleSuppliers = data.suppliers.filter((supplier) => !supplier.archived && supplier.sites.some((id) => allowedSiteIds.includes(id)));
@@ -77,16 +81,17 @@ export default function SettingsView() {
               <h2 className="mt-1 font-heading text-[24px]">Roles &amp; permissions</h2>
               <p className="mt-1 text-xs text-muted-foreground">Saved role permissions apply automatically to all current and newly invited staff with that role, at every pub assigned to them. Adding a pub does not grant staff access: assign it in People & access. Product names, packaging and costs are shared; stock stays pub-specific. Supplier changes and retiring/restoring products remain Group Admin-only.</p>
             </div>
+            <div className="px-4 py-4 sm:px-5"><label htmlFor="permission-role" className="mb-2 block text-xs font-medium">Select role</label><Select value={selectedRole} onValueChange={(value) => value && setSelectedRole(value as Role)}><SelectTrigger id="permission-role" className="w-full sm:w-64"><SelectValue /></SelectTrigger><SelectContent>{roles.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></div>
             <div className="overflow-x-auto">
-              <Table className="min-w-[940px]">
-                <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="sticky left-0 min-w-[220px] bg-muted/45 pl-5">Capability</TableHead>{roles.map((item) => <TableHead key={item} className="min-w-[135px] text-center">{item}</TableHead>)}</TableRow></TableHeader>
+              <Table className="min-w-[320px]">
+                <TableHeader><TableRow className="bg-muted/45 hover:bg-muted/45"><TableHead className="min-w-[180px] bg-muted/45 pl-5">Capability</TableHead><TableHead className="min-w-[110px] text-center">{selectedRole}</TableHead></TableRow></TableHeader>
                 <TableBody>{permissions.map((permission) => <TableRow key={permission.action}>
-                  <TableCell className="sticky left-0 max-w-72 whitespace-normal break-words bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
-                  {roles.map((item) => <TableCell key={item} className="text-center">{item === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(item, permission.action)} onCheckedChange={(checked) => setRolePermission(item, permission.action, checked === true)} disabled={!isAdmin || ((item === "Bar Supervisor" && permission.action === "view-team") || (item === "Bar Staff" && permission.action !== "record-wastage"))} aria-label={`${permission.label} for ${item}`} />}</TableCell>)}
+                  <TableCell className="max-w-72 whitespace-normal break-words bg-card pl-5 text-xs font-medium">{permission.label}</TableCell>
+                  <TableCell className="text-center">{selectedRole === "Group Admin" ? <span className="text-[10px] font-medium text-muted-foreground">Always on</span> : <Checkbox checked={canForRole(selectedRole, permission.action)} onCheckedChange={(checked) => setRolePermission(selectedRole, permission.action, checked === true)} disabled={!isAdmin || permission.action === "manage-users"} aria-label={`${permission.label} for ${selectedRole}`} />}</TableCell>
                 </TableRow>)}</TableBody>
               </Table>
             </div>
-            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on. Bar Staff are restricted to wastage recording. Site Managers can always set their assigned pubs’ par levels. Bar Supervisors can’t view the team directory; other roles follow these settings. Only Group Admins can change permissions, and changes are shared across your group.</p>
+            <p className="border-t border-border px-4 py-3 text-[10px] text-muted-foreground sm:px-5">Group Admin permissions stay on; team management, staff approvals and permission changes remain Group Admin-only. Bar Staff default to wastage only, but you can enable additional capabilities here. Line cleaning and cocktail batches/servings are separate permissions. Site Managers can always set their assigned pubs’ par levels. Changes save automatically for this organisation; staff should refresh to pick up new access.</p>
           </section>
         </TabsContent>
 
