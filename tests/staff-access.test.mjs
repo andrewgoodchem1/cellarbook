@@ -1292,3 +1292,101 @@ test('settings no longer exposes a document scan tab or scan CTA', () => {
   const source = fs.readFileSync(path.join(root, 'src/components/cellar-book/SettingsView.tsx'), 'utf8');
   assert.equal(source.includes('Start a document scan'), false);
 });
+
+test('spirit bottle input preserves typed decimals and converts legacy case stock without rounding', () => {
+  for (const bottlesPerUnit of [1, 6, 12]) {
+    let quantity = 0, state, calls = [];
+    const View = component('SpiritCountInput', {
+      react: { useState: initial => [state ??= initial, next => { state = next; }] },
+      '@/lib/cellar-data': { productLabel: product => product.name },
+    });
+    const props = () => ({ product: { name: 'Gin', pack: '700ml' }, quantity, bottlesPerUnit, readOnly: false, onChange: value => { quantity = value; calls.push(value); } });
+    const input = () => nodes(View(props())).find(n => n.props?.['aria-label']?.startsWith('Counted bottles'));
+    assert.equal(input().props.value, '');
+    assert.equal(input().props.inputMode, 'decimal');
+    for (const [text, bottles] of [['.', 0], ['.1', .1], ['.5', .5], ['2.', 2], ['2.5', 2.5], ['6.1', 6.1]]) {
+      input().props.onChange({ target: { value: text } });
+      assert.equal(input().props.value, text, 'typing must not remove the decimal point');
+      assert.ok(Math.abs(quantity * bottlesPerUnit - bottles) < 1e-10);
+    }
+    const previousCalls = calls.length;
+    for (const text of ['-1', 'abc', 'Infinity', '1.2.3']) input().props.onChange({ target: { value: text } });
+    assert.equal(calls.length, previousCalls);
+    input().props.onChange({ target: { value: '' } });
+    assert.equal(quantity, 0);
+    assert.equal(input().props.value, '');
+    // Remote updates/reopening show fractions rather than rounding to full bottles.
+    quantity = 1.5 / bottlesPerUnit;
+    input(); // render-phase derived-state update
+    assert.equal(input().props.value, '1.5');
+    const readOnly = View({ ...props(), readOnly: true });
+    assert.equal(nodes(readOnly).some(n => n.props?.['aria-label']?.startsWith('Counted bottles')), false);
+    assert.match(JSON.stringify(readOnly), /1.5/);
+  }
+});
+
+test('spirit stock sheets use decimal bottles for each and legacy cases across count types and locations', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  const locations = f.load('@/lib/cellar-count-locations');
+  const Group = Symbol('SizeGroup'), SpiritInput = Symbol('SpiritInput');
+  for (const type of ['Full', 'Spot', 'Order check']) for (const unit of ['each', 'case']) {
+    const product = { id: 'gin', name: 'Gin', category: 'Spirits', supplierId: 'supplier', pack: '6 x 700ml', containerMl: 700, bottlesPerCase: 6, unit, cost: 12, par: 3, stock: { pub: 0 }, opening: {} };
+    let count = { id: 'count', date: '2026-11-18', siteId: 'pub', type, status: 'In progress', takenBy: 'Admin', quantities: { gin: 0 }, expected: { gin: 2 }, locations: locations.freshCountLocations() };
+    let stateIndex, csv;
+    const View = component('StockTakeView', {
+      react: { useState: initial => [stateIndex++ === 1 ? { countId: 'count', id: 'area-1' } : initial, () => {}] },
+      '@/lib/cellar-data': lib,
+      '@/lib/cellar-count-locations': locations,
+      '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
+      '@/lib/cellar-count-sections': f.load('@/lib/cellar-count-sections'),
+      '@/lib/cellar-product-sizes': f.load('@/lib/cellar-product-sizes'),
+      '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
+      '@/lib/cellar-draught-count': f.load('@/lib/cellar-draught-count'),
+      '@/components/cellar-book/StockCountSizeGroup': { __esModule: true, default: Group },
+      '@/components/cellar-book/SpiritCountInput': { __esModule: true, default: SpiritInput },
+      '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, money: String, downloadCsv: (...args) => { csv = args; } },
+      '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [{ id: 'pub', name: 'Pub' }], suppliers: [{ id: 'supplier', name: 'Supplier' }], products: [product], counts: [count] }, siteId: 'pub', allowedSiteIds: ['pub'], canDo: () => true, role: 'Group Admin', updateCount: c => { count = c; } }) },
+    });
+    const render = () => { stateIndex = 0; return View(); };
+    const input = () => nodes(nodes(render()).find(n => n.type === Group).props.children(product)).find(n => n.type === SpiritInput);
+    const scale = unit === 'case' ? 6 : 1;
+    assert.equal(input().props.bottlesPerUnit, scale);
+    assert.equal(input().props.readOnly, false);
+    input().props.onChange(.1 / scale);
+    assert.equal(count.locations[1].quantities.gin, .1 / scale);
+    input().props.onChange(.5 / scale);
+    assert.equal(count.quantities.gin, .5 / scale);
+    assert.equal(count.locations[0].quantities.gin, undefined, 'other locations are unchanged');
+    nodes(render()).find(n => [n.props?.children].flat().some(c => typeof c === 'string' && c.trim() === 'Export CSV')).props.onClick();
+    assert.equal(csv[1][1].at(-1), .5 / scale);
+    count = { ...count, status: 'Complete' };
+    assert.equal(input().props.readOnly, true);
+  }
+}));
+
+test('fractional spirit bottle counts survive save, reload, completion and PDF export', () => withFixture(async f => {
+  f.as('admin');
+  const payload = f.workspace.emptyCellarPayload();
+  payload.data.sites = [{ id: 'pub', name: 'Pub' }, { id: 'privatePub', name: 'Other pub' }];
+  payload.data.suppliers = [{ id: 'supplier', name: 'Supplier', sites: ['pub'], categories: ['Spirits'] }];
+  payload.data.products = [{ id: 'gin', name: 'Gin', category: 'Spirits', supplierId: 'supplier', pack: '700ml', unit: 'each', cost: 20, par: 3, stock: { pub: 10, privatePub: 17 }, opening: {} }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  const locations = f.load('@/lib/cellar-count-locations');
+  let count = { id: 'count', date: '2026-11-18', siteId: 'pub', type: 'Full', status: 'In progress', takenBy: 'Admin', quantities: { gin: 0 }, expected: { gin: 10 }, locations: locations.freshCountLocations() };
+  count = locations.setCountLocationQuantity(count, 'area-0', 'gin', .1);
+  count = locations.setCountLocationQuantity(count, 'area-1', 'gin', .5);
+  let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.counts = [count];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.counts[0].quantities.gin, .6);
+  assert.equal(snapshot.data.products[0].stock.pub, 10, 'saving progress does not post stock');
+  snapshot.data.counts[0].status = 'Complete';
+  snapshot.data.products[0].stock.pub = snapshot.data.counts[0].quantities.gin;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].stock.pub, .6);
+  assert.equal(snapshot.data.products[0].stock.privatePub, 17);
+  const pdf = f.load('@/lib/cellar-count-pdf').createStockCountPdf({ count: snapshot.data.counts[0], products: snapshot.data.products, suppliers: snapshot.data.suppliers, siteName: 'Pub', blank: false }).output();
+  assert.match(pdf, /Cellar: 0.1/); assert.match(pdf, /Bar: 0.5/);
+}));
