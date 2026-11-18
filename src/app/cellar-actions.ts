@@ -1,5 +1,6 @@
 "use server";
 
+import { validCountExclusions, validProductIdList } from "@/lib/cellar-count-range";
 import { globalAdminCandidates, hasGlobalAdminAccess } from "@/lib/cellar-global-access";
 import { canManageCustomerOrganisations } from "@/lib/cellar-owner";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -130,16 +131,24 @@ async function assertWorkspaceChanges(
   if (admin) {
     nextData.sites = incoming.data.sites;
   } else if (!same(stored.data.sites.filter((site) => inScope(site.id)), incoming.data.sites)) {
-    if (!can(member.role, "edit", overrides)) fail("Your role can’t change pub setup.");
     const incomingById = new Map(incoming.data.sites.map((site) => [site.id, site]));
     const scopedSites = stored.data.sites.filter((site) => inScope(site.id));
     if (incoming.data.sites.length !== scopedSites.length || scopedSites.some((site) => !incomingById.has(site.id))) fail("Only the Group Admin can add or remove pubs.");
     nextData.sites = stored.data.sites.map((site) => {
       const updated = incomingById.get(site.id);
       if (!updated || !inScope(site.id)) return site;
-      if (!same({ ...site, draughtLines: undefined }, { ...updated, draughtLines: undefined })) fail("Only the Group Admin can change pub details.");
-      return { ...site, draughtLines: updated.draughtLines };
+      if (!same({ ...site, draughtLines: undefined, stockCountExcludedProductIds: undefined }, { ...updated, draughtLines: undefined, stockCountExcludedProductIds: undefined })) fail("Only the Group Admin can change pub details.");
+      if (!same(site.draughtLines, updated.draughtLines) && !can(member.role, "edit", overrides)) fail("Your role can’t change pub setup.");
+      if (!same(site.stockCountExcludedProductIds, updated.stockCountExcludedProductIds) && !can(member.role, "stock-take", overrides)) fail("Your role can’t change the stocktake product range.");
+      return { ...site, draughtLines: updated.draughtLines, stockCountExcludedProductIds: updated.stockCountExcludedProductIds ?? site.stockCountExcludedProductIds };
     });
+  }
+  for (const site of nextData.sites) {
+    if (!validProductIdList(site.stockCountExcludedProductIds)) fail("Choose unique product IDs for the stocktake range.");
+    const previous = stored.data.sites.find((item) => item.id === site.id);
+    // An older client must not erase the saved range by omitting the new field.
+    if (previous?.stockCountExcludedProductIds && site.stockCountExcludedProductIds === undefined) site.stockCountExcludedProductIds = previous.stockCountExcludedProductIds;
+    if ((site.stockCountExcludedProductIds ?? []).some((id) => !previous?.stockCountExcludedProductIds?.includes(id) && !stored.data.products.some((product) => product.id === id) && !incoming.data.products.some((product) => product.id === id))) fail("Choose an existing product for the stocktake range.");
   }
 
   if (admin) {
@@ -235,6 +244,14 @@ async function assertWorkspaceChanges(
     const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
     for (const count of nextCounts) {
       const previous = previousCounts.get(count.id);
+      if (!validCountExclusions(count, previous)) fail("Invalid removed stocktake products. Completed sheets cannot change their removed lines; reload older tabs.");
+      if (count.status === "Complete" && previous?.status !== "Complete") {
+        for (const id of count.excludedProductIds ?? []) {
+          const before = stored.data.products.find((product) => product.id === id);
+          const after = nextData.products.find((product) => product.id === id);
+          if (before?.stock[count.siteId] !== after?.stock[count.siteId]) fail("Removed stocktake lines must leave ledger balances unchanged.");
+        }
+      }
       if (!same(previous, count) && !validUnlistedItems(count, previous, admin, nextData.products)) fail("Unlisted products need valid location quantities and Group Admin supplier/price setup before completing the count.");
       for (const item of count.unlistedItems ?? []) {
         if (item.productId && !previous?.unlistedItems?.find((entry) => entry.id === item.id)?.productId) {
@@ -252,7 +269,9 @@ async function assertWorkspaceChanges(
       } else {
         if (!nextData.sites.some((site) => site.id === count.siteId)) fail("Choose a valid pub for this stocktake.");
         const eligible = new Set(productsForSiteCount(nextData.products, nextData.suppliers, count.siteId).map((product) => product.id));
-        if ([...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !eligible.has(id))) fail("New stocktakes can only include products from active suppliers assigned to this pub.");
+        const notSold = new Set(nextData.sites.find((site) => site.id === count.siteId)?.stockCountExcludedProductIds ?? []);
+        // A newly created sheet and its first removal can arrive in one autosave.
+        if ([...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !eligible.has(id) || (notSold.has(id) && !count.excludedProductIds?.includes(id)))) fail("New stocktakes can only include products from active suppliers assigned to this pub.");
       }
     }
     nextData.counts = mergeScoped(stored.data.counts, nextCounts, (count) => inScope(count.siteId));

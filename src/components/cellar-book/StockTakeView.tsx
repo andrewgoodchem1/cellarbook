@@ -1,5 +1,6 @@
 "use client";
 
+import { matchesCountSearch } from "@/lib/cellar-count-range";
 import { addCountLocation, freshCountLocations, setCountLocationQuantity } from "@/lib/cellar-count-locations";
 import UnlistedCountItems from "@/components/cellar-book/UnlistedCountItems";
 import { pendingCountItems } from "@/lib/cellar-unlisted-count";
@@ -41,7 +42,7 @@ function caseBottleQuantity(cases: number, bottles: number, caseSize: number, un
 }
 
 export default function StockTakeView() {
-  const { data, siteId, role, canDo, addCount, updateCount, completeCount, deleteCount, allowedSiteIds, memberName } = useCellarBook();
+  const { data, siteId, role, canDo, addCount, updateCount, completeCount, deleteCount, setStockCountProductSold, allowedSiteIds, memberName } = useCellarBook();
   const sites = data.sites;
   const siteName = (id: string) => sites.find((site) => site.id === id)?.name ?? "Unknown pub";
   const [activeId, setActiveId] = useState(data.counts[0]?.id ?? "");
@@ -52,6 +53,8 @@ export default function StockTakeView() {
   const [countType, setCountType] = useState<"Full" | "Spot" | "Order check">("Full");
   const [countSite, setCountSite] = useState(siteId === "group" ? allowedSiteIds[0] ?? "" : siteId);
   const [countCategory, setCountCategory] = useState<StockCategory>("Draught");
+  const [search, setSearch] = useState("");
+  const [removeProductId, setRemoveProductId] = useState("");
   const canTake = canDo("stock-take");
   const visibleCounts = data.counts.filter((count) => allowedSiteIds.includes(count.siteId));
   const selectedCount = visibleCounts.find((count) => count.id === activeId) ?? visibleCounts[0];
@@ -67,7 +70,12 @@ export default function StockTakeView() {
     setAreaChoice({ countId: next.id, id });
     setNewAreaName("");
   };
-  const countProducts = selectedCount ? data.products.filter((product) => !product.recipeId && selectedCount.quantities[product.id] !== undefined) : [];
+  const countProducts = selectedCount ? data.products.filter((product) => !product.recipeId && selectedCount.quantities[product.id] !== undefined && !selectedCount.excludedProductIds?.includes(product.id)) : [];
+  const visibleProducts = countProducts.filter((product) => matchesCountSearch(product, search, data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name));
+  const selectedSite = sites.find((site) => site.id === selectedCount?.siteId);
+  const removedIds = new Set([...(selectedSite?.stockCountExcludedProductIds ?? []), ...(selectedCount?.excludedProductIds ?? [])]);
+  const removedProducts = data.products.filter((product) => removedIds.has(product.id) && matchesCountSearch(product, search, data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name));
+  const removeProduct = data.products.find((product) => product.id === removeProductId);
   const orderLines = selectedCount ? countProducts.flatMap((product) => {
     const onHand = selectedCount.quantities[product.id] ?? 0;
     const par = parForSite(product, selectedCount.siteId);
@@ -84,7 +92,7 @@ export default function StockTakeView() {
 
   const startCount = () => {
     if (!allowedSiteIds.includes(countSite)) { toast.error("Choose a pub assigned to you."); return; }
-    const chosen = productsForSiteCount(data.products, data.suppliers, countSite, countType === "Spot" ? countCategory : undefined);
+    const chosen = productsForSiteCount(data.products, data.suppliers, countSite, countType === "Spot" ? countCategory : undefined, sites.find((site) => site.id === countSite)?.stockCountExcludedProductIds);
     const { quantities, expected } = freshCountValues(chosen, countSite);
     const next: StockCount = {
       id: `count-${Date.now()}`,
@@ -181,7 +189,13 @@ export default function StockTakeView() {
           <p className="text-xs font-semibold">{activeArea ? `Showing ${activeArea.name} counts. Pub totals include every location.` : selectedCount.locations ? "Showing combined pub totals (read only). Select a location to enter counts." : "Showing the original combined pub count."}</p>
         </section>
         <UnlistedCountItems key={selectedCount.id} count={selectedCount} onChange={updateCount} />
-        <StockCountComparison key={selectedCount.id} current={selectedCount} counts={visibleCounts} products={data.products} />
+        <section className="space-y-3 rounded-md border border-border bg-card p-4 sm:px-5" aria-label="Find stocktake products">
+          <div className="space-y-1.5"><Label htmlFor="stocktake-search">Search stocktake products</Label><Input id="stocktake-search" type="search" placeholder="Search name, flavour, size, category or supplier…" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+          <p className="text-xs text-muted-foreground">Showing {visibleProducts.length} of {countProducts.length} included products. Search only filters the display; totals, completion and sheet exports still use every included product.</p>
+          {search && <Button size="sm" variant="outline" onClick={() => setSearch("")}>Clear search</Button>}
+          {selectedCount.status === "In progress" && removedIds.size > 0 && <details><summary className="cursor-pointer text-xs font-semibold">Not sold at this pub ({removedIds.size}) · restore products</summary><p className="mt-2 text-xs text-muted-foreground">Restore a product for future stocktakes. If it was removed from this sheet, its original counts return too. Other existing sheets are unchanged.</p><div className="mt-2 divide-y divide-border">{removedProducts.map((product) => <div key={product.id} className="flex items-center justify-between gap-3 py-2"><span className="text-xs">{productLabel(product)} · {product.pack}</span><Button size="sm" variant="outline" aria-label={`Restore ${productLabel(product)} · ${product.pack} at this pub`} onClick={() => { if (setStockCountProductSold(selectedCount.id, product.id, true)) toast.success("Product restored for this pub"); }}>Restore</Button></div>)}{removedProducts.length === 0 && <p className="py-2 text-xs text-muted-foreground">No removed products match your search.</p>}</div></details>}
+        </section>
+        <StockCountComparison key={selectedCount.id} current={selectedCount} counts={visibleCounts} products={data.products} suppliers={data.suppliers} search={search} />
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Counted lines</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(countProducts.length)}<span className="ml-1 text-sm text-muted-foreground">/ {formatQuantity(data.products.filter((product) => !product.recipeId).length)}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Variance</p><p className={`mt-2 font-heading text-3xl tabular-nums ${result.varianceUnits < 0 ? "text-warning" : result.varianceUnits > 0 ? "text-success" : ""}`}>{result.varianceUnits > 0 ? "+" : ""}{formatQuantity(result.varianceUnits)} <span className="text-sm">units</span></p><p className="mt-1 text-[10px] text-muted-foreground">Net difference from expected</p></article>
@@ -192,8 +206,9 @@ export default function StockTakeView() {
 
         <section className="overflow-hidden rounded-md border border-border bg-card">
           <div className="flex flex-col gap-2 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">{selectedCount.status === "Complete" ? "Variance report" : "Live count sheet"}</p><h3 className="mt-1 font-heading text-[22px]">{siteName(selectedCount.siteId)} · {selectedCount.type} count</h3></div><p className="text-xs text-muted-foreground">{dateLabel(selectedCount.date)} <span className="mx-1">·</span> by {selectedCount.takenBy}</p></div>
+          {visibleProducts.length === 0 && <p className="p-5 text-sm text-muted-foreground">{search.trim() ? "No products match your search. Clear the search to see the full sheet." : "No included products on this sheet. Restore a removed product or start a new stocktake after updating this pub’s range."}</p>}
           <div className="divide-y divide-border">
-            {countSupplierSections(countProducts, data.suppliers).map((supplier) => <section key={supplier.id} aria-label={`${supplier.label} stock count`}><h4 className="border-b border-border bg-accent/35 px-4 py-3 text-sm font-semibold sm:px-5">{supplier.label}</h4>{supplier.categories.map(({ label, products }) => <div key={label}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{label}</div>{productSizeGroups(products).map((group) => <StockCountSizeGroup key={`${selectedCount.id}:${group.id}`} products={group.products} quantities={selectedCount.quantities}>{(product) => {
+            {countSupplierSections(visibleProducts, data.suppliers).map((supplier) => <section key={supplier.id} aria-label={`${supplier.label} stock count`}><h4 className="border-b border-border bg-accent/35 px-4 py-3 text-sm font-semibold sm:px-5">{supplier.label}</h4>{supplier.categories.map(({ label, products }) => <div key={label}><div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.13em] text-primary">{label}</div>{productSizeGroups(products).map((group) => <StockCountSizeGroup key={`${selectedCount.id}:${group.id}`} products={group.products} quantities={selectedCount.quantities}>{(product) => {
               const draughtCapacity = draughtPackGallons(product);
               const expected = selectedCount.expected[product.id] ?? 0;
               const totalCounted = selectedCount.quantities[product.id] ?? 0;
@@ -216,6 +231,7 @@ export default function StockTakeView() {
                 <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}`}>{variance > 0 ? "+" : ""}{formatQuantity(variance)} <span className="font-normal">{productUnitLabel(product)}</span></span>
                 <span className={`hidden text-right text-xs tabular-nums sm:block ${impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}`}>{money(impact)}</span>
                 <span className={`hidden text-right text-xs font-semibold tabular-nums sm:block ${suggestedOrder > 0 ? "text-warning" : "text-muted-foreground"}`}><span className="mb-1 block text-[9px] font-normal text-muted-foreground">To order</span>{suggestedOrder > 0 ? `${suggestedOrder} ${productUnitLabel(product)}` : "—"}</span>
+                {selectedCount.status === "In progress" && <div className="col-span-full flex justify-end"><Button variant="ghost" size="sm" className="h-auto whitespace-normal py-1 text-xs text-muted-foreground" aria-label={`Not sold at this pub: ${productLabel(product)} · ${product.pack}`} onClick={() => setRemoveProductId(product.id)}>Not sold at this pub · remove</Button></div>}
                 {selectedCount.locations && <p className="col-span-full text-right text-[10px] font-semibold">Pub total: {formatQuantity(totalCounted)} {productUnitLabel(product)}{activeArea ? ` · ${activeArea.name}: ${formatQuantity(counted)}` : ""}</p>}
                 <div className="col-span-full -mt-1 flex flex-wrap justify-end gap-x-4 gap-y-1 text-[10px] sm:hidden"><span className={variance < 0 ? "text-warning" : variance > 0 ? "text-success" : "text-muted-foreground"}>Variance {variance > 0 ? "+" : ""}{formatQuantity(variance)} {productUnitLabel(product)}</span><span className={impact < 0 ? "text-warning" : impact > 0 ? "text-success" : "text-muted-foreground"}>Value {money(impact)}</span><span className={suggestedOrder > 0 ? "font-semibold text-warning" : "text-muted-foreground"}>To order {formatQuantity(suggestedOrder)} {productUnitLabel(product)}</span></div>
               </div>;
@@ -226,6 +242,7 @@ export default function StockTakeView() {
         {selectedCount.status === "In progress" && <p className="flex items-center gap-2 text-[11px] text-muted-foreground"><AlertTriangle size={13} className="text-warning" /> Completing this count updates the closing balance for each counted product at {siteName(selectedCount.siteId)}. Blank entries are zero—check every location, item and size before completing.</p>}
       </>}
 
+      <AlertDialog open={Boolean(removeProductId)} onOpenChange={(open) => { if (!open) setRemoveProductId(""); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remove this product from this pub’s stocktakes?</AlertDialogTitle><AlertDialogDescription>{removeProduct ? `${productLabel(removeProduct)} · ${removeProduct.pack}. ` : ""}This removes this size from the current sheet and future stocktakes at {selectedCount ? siteName(selectedCount.siteId) : "this pub"}. It will not be counted as zero, change its ledger balance, delete the shared product, or alter other pubs or existing sheets. Any entered counts are kept for undo. Use “Not sold at this pub” to restore it.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep product</AlertDialogCancel><AlertDialogAction onClick={() => { if (selectedCount && setStockCountProductSold(selectedCount.id, removeProductId, false)) { setRemoveProductId(""); toast.success("Removed from this pub’s stocktakes", { description: "Ledger balances and other pubs are unchanged." }); } }}>Remove from this pub</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this stocktake?</AlertDialogTitle><AlertDialogDescription>{selectedCount ? `${siteName(selectedCount.siteId)} · ${dateLabel(selectedCount.date)} · ${selectedCount.status}. ` : ""}This permanently removes the count sheet and its report. Stock balances will not be reversed or changed, even for completed stocktakes.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Keep stocktake</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => { if (selectedCount && deleteCount(selectedCount.id)) { setActiveId(""); setDeleteOpen(false); toast.success("Stocktake removed", { description: "Stock balances are unchanged." }); } else toast.error("Only Group Admins can delete stocktakes for their assigned pubs."); }}>Delete stocktake</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent className="max-w-md"><DialogHeader><DialogTitle className="font-heading text-2xl">Start a stock take</DialogTitle><DialogDescription>Choose a pub and count type. Only products from active suppliers assigned to that pub are included. An order check shows how many of those products are needed to reach par.</DialogDescription></DialogHeader><div className="space-y-4"><div className="space-y-1.5"><Label htmlFor="count-site">Pub site</Label><Select value={countSite} onValueChange={(value) => value && setCountSite(value)}><SelectTrigger id="count-site" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{sites.filter((site) => allowedSiteIds.includes(site.id)).map((site) => <SelectItem key={site.id} value={site.id}>{site.name} · {site.town}</SelectItem>)}</SelectContent></Select></div><div className="space-y-1.5"><Label htmlFor="count-type">Count type</Label><Select value={countType} onValueChange={(value) => value && setCountType(value as "Full" | "Spot" | "Order check")}><SelectTrigger id="count-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Full">Full stock count</SelectItem><SelectItem value="Spot">Spot count</SelectItem><SelectItem value="Order check">Quick order check</SelectItem></SelectContent></Select></div>{countType === "Spot" && <div className="space-y-1.5"><Label htmlFor="count-category">Category</Label><Select value={countCategory} onValueChange={(value) => value && setCountCategory(value as StockCategory)}><SelectTrigger id="count-category" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{categories.map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent></Select></div>}</div><DialogFooter><Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button><Button onClick={startCount} className="gap-2"><Plus size={15} /> Start count</Button></DialogFooter></DialogContent></Dialog>
     </div>

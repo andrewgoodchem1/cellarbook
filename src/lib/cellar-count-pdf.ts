@@ -44,12 +44,13 @@ export function createStockCountPdf({ count, products, suppliers = [], siteName,
     y = 128;
   };
   header();
-  const selectedProducts = products.filter((product) => Object.hasOwn(count.quantities, product.id));
+  const includedIds = Object.keys(count.quantities).filter((id) => !count.excludedProductIds?.includes(id));
+  const selectedProducts = products.filter((product) => includedIds.includes(product.id));
   const sections = countSupplierSections(selectedProducts, suppliers).flatMap((supplier) => supplier.categories.map((category) => ({
     label: `${supplier.label} / ${category.label}`,
     ids: category.products.map((product) => product.id),
   })));
-  const missingIds = Object.keys(count.quantities).filter((id) => !productById.has(id));
+  const missingIds = includedIds.filter((id) => !productById.has(id));
   if (missingIds.length) sections.push({ label: "Unavailable products / Review required", ids: missingIds });
   const sectionHeading = (label: string, continued = false) => {
     pdf.setFont("helvetica", "bold");
@@ -107,7 +108,7 @@ export function createStockCountPdf({ count, products, suppliers = [], siteName,
       }
     }
   }
-  if (!Object.keys(count.quantities).length) pdf.text("No products on this sheet.", margin, y + 12);
+  if (!includedIds.length) pdf.text("No products on this sheet.", margin, y + 12);
   const pages = pdf.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     pdf.setPage(page);

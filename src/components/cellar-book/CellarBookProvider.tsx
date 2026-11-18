@@ -1,5 +1,6 @@
 "use client";
 
+import { setCountProductSold, setSiteProductSold } from "@/lib/cellar-count-range";
 import { transferCaseSize, individualTransferQuantity } from "@/lib/cellar-transfer-units";
 import { cocktailsPerMeasure, premixMlPerCocktail } from "@/lib/cellar-cocktail-portions";
 import { pendingCountItems, resolveUnlistedItem } from "@/lib/cellar-unlisted-count";
@@ -106,6 +107,7 @@ interface CellarBookContextValue {
   addCount: (count: StockCount) => void;
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
+  setStockCountProductSold: (countId: string, productId: string, sold: boolean) => boolean;
   deleteCount: (id: string) => boolean;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
   addSupplier: (supplier: Supplier) => boolean;
@@ -362,12 +364,23 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     setData((current) => ({ ...current, counts: current.counts.filter((item) => item.id !== id) }));
     return true;
   };
+  const setStockCountProductSold = (countId: string, productId: string, sold: boolean) => {
+    const count = data.counts.find((item) => item.id === countId);
+    const site = data.sites.find((item) => item.id === count?.siteId);
+    if (!count || count.status !== "In progress" || !site || !allowedSiteIds.includes(site.id) || !can(role, "stock-take", rolePermissionOverrides)
+      || !data.products.some((product) => product.id === productId) || (!sold && !Object.hasOwn(count.quantities, productId))) return false;
+    setData((current) => ({ ...current,
+      sites: current.sites.map((item) => item.id === site.id ? setSiteProductSold(item, productId, sold) : item),
+      counts: current.counts.map((item) => item.id === countId ? setCountProductSold(item, productId, sold) : item),
+    }));
+    return true;
+  };
   const completeCount = (count: StockCount) => {
     if (pendingCountItems(count).length) { toast.error("Set up all unlisted products before completing this count."); return; }
     setData((current) => ({
       ...current,
       counts: current.counts.map((item) => item.id === count.id ? { ...count, status: "Complete" } : item),
-      products: current.products.map((product) => count.quantities[product.id] === undefined ? product : { ...product, stock: { ...product.stock, [count.siteId]: count.quantities[product.id] } }),
+      products: current.products.map((product) => count.quantities[product.id] === undefined || count.excludedProductIds?.includes(product.id) ? product : { ...product, stock: { ...product.stock, [count.siteId]: count.quantities[product.id] } }),
     }));
   };
   const addStockTransfer = (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => {
@@ -736,6 +749,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     addCount,
     updateCount,
     completeCount,
+    setStockCountProductSold,
     deleteCount,
     addStockTransfer,
     addSupplier,

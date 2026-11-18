@@ -28,6 +28,8 @@ export interface Site {
   manager: string;
   suppliers: number;
   draughtLines?: SiteDraughtLine[];
+  /** Products not sold here; only affects new stocktake ranges. */
+  stockCountExcludedProductIds?: string[];
 }
 
 export interface Supplier {
@@ -249,6 +251,8 @@ export interface StockCount {
   /** Optional for legacy sheets. quantities remains the pub-wide sum. */
   locations?: StockCountLocation[];
   unlistedItems?: UnlistedCountItem[];
+  /** Removed lines retain their figures for undo, but do not reconcile stock. */
+  excludedProductIds?: string[];
   quantities: Record<string, number>;
   expected: Record<string, number>;
 }

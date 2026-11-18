@@ -342,7 +342,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
   };
 
   const quantity = (value: number) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(value);
-  const stockTakeRows = counts.flatMap((count) => Object.entries(count.quantities).map(([productId, counted]) => {
+  const stockTakeRows = counts.flatMap((count) => Object.entries(count.quantities).filter(([id]) => !count.excludedProductIds?.includes(id)).map(([productId, counted]) => {
     const expected = count.expected[productId] ?? 0;
     const variance = counted - expected;
     return [

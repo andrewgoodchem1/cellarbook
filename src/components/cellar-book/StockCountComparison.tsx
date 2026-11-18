@@ -1,18 +1,19 @@
 "use client";
 
+import { matchesCountSearch } from "@/lib/cellar-count-range";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { productLabel, productUnitLabel, type Product, type StockCount } from "@/lib/cellar-data";
+import { productLabel, productUnitLabel, type Product, type StockCount, type Supplier } from "@/lib/cellar-data";
 import { compareStockCounts, previousCompletedCounts } from "@/lib/cellar-count-comparison";
 import { dateLabel, downloadCsv, formatQuantity } from "@/lib/cellar-utils";
 
-export default function StockCountComparison({ current, counts, products }: { current: StockCount; counts: StockCount[]; products: Product[] }) {
+export default function StockCountComparison({ current, counts, products, suppliers = [], search = "" }: { suppliers?: Supplier[]; search?: string; current: StockCount; counts: StockCount[]; products: Product[] }) {
   const [previousId, setPreviousId] = useState("");
   const candidates = previousCompletedCounts(counts, current);
   const previous = candidates.find((count) => count.id === previousId) ?? candidates[0];
   const productById = new Map(products.map((product) => [product.id, product]));
-  const rows = previous ? compareStockCounts(current, previous).sort((a, b) => {
+  const rows = previous ? compareStockCounts(current, previous).filter((row) => { const product = productById.get(row.productId); return product ? matchesCountSearch(product, search, suppliers.find((supplier) => supplier.id === product.supplierId)?.name) : !search.trim(); }).sort((a, b) => {
     const left = productById.get(a.productId);
     const right = productById.get(b.productId);
     return (left ? productLabel(left) : a.productId).localeCompare(right ? productLabel(right) : b.productId, "en-GB") || (left?.pack ?? "").localeCompare(right?.pack ?? "", "en-GB", { numeric: true });
