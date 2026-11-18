@@ -7,7 +7,7 @@ import StockCountOrders from "@/components/cellar-book/StockCountOrders";
 import StockCountHistory from "@/components/cellar-book/StockCountHistory";
 import { areaChecked, countAreas, countOrders, markCountChecked, productChecked, recordCountQuantity, uncheckedCountCells } from "@/lib/cellar-count-progress";
 import { includedCountEntries, matchesCountSearch } from "@/lib/cellar-count-range";
-import { addCountLocation, freshCountLocations } from "@/lib/cellar-count-locations";
+import { countLocationApplies, addCountLocation, freshCountLocations } from "@/lib/cellar-count-locations";
 import UnlistedCountItems from "@/components/cellar-book/UnlistedCountItems";
 import { pendingCountItems } from "@/lib/cellar-unlisted-count";
 import StockCountComparison from "@/components/cellar-book/StockCountComparison";
@@ -80,14 +80,15 @@ export default function StockTakeView() {
     setNewAreaName("");
   };
   const countProducts = selectedCount ? data.products.filter((product) => !product.recipeId && selectedCount.quantities[product.id] !== undefined && !selectedCount.excludedProductIds?.includes(product.id)) : [];
-  const visibleProducts = countProducts.filter((product) => matchesCountSearch(product, search, data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name) && (categoryFilter === "all" || productCategoryLabel(product) === categoryFilter));
+  const areaProducts = countProducts.filter((product) => !activeArea || countLocationApplies(selectedCount, product.id, activeArea.id));
+  const visibleProducts = areaProducts.filter((product) => matchesCountSearch(product, search, data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name) && (categoryFilter === "all" || productCategoryLabel(product) === categoryFilter));
   const selectedSite = sites.find((site) => site.id === selectedCount?.siteId);
   const removedIds = new Set([...(selectedSite?.stockCountExcludedProductIds ?? []), ...(selectedCount?.excludedProductIds ?? [])]);
   const removedProducts = data.products.filter((product) => removedIds.has(product.id) && matchesCountSearch(product, search, data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name));
   const removeProduct = data.products.find((product) => product.id === removeProductId);
   const orderLines = selectedCount ? countOrders(selectedCount, countProducts, data.suppliers) : [];
   const unchecked = selectedCount ? uncheckedCountCells(selectedCount) : [];
-  const totalCells = selectedCount ? includedCountEntries(selectedCount).length * countAreas(selectedCount).length : 0;
+  const totalCells = selectedCount ? countAreas(selectedCount).reduce((sum, area) => sum + includedCountEntries(selectedCount).filter(([id]) => countLocationApplies(selectedCount, id, area.id)).length, 0) : 0;
   const locateProduct = (productId: string, areaId?: string) => {
     if (!selectedCount) return;
     setSearch(""); setCategoryFilter("all"); setFocusId(""); requestAnimationFrame(() => setFocusId(productId)); setReviewOpen(false);
@@ -119,6 +120,8 @@ export default function StockTakeView() {
     if (!allowedSiteIds.includes(countSite)) { toast.error("Choose a pub assigned to you."); return; }
     const chosen = productsForSiteCount(data.products, data.suppliers, countSite, countType === "Spot" ? countCategory : undefined, sites.find((site) => site.id === countSite)?.stockCountExcludedProductIds);
     const { quantities, expected } = freshCountValues(chosen, countSite);
+    const locations = freshCountLocations(data.counts.find((count) => count.siteId === countSite && count.locations?.length));
+    if (!locations.some((area) => area.name.trim().toLowerCase() === "cellar")) locations.unshift({ id: "draught-cellar", name: "Cellar", quantities: {} });
     const next: StockCount = {
       id: `count-${Date.now()}`,
       date: new Date().toISOString().slice(0, 10),
@@ -129,7 +132,9 @@ export default function StockTakeView() {
       progress: {},
       quantities,
       expected,
-      locations: freshCountLocations(data.counts.find((count) => count.siteId === countSite && count.locations?.length)),
+      locations,
+      cellarAreaId: locations.find((area) => area.name.trim().toLowerCase() === "cellar")!.id,
+      cellarOnlyProductIds: chosen.filter((product) => product.category === "Draught").map((product) => product.id),
     };
     addCount(next);
     setActiveId(next.id);
@@ -171,7 +176,7 @@ export default function StockTakeView() {
       const capacity = draughtPackGallons(product);
       const checked = productChecked(selectedCount, product.id);
       const breakdown = capacity && checked ? draughtCountBreakdown(counted, capacity) : null;
-      return [data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name ?? "Unknown supplier", productLabel(product), product.pack, productCategoryLabel(product), expected, checked ? counted : "Not checked", checked ? counted - expected : "Not checked", checked ? ((counted - expected) * product.cost).toFixed(2) : "Not checked", productUnitLabel(product), breakdown?.full ?? "", breakdown?.gallons ?? "", ...(selectedCount.locations ?? []).map((area) => areaChecked(selectedCount, product.id, area.id) ? area.quantities[product.id] ?? 0 : "Not checked")];
+      return [data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name ?? "Unknown supplier", productLabel(product), product.pack, productCategoryLabel(product), expected, checked ? counted : "Not checked", checked ? counted - expected : "Not checked", checked ? ((counted - expected) * product.cost).toFixed(2) : "Not checked", productUnitLabel(product), breakdown?.full ?? "", breakdown?.gallons ?? "", ...(selectedCount.locations ?? []).map((area) => !countLocationApplies(selectedCount, product.id, area.id) ? "Not applicable" : areaChecked(selectedCount, product.id, area.id) ? area.quantities[product.id] ?? 0 : "Not checked")];
     })]);
   };
 
@@ -203,11 +208,12 @@ export default function StockTakeView() {
 
       {!selectedCount ? <div className="grid min-h-72 place-items-center rounded-md border border-dashed border-border bg-card p-8 text-center"><div><span className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-primary"><ClipboardCheck size={20} /></span><h2 className="mt-3 font-heading text-2xl">No counts yet</h2><p className="mt-1 text-sm text-muted-foreground">Start a full count or check a single product category.</p><Button className="mt-4 gap-2" onClick={() => setCreateOpen(true)}><Plus size={15} /> Start the first count</Button></div></div> : <>
         <section aria-label="Stock locations" className="space-y-3 rounded-md border border-border bg-card p-4">
-          <div className="space-y-1"><h2 className="text-sm font-semibold">Stock locations</h2><p className="text-xs text-muted-foreground">Count each area separately. Cellar + Bar + other locations = pub stock. Count each item only once; moving it between areas is not new stock. Totals, variance and orders use all locations. Completing the sheet updates the pub ledger.</p></div>
+          <div className="space-y-1"><h2 className="text-sm font-semibold">Stock locations</h2><p className="text-xs text-muted-foreground">New sheets count draught in Cellar only; spirits, wine and soft drinks appear in both Cellar and Bar. Supplier headings follow the products shown in each area. Cellar + Bar + other locations = pub stock. Count each item only once; moving it between areas is not new stock. Totals, variance and orders use all locations. Completing the sheet updates the pub ledger.</p></div>
           <div className="flex flex-wrap items-end gap-3">
-            <div className="w-full space-y-1 sm:w-64"><Label htmlFor="count-area">Counting location</Label><Select value={activeAreaId} onValueChange={(id) => id && setAreaChoice({ countId: selectedCount.id, id })}><SelectTrigger id="count-area" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{(selectedCount.locations ?? []).map((area) => <SelectItem key={area.id} value={area.id}>{area.name}</SelectItem>)}<SelectItem value="total">All locations · pub total</SelectItem></SelectContent></Select></div>
+            <div className="w-full space-y-1 sm:w-64"><Label htmlFor="count-area">Counting location</Label><Select value={activeAreaId} onValueChange={(id) => { if (id) { setAreaChoice({ countId: selectedCount.id, id }); setCategoryFilter("all"); } }}><SelectTrigger id="count-area" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{(selectedCount.locations ?? []).map((area) => <SelectItem key={area.id} value={area.id}>{area.name}</SelectItem>)}<SelectItem value="total">All locations · pub total</SelectItem></SelectContent></Select></div>
             {selectedCount.status === "In progress" && <div className="flex w-full items-end gap-2 sm:w-auto"><div className="min-w-0 space-y-1"><Label htmlFor="new-count-area">Another location</Label><Input id="new-count-area" maxLength={60} placeholder="e.g. Upstairs bar" value={newAreaName} onChange={(event) => setNewAreaName(event.target.value)} /></div><Button variant="outline" onClick={addArea} disabled={!newAreaName.trim()}>Add location</Button></div>}
           </div>
+          {selectedCount.cellarOnlyProductIds === undefined && <p className="text-xs text-warning">Older sheet: its saved location layout and quantities are unchanged. Start a new stocktake to use Cellar-only draught counting.</p>}
           {!selectedCount.locations && <p className="text-xs text-muted-foreground">This older sheet has one combined count. Adding a location keeps that total once under “Previously counted”; only enter additional stock in the new area.</p>}
           <p className="text-xs font-semibold">{activeArea ? `Showing ${activeArea.name} counts. Pub totals include every location.` : selectedCount.locations ? "Showing combined pub totals (read only). Select a location to enter counts." : "Showing the original combined pub count."}</p>
         </section>
@@ -225,7 +231,7 @@ export default function StockTakeView() {
           {search && <Button size="sm" variant="outline" onClick={() => setSearch("")}>Clear search</Button>}
           {selectedCount.status === "In progress" && removedIds.size > 0 && <details><summary className="cursor-pointer text-xs font-semibold">Not sold at this pub ({removedIds.size}) · restore products</summary><p className="mt-2 text-xs text-muted-foreground">Restore a product for future stocktakes. If it was removed from this sheet, its original counts return too. Other existing sheets are unchanged.</p><div className="mt-2 divide-y divide-border">{removedProducts.map((product) => <div key={product.id} className="flex items-center justify-between gap-3 py-2"><span className="text-xs">{productLabel(product)} · {product.pack}</span><Button size="sm" variant="outline" aria-label={`Restore ${productLabel(product)} · ${product.pack} at this pub`} onClick={() => { if (setStockCountProductSold(selectedCount.id, product.id, true)) toast.success("Product restored for this pub"); }}>Restore</Button></div>)}{removedProducts.length === 0 && <p className="py-2 text-xs text-muted-foreground">No removed products match your search.</p>}</div></details>}
         </section>
-        <div className="cellar-count-toolbar sticky top-[76px] z-20 flex flex-wrap items-end gap-2 rounded-md border border-border bg-card p-3 shadow-sm" aria-label="Quick counting controls"><div className="min-w-40 flex-1 space-y-1"><Label htmlFor="count-category-filter">Jump to category</Label><Select value={categoryFilter} onValueChange={(value) => { if (value) { setCategoryFilter(value); document.getElementById("live-count-sheet")?.scrollIntoView({ behavior: "smooth", block: "start" }); } }}><SelectTrigger id="count-category-filter" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{[...new Set(countProducts.map(productCategoryLabel))].map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent></Select></div><Button variant="outline" disabled={countReadOnly} onClick={nextUnchecked}>Next unchecked item</Button>{selectedCount.status === "In progress" && <Button onClick={finishCount}>Review &amp; complete</Button>}</div>
+        <div className="cellar-count-toolbar sticky top-[76px] z-20 flex flex-wrap items-end gap-2 rounded-md border border-border bg-card p-3 shadow-sm" aria-label="Quick counting controls"><div className="min-w-40 flex-1 space-y-1"><Label htmlFor="count-category-filter">Jump to category</Label><Select value={categoryFilter} onValueChange={(value) => { if (value) { setCategoryFilter(value); document.getElementById("live-count-sheet")?.scrollIntoView({ behavior: "smooth", block: "start" }); } }}><SelectTrigger id="count-category-filter" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{[...new Set(areaProducts.map(productCategoryLabel))].map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent></Select></div><Button variant="outline" disabled={countReadOnly} onClick={nextUnchecked}>Next unchecked item</Button>{selectedCount.status === "In progress" && <Button onClick={finishCount}>Review &amp; complete</Button>}</div>
         <StockCountComparison key={selectedCount.id} current={selectedCount} counts={visibleCounts} products={data.products} suppliers={data.suppliers} search={search} />
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Fully checked products</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(countProducts.filter((product) => productChecked(selectedCount, product.id)).length)}<span className="ml-1 text-sm text-muted-foreground">/ {formatQuantity(countProducts.length)}</span></p><p className="mt-1 text-[10px] text-muted-foreground">{selectedCount.type} count · {siteName(selectedCount.siteId)}</p></article>

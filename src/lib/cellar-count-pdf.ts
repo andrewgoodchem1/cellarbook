@@ -1,3 +1,4 @@
+import { countLocationApplies } from "@/lib/cellar-count-locations";
 import { areaChecked, productChecked } from "@/lib/cellar-count-progress";
 import { draughtPackGallons, draughtCountBreakdown } from "@/lib/cellar-draught-count";
 import { countSupplierSections } from "@/lib/cellar-count-sections";
@@ -70,7 +71,7 @@ export function createStockCountPdf({ count, products, suppliers = [], siteName,
     for (const productId of section.ids) {
       const quantity = count.quantities[productId];
       const product = productById.get(productId);
-      const locationsText = (count.locations ?? []).map((area) => `${area.name}: ${blank ? "________" : areaChecked(count, productId, area.id) ? formatQuantity(area.quantities[productId] ?? 0) : "Not checked"}`).join("\n");
+      const locationsText = (count.locations ?? []).map((area) => `${area.name}: ${!countLocationApplies(count, productId, area.id) ? "Not applicable (Cellar only)" : blank ? "________" : areaChecked(count, productId, area.id) ? formatQuantity(area.quantities[productId] ?? 0) : "Not checked"}`).join("\n");
       const name = product ? `${productLabel(product)}\n${productCategoryLabel(product)}${locationsText ? `\n${locationsText}` : ""}` : `Unavailable product (${productId})`;
       const capacity = product ? draughtPackGallons(product) : null;
       const checked = productChecked(count, productId);

@@ -26,7 +26,7 @@ import { sendEmailOrThrow } from "@/lib/email";
 import { canManageProducts, canUseProductSupplier, productDetails } from "@/lib/cellar-product-access";
 import { validIndividualTransfer } from "@/lib/cellar-transfer-units";
 import { validUnlistedItems } from "@/lib/cellar-unlisted-count";
-import { validCountLocations } from "@/lib/cellar-count-locations";
+import { validCountLocationRules, validCountLocations } from "@/lib/cellar-count-locations";
 import { productsForSiteCount } from "@/lib/cellar-count-products";
 import { productsForPubDraught, validPubDraughtSetup } from "@/lib/cellar-draught-setup";
 import { siteUrl } from "@/lib/site";
@@ -267,6 +267,7 @@ async function assertWorkspaceChanges(
     const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
     for (const count of nextCounts) {
       const previous = previousCounts.get(count.id);
+      if (!validCountLocationRules(count, previous, nextData.products)) fail("Invalid cellar-only draught setup. Location rules cannot change on an existing sheet.");
       if (!validCountProgress(count, previous)) fail("Invalid counting progress. Reload older stocktake tabs before saving.");
       if (!validCountExclusions(count, previous)) fail("Invalid removed stocktake products. Completed sheets cannot change their removed lines; reload older tabs.");
       if (previous?.status === "Complete" && !sameCountContent(previous, count)) fail("Completed stocktakes are read only. Start a new count for corrections.");

@@ -1,5 +1,5 @@
 import { includedCountEntries } from "@/lib/cellar-count-range";
-import { setCountLocationQuantity } from "@/lib/cellar-count-locations";
+import { countLocationApplies, setCountLocationQuantity } from "@/lib/cellar-count-locations";
 import { parForSite, suggestedOrderQuantity, type Product, type StockCount, type Supplier } from "@/lib/cellar-data";
 
 export function countAreas(count: StockCount) {
@@ -13,15 +13,15 @@ export function areaChecked(count: StockCount, productId: string, areaId: string
 }
 
 export function productChecked(count: StockCount, productId: string): boolean {
-  return countAreas(count).every((area) => areaChecked(count, productId, area.id));
+  return countAreas(count).filter((area) => countLocationApplies(count, productId, area.id)).every((area) => areaChecked(count, productId, area.id));
 }
 
 export function uncheckedCountCells(count: StockCount) {
-  return countAreas(count).flatMap((area) => includedCountEntries(count).filter(([id]) => !areaChecked(count, id, area.id)).map(([productId]) => ({ productId, areaId: area.id, areaName: area.name })));
+  return countAreas(count).flatMap((area) => includedCountEntries(count).filter(([id]) => countLocationApplies(count, id, area.id) && !areaChecked(count, id, area.id)).map(([productId]) => ({ productId, areaId: area.id, areaName: area.name })));
 }
 
 export function markCountChecked(count: StockCount, areaId: string, productId: string, checked: boolean): StockCount {
-  if (count.status !== "In progress" || count.excludedProductIds?.includes(productId) || !Object.hasOwn(count.quantities, productId) || !countAreas(count).some((area) => area.id === areaId)) return count;
+  if (!countLocationApplies(count, productId, areaId) || count.status !== "In progress" || count.excludedProductIds?.includes(productId) || !Object.hasOwn(count.quantities, productId) || !countAreas(count).some((area) => area.id === areaId)) return count;
   const ids = new Set(count.progress?.[areaId] ?? []);
   if (checked) ids.add(productId); else ids.delete(productId);
   return { ...count, progress: { ...count.progress, [areaId]: [...ids] }, completionReview: undefined };
@@ -37,7 +37,7 @@ export function validCountProgress(count: StockCount, previous?: StockCount): bo
   if (!count.progress || typeof count.progress !== "object" || Array.isArray(count.progress)) return false;
   const areas = new Set(countAreas(count).map((area) => area.id));
   return Object.entries(count.progress).every(([areaId, ids]) => areas.has(areaId) && Array.isArray(ids)
-    && new Set(ids).size === ids.length && ids.every((id) => typeof id === "string" && Object.hasOwn(count.quantities, id)));
+    && new Set(ids).size === ids.length && ids.every((id) => typeof id === "string" && Object.hasOwn(count.quantities, id) && countLocationApplies(count, id, areaId)));
 }
 
 /** Review is tied to exact quantities, expected stock, areas, checks and exclusions. */
@@ -45,7 +45,7 @@ export function countReviewKey(count: StockCount): string {
   const values = (value: Record<string, number>) => Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   return JSON.stringify([count.id, count.siteId, values(count.quantities), values(count.expected),
     countAreas(count).map((area) => [area.id, values(area.quantities), [...(count.progress?.[area.id] ?? [])].sort()]),
-    [...(count.excludedProductIds ?? [])].sort(), count.unlistedItems ?? []]);
+    [...(count.excludedProductIds ?? [])].sort(), count.unlistedItems ?? [], ...(count.cellarOnlyProductIds === undefined ? [] : [count.cellarAreaId, count.cellarOnlyProductIds])]);
 }
 
 export function largeCountDifferences(count: StockCount) {

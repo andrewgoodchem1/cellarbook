@@ -257,6 +257,9 @@ export interface StockCountAudit {
 }
 
 export interface StockCount {
+  /** Frozen location eligibility for new sheets; absent on historical sheets. */
+  cellarOnlyProductIds?: string[];
+  cellarAreaId?: string;
   id: string;
   date: string;
   siteId: string;

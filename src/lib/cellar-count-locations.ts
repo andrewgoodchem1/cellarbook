@@ -26,7 +26,7 @@ export function addCountLocation(count: StockCount, name: string, id: string): S
 }
 
 export function setCountLocationQuantity(count: StockCount, locationId: string, productId: string, quantity: number): StockCount {
-  if (count.status !== "In progress" || !Object.hasOwn(count.quantities, productId) || !Number.isFinite(quantity) || quantity < 0) return count;
+  if (!countLocationApplies(count, productId, locationId) || count.status !== "In progress" || !Object.hasOwn(count.quantities, productId) || !Number.isFinite(quantity) || quantity < 0) return count;
   if (!count.locations) return { ...count, quantities: { ...count.quantities, [productId]: quantity } };
   if (!count.locations.some(({ id }) => id === locationId)) return count;
   const next = { ...count, locations: count.locations.map((area) => area.id === locationId
@@ -44,8 +44,28 @@ export function validCountLocations(count: StockCount, previous?: StockCount): b
       || typeof area.name !== "string" || !area.name.trim() || area.name.length > 60 || names.has(area.name.trim().toLowerCase())
       || !area.quantities || typeof area.quantities !== "object" || Array.isArray(area.quantities)) return false;
     ids.add(area.id); names.add(area.name.trim().toLowerCase());
-    if (Object.entries(area.quantities).some(([id, qty]) => !Object.hasOwn(count.quantities, id) || !Number.isFinite(qty) || qty < 0)) return false;
+    if (Object.entries(area.quantities).some(([id, qty]) => !countLocationApplies(count, id, area.id) || !Object.hasOwn(count.quantities, id) || !Number.isFinite(qty) || qty < 0)) return false;
   }
   const summed = sumCountLocations(count);
   return Object.entries(count.quantities).every(([id, qty]) => Number.isFinite(qty) && qty >= 0 && Math.abs(summed[id] - qty) < 1e-9);
+}
+
+
+export function countLocationApplies(count: StockCount, productId: string, areaId: string): boolean {
+  return !count.cellarOnlyProductIds?.includes(productId) || areaId === count.cellarAreaId;
+}
+
+/** Keep old sheets unchanged; freeze new draught location rules against client tampering. */
+export function validCountLocationRules(count: StockCount, previous: StockCount | undefined, products: Array<{ id: string; category: string }>): boolean {
+  if (previous) {
+    if (previous.cellarOnlyProductIds === undefined) return count.cellarOnlyProductIds === undefined && count.cellarAreaId === undefined;
+    const newlyResolved = (count.unlistedItems ?? []).filter((item) => item.productId && !previous.unlistedItems?.find((before) => before.id === item.id)?.productId && item.category === "Draught").map((item) => item.productId!);
+    return Array.isArray(count.cellarOnlyProductIds) && JSON.stringify(count.cellarOnlyProductIds) === JSON.stringify([...previous.cellarOnlyProductIds, ...newlyResolved])
+      && count.cellarAreaId === previous.cellarAreaId && Boolean(count.locations?.some((area) => area.id === count.cellarAreaId && area.name.trim().toLowerCase() === "cellar"));
+  }
+  if (count.cellarOnlyProductIds === undefined) return count.cellarAreaId === undefined;
+  const expected = products.filter((product) => product.category === "Draught" && Object.hasOwn(count.quantities, product.id)).map((product) => product.id).sort();
+  return Array.isArray(count.cellarOnlyProductIds) && new Set(count.cellarOnlyProductIds).size === count.cellarOnlyProductIds.length
+    && JSON.stringify([...count.cellarOnlyProductIds].sort()) === JSON.stringify(expected)
+    && Boolean(count.locations?.some((area) => area.id === count.cellarAreaId && area.name.trim().toLowerCase() === "cellar"));
 }

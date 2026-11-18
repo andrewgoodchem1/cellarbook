@@ -2472,3 +2472,94 @@ test('wastage sync polls and refreshes on focus, pauses unsaved/hidden tabs, exp
     nodes(tree).find(n => n.props?.children === 'Refresh wastage').props.onClick(); assert.equal(calls, before, 'overlapping refresh is ignored'); resolveRefresh(); await new Promise(resolve => setImmediate(resolve));
   } finally { globalThis.window = oldWindow; globalThis.document = oldDocument; }
 });
+
+function cellarOnlyCount() {
+  return { id: 'cellar-count', date: '2026-11-18', siteId: 'pub', type: 'Full', status: 'In progress', takenBy: 'Staff', quantities: { keg: 0, gin: 0, wine: 0, soft: 0 }, expected: { keg: 2, gin: 2, wine: 2, soft: 2 }, locations: [{ id: 'cellar', name: 'Cellar', quantities: {} }, { id: 'bar', name: 'Bar', quantities: {} }], progress: {}, cellarAreaId: 'cellar', cellarOnlyProductIds: ['keg'] };
+}
+
+test('cellar-only draught skips Bar checks but spirits, wine and soft drinks require both; disallowed inputs cannot change totals', () => withFixture(async f => {
+  const progress = f.load('@/lib/cellar-count-progress'), areas = f.load('@/lib/cellar-count-locations');
+  let count = cellarOnlyCount();
+  assert.equal(progress.uncheckedCountCells(count).length, 7);
+  assert.equal(progress.uncheckedCountCells(count).some(cell => cell.productId === 'keg' && cell.areaId === 'bar'), false);
+  assert.deepEqual(progress.recordCountQuantity(count, 'bar', 'keg', 10), count);
+  assert.deepEqual(progress.markCountChecked(count, 'bar', 'keg', true), count);
+  count = progress.recordCountQuantity(count, 'cellar', 'keg', 1.5);
+  assert.equal(progress.productChecked(count, 'keg'), true);
+  for (const id of ['gin', 'wine', 'soft']) {
+    count = progress.recordCountQuantity(count, 'cellar', id, 1);
+    assert.equal(progress.productChecked(count, id), false);
+    count = progress.recordCountQuantity(count, 'bar', id, .5);
+    assert.equal(count.quantities[id], 1.5);
+  }
+  assert.equal(progress.uncheckedCountCells(count).length, 0);
+  count.completionReview = progress.countReviewKey(count); assert.equal(progress.canCompleteReviewedCount(count), true);
+  const forged = structuredClone(count); forged.locations[1].quantities.keg = 1;
+  assert.equal(areas.validCountLocations(forged, count), false);
+  assert.equal(areas.validCountLocationRules({ ...count, cellarOnlyProductIds: [] }, count, []), false);
+  const products = Object.keys(count.quantities).map(id => ({ id, category: id === 'keg' ? 'Draught' : 'Spirits' }));
+  assert.equal(areas.validCountLocationRules(count, undefined, products), true);
+  assert.equal(areas.validCountLocationRules({ ...count, cellarOnlyProductIds: ['gin'] }, undefined, products), false);
+  const legacy = { ...count }; delete legacy.cellarAreaId; delete legacy.cellarOnlyProductIds;
+  assert.equal(areas.countLocationApplies(legacy, 'keg', 'bar'), true, 'historical sheets unchanged');
+}));
+
+test('stocktake location selector hides all draught suppliers/sizes from Bar while preserving spirits, wine and soft drink rows and exports', () => withFixture(async f => {
+  const count = cellarOnlyCount();
+  const products = [{ id: 'keg', name: 'Lager', category: 'Draught', supplierId: 'brew', pack: '11 gallon keg', unit: 'keg' }, { id: 'gin', name: 'Gin', category: 'Spirits', supplierId: 'drinks', pack: '700ml', unit: 'each' }, { id: 'wine', name: 'Wine', category: 'Wine', supplierId: 'drinks', pack: '750ml', unit: 'bottle' }, { id: 'soft', name: 'Juice', category: 'Soft Drinks', supplierId: 'drinks', pack: '1 litre', unit: 'each' }].map(p => ({ ...p, cost: 1, par: 1, stock: { pub: 2 }, opening: {} }));
+  const Group = Symbol('SizeGroup'); let index, area = 'bar', csv;
+  const mocks = Object.fromEntries(['cellar-count-range','cellar-count-progress','cellar-count-locations','cellar-unlisted-count','cellar-count-sections','cellar-product-sizes','cellar-draught-types','cellar-draught-count','cellar-data'].map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)]));
+  const View = component('StockTakeView', {
+    ...mocks, react: { useState: initial => [index++ === 1 ? { countId: count.id, id: area } : initial, () => {}], useEffect() {}, useMemo: fn => fn() },
+    '@/components/cellar-book/StockCountSizeGroup': { __esModule: true, default: Group },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, money: String, downloadCsv: (name, rows) => { csv = rows; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { products, sites: [{ id: 'pub' }], suppliers: [{ id: 'brew', name: 'Draught supplier' }, { id: 'drinks', name: 'Drinks supplier' }], counts: [count] }, siteId: 'pub', role: 'Group Admin', allowedSiteIds: ['pub'], canDo: () => true }) },
+  });
+  const render = () => { index = 0; return View(); };
+  let tree = render();
+  assert.deepEqual(nodes(tree).filter(n => n.type === Group).flatMap(n => n.props.products.map(p => p.id)).sort(), ['gin','soft','wine']);
+  assert.equal(nodes(tree).some(n => n.props?.['aria-label'] === 'Draught supplier stock count'), false);
+  nodes(tree).find(n => [n.props?.children].flat().some(c => typeof c === 'string' && c.trim() === 'Export CSV')).props.onClick();
+  assert.equal(csv.find(row => row[1] === 'Lager')?.at(-1), 'Not applicable');
+  area = 'cellar'; tree = render(); assert.equal(nodes(tree).filter(n => n.type === Group).flatMap(n => n.props.products).length, 4);
+  const pdf = f.load('@/lib/cellar-count-pdf').createStockCountPdf({ count, products, suppliers: [], siteName: 'Pub', blank: true }).output();
+  assert.match(pdf, /Not applicable/);
+}));
+
+test('server persists cellar-only count, refuses rule removal and draught Bar quantities, and completes without a Bar draught check', () => withFixture(async f => {
+  f.as('admin'); let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.products = [{ id: 'keg', name: 'Lager', category: 'Draught', supplierId: 'supplier', pack: '11 gallon keg', unit: 'keg', cost: 50, stock: { pub: 2 }, opening: {}, par: 1 }];
+  snapshot.data.suppliers = [{ id: 'supplier', name: 'Brewery', sites: ['pub'], categories: ['Draught'], spend: 0 }];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  let count = cellarOnlyCount(); count.quantities = { keg: 0 }; count.expected = { keg: 2 };
+  snapshot.data.counts = [count]; await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  const stripped = structuredClone(snapshot); delete stripped.data.counts[0].cellarOnlyProductIds; delete stripped.data.counts[0].cellarAreaId;
+  await assert.rejects(f.actions.saveCellarSnapshot(stripped, stripped.revision, 'group'), /cellar-only/);
+  const bad = structuredClone(snapshot); bad.data.counts[0].locations[1].quantities.keg = 1; bad.data.counts[0].quantities.keg = 1;
+  await assert.rejects(f.actions.saveCellarSnapshot(bad, bad.revision, 'group'), /location/);
+  const progress = f.load('@/lib/cellar-count-progress');
+  count = progress.recordCountQuantity(snapshot.data.counts[0], 'cellar', 'keg', 1.5);
+  count.completionReview = progress.countReviewKey(count); count.status = 'Complete';
+  snapshot.data.counts = [count]; snapshot.data.products[0].stock.pub = 1.5;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.products[0].stock.pub, 1.5); assert.equal(snapshot.data.counts[0].status, 'Complete');
+}));
+
+test('unlisted draught retains cellar-only eligibility on registration; other categories keep both areas', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-unlisted-count'), areas = f.load('@/lib/cellar-count-locations');
+  let count = cellarOnlyCount();
+  count.unlistedItems = [{ id: 'found', name: 'New keg', pack: '11 gallon keg', unit: 'keg', category: 'Draught', quantities: { cellar: 1.25 } }];
+  const product = { id: 'new-keg', name: 'New keg', pack: '11 gallon keg', unit: 'keg', category: 'Draught', supplierId: 's', cost: 50, stock: {} };
+  const resolved = lib.resolveUnlistedItem(count, 'found', product);
+  assert.deepEqual(resolved.cellarOnlyProductIds, ['keg','new-keg']);
+  assert.equal(resolved.locations[1].quantities['new-keg'], undefined);
+  assert.equal(resolved.locations[0].quantities['new-keg'], 1.25);
+  assert.equal(areas.validCountLocationRules(resolved, count, [product]), true);
+  assert.equal(lib.validUnlistedItems(resolved, count, true, [product]), true);
+  const forged = structuredClone(count); forged.unlistedItems[0].quantities.bar = 1;
+  assert.equal(lib.validUnlistedItems(forged, count, true, [product]), false);
+  assert.equal(lib.resolveUnlistedItem(forged, 'found', product), null);
+}));

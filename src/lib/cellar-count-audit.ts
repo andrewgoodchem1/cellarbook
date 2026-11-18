@@ -1,3 +1,4 @@
+import { countLocationApplies } from "@/lib/cellar-count-locations";
 import { countAreas, areaChecked } from "@/lib/cellar-count-progress";
 import { productLabel, type Product, type StockCount, type StockCountAudit } from "@/lib/cellar-data";
 
@@ -8,6 +9,7 @@ export function auditCountChange(previous: StockCount | undefined, count: StockC
   for (const area of countAreas(count)) {
     const beforeArea = beforeAreas.find((entry) => entry.id === area.id);
     for (const id of Object.keys(count.quantities)) {
+      if (!countLocationApplies(count, id, area.id)) continue;
       const before = beforeArea ? beforeArea.quantities[id] ?? 0 : null;
       const after = area.quantities[id] ?? 0;
       const checkedBefore = previous ? areaChecked(previous, id, area.id) : false;

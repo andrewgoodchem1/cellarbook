@@ -14,13 +14,16 @@ export function resolveUnlistedItem(count: StockCount, itemId: string, product: 
   if (count.status !== "In progress" || !item || product.archived || product.recipeId || product.unit !== item.unit
     || product.category !== item.category || !product.supplierId || !Number.isFinite(product.cost) || product.cost < 0
     || Object.hasOwn(count.quantities, product.id)) return null;
+  const cellarOnly = count.cellarOnlyProductIds !== undefined && product.category === "Draught";
+  if (cellarOnly && Object.entries(item.quantities).some(([id, value]) => id !== count.cellarAreaId && value !== 0)) return null;
   return {
     ...count,
+    ...(cellarOnly ? { cellarOnlyProductIds: [...count.cellarOnlyProductIds!, product.id] } : {}),
     unlistedItems: count.unlistedItems!.map((entry) => entry.id === itemId ? { ...entry, productId: product.id } : entry),
     quantities: { ...count.quantities, [product.id]: unlistedItemTotal(item) },
-    ...(count.progress ? { progress: Object.fromEntries((count.locations ?? [{ id: "total" }]).map((area) => [area.id, [...new Set([...(count.progress?.[area.id] ?? []), ...(Object.hasOwn(item.quantities, area.id) ? [product.id] : [])])]])) } : {}),
+    ...(count.progress ? { progress: Object.fromEntries((count.locations ?? [{ id: "total" }]).map((area) => [area.id, [...new Set([...(count.progress?.[area.id] ?? []), ...(Object.hasOwn(item.quantities, area.id) && (!cellarOnly || area.id === count.cellarAreaId) ? [product.id] : [])])]])) } : {}),
     expected: { ...count.expected, [product.id]: product.stock[count.siteId] ?? 0 },
-    locations: count.locations?.map((area) => ({ ...area, quantities: { ...area.quantities, [product.id]: item.quantities[area.id] ?? 0 } })),
+    locations: count.locations?.map((area) => cellarOnly && area.id !== count.cellarAreaId ? area : ({ ...area, quantities: { ...area.quantities, [product.id]: item.quantities[area.id] ?? 0 } })),
   };
 }
 
@@ -37,7 +40,7 @@ export function validUnlistedItems(count: StockCount, previous: StockCount | und
     if (!item || typeof item.id !== "string" || !item.id || typeof item.name !== "string" || !item.name.trim() || item.name.length > 150
       || typeof item.pack !== "string" || !item.pack.trim() || item.pack.length > 100 || typeof item.unit !== "string" || !item.unit.trim() || item.unit.length > 30
       || !stockCategories.includes(item.category) || !item.quantities || typeof item.quantities !== "object" || Array.isArray(item.quantities)
-      || Object.entries(item.quantities).some(([id, qty]) => !areaIds.has(id) || !Number.isFinite(qty) || qty < 0)) return false;
+      || Object.entries(item.quantities).some(([id, qty]) => !areaIds.has(id) || (count.cellarOnlyProductIds !== undefined && item.category === "Draught" && id !== count.cellarAreaId) || !Number.isFinite(qty) || qty < 0)) return false;
     if (item.productId && !before?.productId) {
       const product = products.find((entry) => entry.id === item.productId);
       if (!isAdmin || !before || !product) return false;
