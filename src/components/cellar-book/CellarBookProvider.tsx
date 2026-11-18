@@ -1,5 +1,6 @@
 "use client";
 
+import { canCompleteReviewedCount } from "@/lib/cellar-count-progress";
 import { setCountProductSold, setSiteProductSold } from "@/lib/cellar-count-range";
 import { transferCaseSize, individualTransferQuantity } from "@/lib/cellar-transfer-units";
 import { cocktailsPerMeasure, premixMlPerCocktail } from "@/lib/cellar-cocktail-portions";
@@ -106,7 +107,7 @@ interface CellarBookContextValue {
   deleteDocument: (id: string) => void;
   addCount: (count: StockCount) => void;
   updateCount: (count: StockCount) => void;
-  completeCount: (count: StockCount) => void;
+  completeCount: (count: StockCount) => boolean;
   setStockCountProductSold: (countId: string, productId: string, sold: boolean) => boolean;
   deleteCount: (id: string) => boolean;
   addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
@@ -376,12 +377,14 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const completeCount = (count: StockCount) => {
-    if (pendingCountItems(count).length) { toast.error("Set up all unlisted products before completing this count."); return; }
+    if (!allowedSiteIds.includes(count.siteId) || !can(role, "stock-take", rolePermissionOverrides) || count.status !== "In progress" || !canCompleteReviewedCount(count)) { toast.error("Check every location and review the count before completing."); return false; }
+    if (pendingCountItems(count).length) { toast.error("Set up all unlisted products before completing this count."); return false; }
     setData((current) => ({
       ...current,
       counts: current.counts.map((item) => item.id === count.id ? { ...count, status: "Complete" } : item),
       products: current.products.map((product) => count.quantities[product.id] === undefined || count.excludedProductIds?.includes(product.id) ? product : { ...product, stock: { ...product.stock, [count.siteId]: count.quantities[product.id] } }),
     }));
+    return true;
   };
   const addStockTransfer = (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => {
     const fromLocation = input.fromLocation?.trim() || "Pub stock";

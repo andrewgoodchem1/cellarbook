@@ -1,5 +1,7 @@
 "use server";
 
+import { canCompleteReviewedCount, validCountProgress } from "@/lib/cellar-count-progress";
+import { auditCountChange } from "@/lib/cellar-count-audit";
 import { validCountExclusions, validProductIdList } from "@/lib/cellar-count-range";
 import { globalAdminCandidates, hasGlobalAdminAccess } from "@/lib/cellar-global-access";
 import { canManageCustomerOrganisations } from "@/lib/cellar-owner";
@@ -52,6 +54,13 @@ function jsonSize(value: unknown): number {
 
 function same(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// JSONB may reorder object keys; readonly checks compare values, not serialization order.
+function sameCountContent(left: unknown, right: unknown): boolean {
+  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
+    ? Object.fromEntries(Object.entries(value).filter(([key, entry]) => key !== "audit" && entry !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)])) : value;
+  return same(canonical(left), canonical(right));
 }
 
 function mergeScoped<T>(current: T[], next: T[], isScoped: (value: T) => boolean): T[] {
@@ -119,6 +128,7 @@ async function assertWorkspaceChanges(
   member: NonNullable<Awaited<ReturnType<typeof getCellarMembership>>>,
   stored: CellarPayload,
   incoming: CellarPayload,
+  actor: { id: string; name: string },
 ): Promise<CellarPayload> {
   const overrides = normaliseRolePermissionOverrides(stored.rolePermissionOverrides);
   const allowedSiteIds = member.role === "Group Admin"
@@ -235,16 +245,20 @@ async function assertWorkspaceChanges(
     nextData.documents = can(member.role, "view-prices", overrides) ? merged : restoreHiddenDocumentPrices(stored.data, { ...stored.data, documents: merged });
   }
 
+  // History is server-owned, including on unchanged saves from old clients.
+  incoming.data.counts = incoming.data.counts.map((count) => ({ ...count, audit: stored.data.counts.find((entry) => entry.id === count.id)?.audit }));
   const currentCounts = stored.data.counts.filter((count) => inScope(count.siteId));
   const nextCounts = incoming.data.counts.filter((count) => inScope(count.siteId));
-  if (!same(currentCounts, nextCounts)) {
+  if (!sameCountContent(currentCounts, nextCounts)) {
     if (!can(member.role, "stock-take", overrides)) fail("Your role can’t record stock takes.");
     const nextCountIds = new Set(nextCounts.map((count) => count.id));
     if (!admin && currentCounts.some((count) => !nextCountIds.has(count.id))) fail("Only Group Admins can delete stocktakes.");
     const previousCounts = new Map(stored.data.counts.map((count) => [count.id, count]));
     for (const count of nextCounts) {
       const previous = previousCounts.get(count.id);
+      if (!validCountProgress(count, previous)) fail("Invalid counting progress. Reload older stocktake tabs before saving.");
       if (!validCountExclusions(count, previous)) fail("Invalid removed stocktake products. Completed sheets cannot change their removed lines; reload older tabs.");
+      if (previous?.status === "Complete" && !sameCountContent(previous, count)) fail("Completed stocktakes are read only. Start a new count for corrections.");
       if (count.status === "Complete" && previous?.status !== "Complete") {
         for (const id of count.excludedProductIds ?? []) {
           const before = stored.data.products.find((product) => product.id === id);
@@ -253,6 +267,14 @@ async function assertWorkspaceChanges(
         }
       }
       if (!same(previous, count) && !validUnlistedItems(count, previous, admin, nextData.products)) fail("Unlisted products need valid location quantities and Group Admin supplier/price setup before completing the count.");
+      if (count.status === "Complete" && previous?.status !== "Complete" && !canCompleteReviewedCount(count)) fail("Check every included item in every location and review the final count before completing.");
+      if (count.status === "Complete" && previous?.status !== "Complete") {
+        for (const [id, quantity] of Object.entries(count.quantities)) {
+          if (count.excludedProductIds?.includes(id)) continue;
+          const balance = nextData.products.find((product) => product.id === id)?.stock[count.siteId];
+          if (balance === undefined || Math.abs(balance - quantity) > 1e-9) fail("Complete the reviewed count and reconcile its included ledger balances together.");
+        }
+      }
       for (const item of count.unlistedItems ?? []) {
         if (item.productId && !previous?.unlistedItems?.find((entry) => entry.id === item.id)?.productId) {
           const product = nextData.products.find((entry) => entry.id === item.productId);
@@ -274,7 +296,11 @@ async function assertWorkspaceChanges(
         if ([...Object.keys(count.quantities), ...Object.keys(count.expected)].some((id) => !eligible.has(id) || (notSold.has(id) && !count.excludedProductIds?.includes(id)))) fail("New stocktakes can only include products from active suppliers assigned to this pub.");
       }
     }
-    nextData.counts = mergeScoped(stored.data.counts, nextCounts, (count) => inScope(count.siteId));
+    nextData.counts = mergeScoped(stored.data.counts, nextCounts.map((count) => {
+      const previous = previousCounts.get(count.id);
+      const event = auditCountChange(previous, count, nextData.products, actor.id, actor.name, new Date().toISOString());
+      return event ? { ...count, audit: [...(previous?.audit ?? []), event] } : count;
+    }), (count) => inScope(count.siteId));
   }
 
   const currentTransfers = stored.data.transfers.filter((record) => inScope(record.fromSiteId) && inScope(record.toSiteId));
@@ -498,7 +524,8 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
       }),
     };
   }
-  const merged = await assertWorkspaceChanges(member, stored, incoming);
+  const merged = await assertWorkspaceChanges(member, stored, incoming, { id: currentUser.id, name: currentUser.name });
+  if (jsonSize(merged) > 850_000) fail("These records and their count history are too large to save together. Contact your administrator before continuing.");
   const nextRevision = expectedRevision + 1;
 
   if (!row) {
@@ -716,4 +743,17 @@ export async function setGlobalAdminAccess(targetUserId: string, enabled: boolea
     }
   });
   return globalAdminCandidates();
+}
+
+/** Saved history only, authorised independently of the selected organisation cookie. */
+export async function getStockCountHistory(groupId: string, countId: string) {
+  const currentUser = await requireUser();
+  const member = await getCellarMembership(currentUser.id, groupId);
+  if (!member || member.groupId !== groupId) fail("You no longer have access to this organisation.");
+  const snapshot = await readCellarSnapshot(member, currentUser.id);
+  if (!can(member.role, "stock-take", snapshot.rolePermissionOverrides)) fail("Your role can’t view stocktake history.");
+  const count = snapshot.data.counts.find((entry) => entry.id === countId);
+  if (!count) fail("This stocktake is not in your assigned pubs.");
+  const rows = await db.select({ payload: cellarWorkspace.payload }).from(cellarWorkspace).where(eq(cellarWorkspace.groupId, groupId)).limit(1);
+  return normaliseCellarPayload(rows[0]?.payload).data.counts.find((entry) => entry.id === countId)?.audit ?? [];
 }

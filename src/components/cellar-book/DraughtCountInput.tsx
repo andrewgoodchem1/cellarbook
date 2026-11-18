@@ -6,7 +6,7 @@ import { productLabel, type Product } from "@/lib/cellar-data";
 import { draughtCountBreakdown, draughtCountQuantity } from "@/lib/cellar-draught-count";
 import { formatQuantity } from "@/lib/cellar-utils";
 
-export default function DraughtCountInput({ product, quantity, capacity, readOnly, onChange }: { product: Product; quantity: number; capacity: number; readOnly: boolean; onChange: (quantity: number) => void }) {
+export default function DraughtCountInput({ product, quantity, capacity, readOnly, onChange }: { product: Product; quantity: number; capacity: number; readOnly: boolean; onChange: (quantity: number, checked?: boolean) => void }) {
   const initial = draughtCountBreakdown(quantity, capacity);
   const [entry, setEntry] = useState({ quantity, full: initial.full ? String(initial.full) : "", gallons: initial.gallons ? String(initial.gallons) : "" });
   // Sync remote/saved changes without rounding the canonical stock quantity on mount.
@@ -16,7 +16,7 @@ export default function DraughtCountInput({ product, quantity, capacity, readOnl
     const result = draughtCountQuantity(Number(next.full), Number(next.gallons), capacity);
     if (result === null) return;
     setEntry({ ...next, quantity: result });
-    onChange(result);
+    onChange(result, next.full !== "" || next.gallons !== "");
   };
   return <div className="space-y-1"><div className="grid grid-cols-2 gap-1">
     <label className="text-center text-[9px] text-muted-foreground">Full {product.unit}s{readOnly ? <span className="block py-2 text-xs text-foreground">{initial.full}</span> : <Input aria-label={`Full ${product.unit}s for ${productLabel(product)} · ${product.pack}`} type="number" min="0" step="1" value={entry.full} onChange={(event) => update("full", event.target.value)} className="h-8 px-1 text-center text-xs" />}</label>

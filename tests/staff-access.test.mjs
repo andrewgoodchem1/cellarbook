@@ -69,6 +69,15 @@ async function fixture() {
 
 async function withFixture(fn) { const f = await fixture(); try { await fn(f); } finally { await f.pg.close(); } }
 
+function reviewedTestCount(f, original) {
+  const progress = f.load('@/lib/cellar-count-progress');
+  let count = { ...original, progress: original.progress ?? {} };
+  for (const area of progress.countAreas(count)) for (const id of Object.keys(count.quantities)) {
+    if (!count.excludedProductIds?.includes(id)) count = progress.markCountChecked(count, area.id, id, true);
+  }
+  return { ...count, completionReview: progress.countReviewKey(count) };
+}
+
 test('request → admin approval → only assigned pubs; existing pending requests survive a release', () => withFixture(async f => {
   f.as('staff');
   assert.equal((await f.actions.acceptCellarInvite(f.token)).status, 'pending');
@@ -555,6 +564,7 @@ test('location counts persist and reconcile only their pub and organisation, inv
   const foreign = structuredClone(saved); foreign.data.counts[0].locations[0].quantities.foreign = 1;
   await assert.rejects(f.actions.saveCellarSnapshot(foreign, saved.revision, 'group'), /matching pub totals/);
   const completed = structuredClone(saved);
+  completed.data.counts[0] = reviewedTestCount(f, completed.data.counts[0]);
   completed.data.counts[0].status = 'Complete';
   completed.data.products[0].stock.pub = 1.75;
   await f.actions.saveCellarSnapshot(completed, saved.revision, 'group');
@@ -578,7 +588,8 @@ test('stocktake UI edits a location, shows combined totals and exports whole ord
   let updated, csv, stateIndex = 0, choice = { countId: 'count', id: 'area-1' };
   const View = component('StockTakeView', {
     '@/lib/cellar-count-range': f.load('@/lib/cellar-count-range'),
-    react: { useState: initial => [stateIndex++ === 1 ? choice : initial, () => {}], useMemo: fn => fn() },
+    '@/lib/cellar-count-progress': f.load('@/lib/cellar-count-progress'),
+    react: { useEffect: () => {}, useState: initial => [stateIndex++ === 1 ? choice : initial, () => {}], useMemo: fn => fn() },
     '@/lib/cellar-data': lib,
     '@/lib/cellar-count-locations': locations,
     '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
@@ -590,6 +601,7 @@ test('stocktake UI edits a location, shows combined totals and exports whole ord
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, money: String, downloadCsv: (...args) => { csv = args; } },
     '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [{ id: 'pub', name: 'Pub' }], suppliers: [{ id: 'supplier', name: 'Supplier' }], products: [product], counts: [count] }, siteId: 'pub', allowedSiteIds: ['pub'], canDo: () => true, role: 'Group Admin', updateCount: c => { updated = c; } }) },
   });
+  count.progress = Object.fromEntries(count.locations.map(area => [area.id, Object.keys(count.quantities)]));
   const tree = View();
   const row = nodes(tree).find(n => n.type === Group).props.children(product);
   const input = nodes(row).find(n => n.props?.['aria-label']?.startsWith('Counted quantity'));
@@ -656,6 +668,7 @@ test('unlisted stock can be saved by stock takers, requires admin setup, and pos
   assert.equal(snapshot.data.products[0].stock.pub, 0, 'catalogue registration is not a stock posting');
   assert.equal(lib.pendingCountItems(snapshot.data.counts[0]).length, 0);
   assert.equal(lib.resolveUnlistedItem(snapshot.data.counts[0], item.id, product), null, 'cannot double attach');
+  snapshot.data.counts[0] = reviewedTestCount(f, snapshot.data.counts[0]);
   snapshot.data.counts[0].status = 'Complete'; snapshot.data.products[0].stock.pub = 2.5;
   await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
   assert.equal((await f.actions.getCellarSnapshot('group')).data.products[0].stock.pub, 2.5);
@@ -1336,7 +1349,8 @@ test('spirit stock sheets use decimal bottles for each and legacy cases across c
     let stateIndex, csv;
     const View = component('StockTakeView', {
     '@/lib/cellar-count-range': f.load('@/lib/cellar-count-range'),
-      react: { useState: initial => [stateIndex++ === 1 ? { countId: 'count', id: 'area-1' } : initial, () => {}] },
+    '@/lib/cellar-count-progress': f.load('@/lib/cellar-count-progress'),
+      react: { useEffect: () => {}, useState: initial => [stateIndex++ === 1 ? { countId: 'count', id: 'area-1' } : initial, () => {}] },
       '@/lib/cellar-data': lib,
       '@/lib/cellar-count-locations': locations,
       '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
@@ -1383,6 +1397,7 @@ test('fractional spirit bottle counts survive save, reload, completion and PDF e
   snapshot = await f.actions.getCellarSnapshot('group');
   assert.equal(snapshot.data.counts[0].quantities.gin, .6);
   assert.equal(snapshot.data.products[0].stock.pub, 10, 'saving progress does not post stock');
+  snapshot.data.counts[0] = reviewedTestCount(f, snapshot.data.counts[0]);
   snapshot.data.counts[0].status = 'Complete';
   snapshot.data.products[0].stock.pub = snapshot.data.counts[0].quantities.gin;
   await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
@@ -1435,6 +1450,7 @@ test('stocktake provider removes only this pub and completion leaves removed led
       react: { createContext: () => ({ Provider: 'Provider' }), useState: initial => [initial, next => { if (typeof next === 'function') state = next(state); }], useMemo: fn => fn(), useRef: current => ({ current }), useCallback: fn => fn, useEffect: () => {} },
       '@/lib/cellar-data': lib,
       '@/lib/cellar-count-range': f.load('@/lib/cellar-count-range'),
+    '@/lib/cellar-count-progress': f.load('@/lib/cellar-count-progress'),
       '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
     });
     return Provider({ snapshot: { data: state, operations: {}, reviewDrafts: [], role, allowedSiteIds, rolePermissionOverrides: {}, memberName: 'Staff', revision: 1, groupId: 'group' }, children: null }).props.value;
@@ -1449,7 +1465,7 @@ test('stocktake provider removes only this pub and completion leaves removed led
   assert.equal(state.counts[0].quantities.gin, .5);
   assert.deepEqual(state.counts[0].excludedProductIds, []);
   assert.equal(api().setStockCountProductSold('c', 'gin', false), true);
-  api().completeCount(state.counts[0]);
+  api().completeCount(reviewedTestCount(f, state.counts[0]));
   assert.equal(state.products[0].stock.pub, 7);
   assert.equal(state.products[0].stock.other, 9);
   assert.equal(state.products[1].stock.pub, 2);
@@ -1486,7 +1502,7 @@ test('assigned stock takers persist pub ranges without pub-edit permission; fore
   await f.actions.saveCellarSnapshot(newCount, snapshot.revision, 'group');
   snapshot = await f.actions.getCellarSnapshot('group');
   assert.deepEqual(snapshot.data.counts[0].excludedProductIds, ['gin'], 'creation and first removal may autosave together');
-  const badCompletion = structuredClone(snapshot); badCompletion.data.counts[0].status = 'Complete'; badCompletion.data.products[0].stock.pub = .5;
+  const badCompletion = structuredClone(snapshot); badCompletion.data.counts[0] = reviewedTestCount(f, badCompletion.data.counts[0]); badCompletion.data.counts[0].status = 'Complete'; badCompletion.data.products[0].stock.pub = .5;
   await assert.rejects(f.actions.saveCellarSnapshot(badCompletion, snapshot.revision, 'group'), /ledger balances unchanged/);
   // Restore is explicit and reversible, without losing the entered fraction.
   snapshot.data.sites[0].stockCountExcludedProductIds = [];
@@ -1495,6 +1511,7 @@ test('assigned stock takers persist pub ranges without pub-edit permission; fore
   snapshot = await f.actions.getCellarSnapshot('group');
   assert.equal(snapshot.data.counts[0].quantities.gin, .5);
   snapshot.data.sites[0].stockCountExcludedProductIds = ['gin']; snapshot.data.counts[0].excludedProductIds = ['gin'];
+  snapshot.data.counts[0] = reviewedTestCount(f, snapshot.data.counts[0]);
   snapshot.data.counts[0].status = 'Complete';
   await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
   snapshot = await f.actions.getCellarSnapshot('group');
@@ -1520,12 +1537,14 @@ test('stocktake search filters rows not totals or exports; removal is confirmed 
   ];
   const range = f.load('@/lib/cellar-count-range');
   let count = { id: 'c', date: '2026-11-18', siteId: 'pub', type: 'Full', status: 'In progress', takenBy: 'Staff', quantities: { gin: .5, beer: 2 }, expected: { gin: 7, beer: 4 } };
+  count.progress = { total: ['gin', 'beer'] };
   let site = { id: 'pub', name: 'Pub', stockCountExcludedProductIds: [] };
   let query = '', target = '', stateIndex, csv, added, calls = [];
   const Group = Symbol('SizeGroup');
   const View = component('StockTakeView', {
-    react: { useState: initial => { const n = stateIndex++; return [n === 8 ? query : n === 9 ? target : initial, value => { if (n === 8) query = value; if (n === 9) target = value; }]; } },
+    react: { useEffect: () => {}, useState: initial => { const n = stateIndex++; return [n === 8 ? query : n === 9 ? target : initial, value => { if (n === 8) query = value; if (n === 9) target = value; }]; } },
     '@/lib/cellar-count-range': range,
+    '@/lib/cellar-count-progress': f.load('@/lib/cellar-count-progress'),
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-count-locations': f.load('@/lib/cellar-count-locations'),
     '@/lib/cellar-count-comparison': f.load('@/lib/cellar-count-comparison'),
@@ -1571,3 +1590,229 @@ test('stocktake search filters rows not totals or exports; removal is confirmed 
   tree = render();
   for (const g of nodes(tree).filter(n => n.type === Group)) for (const p of g.props.products) assert.equal(nodes(g.props.children(p)).some(n => n.props?.['aria-label']?.startsWith('Not sold at this pub:')), false);
 }));
+
+test('count progress distinguishes blank, confirmed zero, partial locations and exact reviewed quantities', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-count-progress');
+  const range = f.load('@/lib/cellar-count-range');
+  let count = { id: 'c', siteId: 'pub', status: 'In progress', quantities: { gin: 0, beer: 0 }, expected: { gin: 4, beer: 0 }, progress: {}, locations: [{ id: 'cellar', name: 'Cellar', quantities: {} }, { id: 'bar', name: 'Bar', quantities: {} }] };
+  assert.equal(lib.uncheckedCountCells(count).length, 4);
+  count = lib.recordCountQuantity(count, 'bar', 'gin', .5);
+  assert.equal(lib.areaChecked(count, 'gin', 'bar'), true);
+  assert.equal(lib.productChecked(count, 'gin'), false);
+  count = lib.recordCountQuantity(count, 'cellar', 'gin', 0);
+  assert.equal(lib.productChecked(count, 'gin'), true);
+  assert.equal(count.quantities.gin, .5);
+  count = lib.recordCountQuantity(count, 'cellar', 'gin', 0, false);
+  assert.equal(lib.productChecked(count, 'gin'), false, 'clearing zero is not checked');
+  count = lib.markCountChecked(count, 'cellar', 'gin', true);
+  assert.equal(lib.uncheckedCountCells(count).length, 2);
+  assert.deepEqual(lib.largeCountDifferences(count).map(line => line.productId), ['gin']);
+  count = range.setCountProductSold(count, 'beer', false);
+  assert.equal(lib.uncheckedCountCells(count).length, 0, 'removed products do not block completion');
+  count = { ...count, completionReview: lib.countReviewKey(count) };
+  assert.equal(lib.canCompleteReviewedCount(count), true);
+  assert.equal(lib.canCompleteReviewedCount({ ...count, quantities: { ...count.quantities, gin: .1 } }), false);
+  assert.equal(lib.canCompleteReviewedCount(lib.markCountChecked(count, 'bar', 'gin', false)), false);
+  assert.equal(lib.canCompleteReviewedCount({ ...count, expected: { gin: 9, beer: 0 } }), false);
+  assert.equal(lib.validCountProgress({ ...count, progress: { foreign: ['gin'] } }), false);
+  assert.equal(lib.validCountProgress({ ...count, progress: { bar: ['gin', 'gin'] } }), false);
+  assert.equal(lib.validCountProgress({ ...count, progress: undefined }, count), false);
+  assert.equal(lib.productChecked({ ...count, progress: undefined, status: 'Complete' }, 'gin'), true, 'old completed reports remain readable');
+  assert.equal(lib.productChecked({ ...count, progress: undefined }, 'gin'), false, 'no checks invented for unfinished old sheets');
+  count = range.setCountProductSold(count, 'beer', true);
+  assert.equal(lib.uncheckedCountCells(count).length, 2, 'restored unchecked products require checking');
+  const extra = f.load('@/lib/cellar-count-locations').addCountLocation(count, 'Upstairs', 'up');
+  assert.equal(lib.uncheckedCountCells(extra).length, 4, 'a new area needs real checks for every included product');
+}));
+
+test('supplier orders include only fully checked products and retain stock-unit rounding and pub pars', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-count-progress');
+  const products = [
+    { id: 'gin', name: 'Gin', pack: '700ml', unit: 'each', supplierId: 'z', par: 8, parBySite: { pub: 3 } },
+    { id: 'beer', name: 'Beer', pack: '24 x 330ml', unit: 'case', supplierId: 'a', par: 3 },
+    { id: 'unchecked', name: 'Unchecked', supplierId: 'a', par: 100 },
+    { id: 'removed', name: 'Removed', supplierId: 'a', par: 100 },
+  ];
+  const count = { id: 'c', siteId: 'pub', date: '2026-11-18', status: 'In progress', quantities: { gin: .5, beer: 1.25, unchecked: 0, removed: 0 }, expected: {}, excludedProductIds: ['removed'], progress: { total: ['gin', 'beer', 'removed'] } };
+  const suppliers = [{ id: 'a', name: 'Alpha supplier' }, { id: 'z', name: 'Zulu supplier' }];
+  assert.deepEqual(lib.countOrders(count, products, suppliers).map(line => [line.product.id, line.suggestedOrder]), [['beer', 2], ['gin', 3]]);
+  let csv;
+  const View = component('StockCountOrders', {
+    '@/lib/cellar-count-progress': lib,
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-utils': { formatQuantity: String, downloadCsv: (...args) => { csv = args; } },
+  });
+  const tree = View({ count, products, suppliers, siteName: 'Pub' });
+  const exports = nodes(tree).filter(n => n.props?.children === 'Export this supplier’s order');
+  assert.equal(exports.length, 2);
+  exports[0].props.onClick();
+  assert.equal(csv[1].length, 2);
+  assert.equal(csv[1][1][2], 'Alpha supplier');
+  assert.equal(csv[1][1][3], 'Beer');
+  assert.equal(csv[1][1][7], 2);
+  assert.equal(csv[1][1][9], 'Provisional - in progress');
+  assert.doesNotMatch(JSON.stringify(tree), /Order 100/);
+}));
+
+test('completion review blocks unchecked locations, lists large differences and ties confirmation to the current sheet', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-count-progress');
+  const products = [{ id: 'gin', name: 'Gin', pack: '700ml', category: 'Spirits' }];
+  let count = { id: 'c', siteId: 'pub', status: 'In progress', quantities: { gin: .5 }, expected: { gin: 4 }, progress: {}, locations: [{ id: 'bar', name: 'Bar', quantities: { gin: .5 } }] };
+  let completed, located;
+  const View = component('StockCountReview', {
+    '@/lib/cellar-count-progress': lib,
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
+  });
+  const render = () => View({ count, products, open: true, onOpenChange: () => {}, onComplete: value => { completed = value; }, onLocate: (...args) => { located = args; } });
+  const confirm = tree => nodes(tree).find(n => [n.props?.children].flat().some(v => typeof v === 'string' && v.includes('Confirm reviewed')));
+  assert.equal(confirm(render()).props.disabled, true);
+  nodes(render()).find(n => n.props?.children?.[0] === 'Gin · 700ml').props.onClick();
+  assert.deepEqual(located, ['gin', 'bar']);
+  count = lib.markCountChecked(count, 'bar', 'gin', true);
+  assert.equal(confirm(render()).props.disabled, false);
+  assert.match(JSON.stringify(render()), /Recheck item/);
+  confirm(render()).props.onClick();
+  assert.equal(lib.canCompleteReviewedCount(completed), true);
+  assert.equal(lib.canCompleteReviewedCount({ ...completed, quantities: { gin: 4 } }), false);
+}));
+
+test('server records real saved actors/values, ignores forged history and blocks stale/unreviewed completion', () => withFixture(async f => {
+  f.as('admin');
+  const payload = f.workspace.emptyCellarPayload();
+  payload.data.sites = [{ id: 'pub', name: 'Pub' }, { id: 'privatePub', name: 'Private' }];
+  payload.data.suppliers = [{ id: 'supplier', name: 'Supplier', sites: ['pub'], categories: ['Spirits'] }];
+  payload.data.products = [{ id: 'gin', name: 'Gin', pack: '700ml', category: 'Spirits', supplierId: 'supplier', unit: 'each', cost: 20, par: 3, stock: { pub: 7, privatePub: 9 }, opening: {} }];
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  let snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.counts = [{ id: 'c', siteId: 'pub', date: '2026-11-18', type: 'Full', status: 'In progress', takenBy: 'forged', quantities: { gin: 0 }, expected: { gin: 7 }, progress: {}, locations: [{ id: 'bar', name: 'Bar', quantities: {} }], audit: [{ actorName: 'Forged', at: '2000-01-01' }] }];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  let history = await f.actions.getStockCountHistory('group', 'c');
+  assert.equal(history.length, 1);
+  assert.equal(history[0].actorId, 'admin'); assert.equal(history[0].actorName, 'admin'); assert.equal(history[0].action, 'Started');
+  assert.ok(Date.parse(history[0].at) > Date.now() - 60000);
+  snapshot = await f.actions.getCellarSnapshot('group');
+  assert.equal(snapshot.data.counts[0].audit, undefined, 'history is fetched separately from autosave snapshots');
+  const bad = structuredClone(snapshot); bad.data.counts[0].status = 'Complete';
+  await assert.rejects(f.actions.saveCellarSnapshot(bad, snapshot.revision, 'group'), /Check every included item/);
+  const lib = f.load('@/lib/cellar-count-progress');
+  snapshot.data.counts[0] = lib.recordCountQuantity(snapshot.data.counts[0], 'bar', 'gin', .5);
+  snapshot.data.counts[0].audit = [];
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  history = await f.actions.getStockCountHistory('group', 'c');
+  assert.equal(history.length, 2);
+  const delta = history[1].changes[0];
+  assert.equal(delta.after, .5); assert.equal(delta.checkedAfter, true); assert.equal(delta.checkedBefore, false);
+  assert.match(delta.product, /Gin/);
+  // Another actual staff member edits and is identified independently of takenBy.
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'counter', userId: 'staff', groupId: 'group', role: 'Stock Taker', siteIds: ['pub'] });
+  f.as('staff');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  snapshot.data.counts[0] = lib.recordCountQuantity(snapshot.data.counts[0], 'bar', 'gin', .1);
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  history = await f.actions.getStockCountHistory('group', 'c');
+  assert.equal(history.at(-1).actorId, 'staff'); assert.equal(history.at(-1).changes[0].before, .5); assert.equal(history.at(-1).changes[0].after, .1);
+  snapshot = await f.actions.getCellarSnapshot('group');
+  const stripped = structuredClone(snapshot); delete stripped.data.counts[0].progress;
+  await assert.rejects(f.actions.saveCellarSnapshot(stripped, snapshot.revision, 'group'), /counting progress/);
+  const reviewed = reviewedTestCount(f, snapshot.data.counts[0]);
+  const stale = structuredClone(snapshot); stale.data.counts[0] = { ...reviewed, status: 'Complete', quantities: { gin: .2 }, locations: [{ id: 'bar', name: 'Bar', quantities: { gin: .2 } }] };
+  await assert.rejects(f.actions.saveCellarSnapshot(stale, snapshot.revision, 'group'), /review the final count/);
+  snapshot.data.counts[0] = { ...reviewed, status: 'Complete' }; snapshot.data.products[0].stock.pub = .1;
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  history = await f.actions.getStockCountHistory('group', 'c');
+  assert.equal(history.at(-1).action, 'Completed');
+  assert.equal(history.at(-1).actorId, 'staff');
+  snapshot = await f.actions.getCellarSnapshot('group');
+  const correction = structuredClone(snapshot); correction.data.counts[0].quantities.gin = 100;
+  await assert.rejects(f.actions.saveCellarSnapshot(correction, snapshot.revision, 'group'), /read only/);
+  f.as('admin'); snapshot = await f.actions.getCellarSnapshot('group');
+  const revision = snapshot.revision;
+  snapshot.data.threshold += 1; // non-count change must not duplicate history
+  await f.actions.saveCellarSnapshot(snapshot, revision, 'group');
+  assert.equal((await f.actions.getStockCountHistory('group', 'c')).length, history.length);
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'historyViewer', userId: 'wrongEmail', groupId: 'group', role: 'Bar Supervisor', siteIds: ['pub'] });
+  f.as('wrongEmail'); await assert.rejects(f.actions.getStockCountHistory('group', 'c'), /view stocktake history/);
+  f.as('otherAdmin'); await assert.rejects(f.actions.getStockCountHistory('group', 'c'), /access/);
+  f.as('staff'); await assert.rejects(f.actions.getStockCountHistory('group', 'foreign'), /assigned pubs/);
+  f.as('admin'); const all = await f.actions.getCellarSnapshot('group'); assert.equal(all.data.products[0].stock.privatePub, 9);
+}));
+
+test('unchecked quantities are not printed or compared as zero and completed legacy reports retain values', () => withFixture(async f => {
+  const product = { id: 'gin', name: 'Gin', pack: '700ml', category: 'Spirits', unit: 'each', supplierId: 'supplier' };
+  const current = { id: 'c', siteId: 'pub', date: '2026-11-18', status: 'In progress', type: 'Full', takenBy: 'Staff', quantities: { gin: 0 }, expected: { gin: 4 }, progress: {}, locations: [{ id: 'bar', name: 'Bar', quantities: {} }] };
+  const previous = { ...current, id: 'old', status: 'Complete', progress: undefined, quantities: { gin: 4 } };
+  const compare = f.load('@/lib/cellar-count-comparison').compareStockCounts(current, previous);
+  assert.equal(compare[0].current, null); assert.equal(compare[0].previous, 4); assert.equal(compare[0].difference, null);
+  const pdf = f.load('@/lib/cellar-count-pdf').createStockCountPdf({ count: current, products: [product], suppliers: [{ id: 'supplier', name: 'Supplier' }], siteName: 'Pub', blank: false }).output();
+  assert.match(pdf, /Bar: Not checked/);
+  const checked = reviewedTestCount(f, current);
+  const checkedPdf = f.load('@/lib/cellar-count-pdf').createStockCountPdf({ count: checked, products: [product], suppliers: [{ id: 'supplier', name: 'Supplier' }], siteName: 'Pub', blank: false }).output();
+  assert.match(checkedPdf, /Bar: 0/);
+}));
+
+test('mobile shortcuts skip checked sizes, focus the correct input and preserve independent draught counts', () => withFixture(async f => {
+  const products = [
+    { id: 'small', name: 'Ale', pack: '9 gallon cask', category: 'Draught', unit: 'cask', supplierId: 's', stock: { pub: 0 }, cost: 10, par: 0 },
+    { id: 'large', name: 'Ale', pack: '18 gallon cask', category: 'Draught', unit: 'cask', supplierId: 's', stock: { pub: 0 }, cost: 20, par: 0 },
+  ];
+  const count = { id: 'c', date: '2026-11-18', siteId: 'pub', status: 'In progress', type: 'Full', takenBy: 'Staff', quantities: { small: 0, large: 0 }, expected: {}, progress: { total: ['small'] } };
+  const states = new Map(); let index, effects = [], scrolled, focused;
+  const Group = Symbol('Group');
+  const View = component('StockTakeView', {
+    react: { useState: initial => { const n = index++; if (!states.has(n)) states.set(n, initial); return [states.get(n), value => states.set(n, value)]; }, useEffect: fn => effects.push(fn) },
+    '@/lib/cellar-count-range': f.load('@/lib/cellar-count-range'),
+    '@/lib/cellar-count-progress': f.load('@/lib/cellar-count-progress'),
+    '@/lib/cellar-count-locations': f.load('@/lib/cellar-count-locations'),
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-unlisted-count': f.load('@/lib/cellar-unlisted-count'),
+    '@/lib/cellar-count-sections': f.load('@/lib/cellar-count-sections'),
+    '@/lib/cellar-product-sizes': f.load('@/lib/cellar-product-sizes'),
+    '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
+    '@/lib/cellar-draught-count': f.load('@/lib/cellar-draught-count'),
+    '@/components/cellar-book/StockCountSizeGroup': { __esModule: true, default: Group },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, money: String },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { sites: [{ id: 'pub', name: 'Pub' }], products, suppliers: [{ id: 's', name: 'Supplier', sites: ['pub'] }], counts: [count] }, siteId: 'pub', role: 'Stock Taker', canDo: () => true, allowedSiteIds: ['pub'] }) },
+  });
+  const render = () => { index = 0; effects = []; return View(); };
+  const oldFrame = global.requestAnimationFrame, oldDocument = global.document;
+  global.requestAnimationFrame = fn => fn();
+  global.document = { getElementById: id => ({ scrollIntoView: () => { scrolled = id; }, querySelector: () => ({ focus: () => { focused = id; } }) }) };
+  try {
+    const tree = render();
+    nodes(tree).find(n => n.props?.children === 'Next unchecked item').props.onClick();
+    const next = render(); effects.forEach(fn => fn());
+    assert.equal(scrolled, 'count-product-large'); assert.equal(focused, 'count-product-large');
+    const group = nodes(next).find(n => n.type === Group);
+    assert.equal(group.props.focusedId, 'large');
+    const Size = component('StockCountSizeGroup', { '@/lib/cellar-data': f.load('@/lib/cellar-data') });
+    let chosen;
+    Size({ ...group.props, children: product => { chosen = product.id; return null; } });
+    assert.equal(chosen, 'large', 'next item reveals a previously hidden size');
+    assert.deepEqual(count.quantities, { small: 0, large: 0 }, 'navigation never changes quantities');
+    assert.deepEqual(count.progress, { total: ['small'] }, 'navigation never marks items checked');
+  } finally { global.requestAnimationFrame = oldFrame; global.document = oldDocument; }
+}));
+
+test('saved-history panel fetches server events and exports original and new values without inventing old events', async () => {
+  let states = new Map(), index, effects, csv, fail = false, requests = [];
+  const events = [{ id: 'e', actorId: 'staff', actorName: 'Alex', at: '2026-11-18T15:30:00.000Z', action: 'Updated', removed: [], restored: [], areasChanged: false, changes: [{ productId: 'gin', product: 'Gin · 700ml', unit: 'each', area: 'Bar', before: .5, after: .1, checkedBefore: true, checkedAfter: true }] }];
+  const View = component('StockCountHistory', {
+    react: { useState: initial => { const n = index++; if (!states.has(n)) states.set(n, initial); return [states.get(n), value => states.set(n, value)]; }, useEffect: fn => effects.push(fn) },
+    '@/app/cellar-actions': { getStockCountHistory: async (...args) => { requests.push(args); if (fail) throw Error('Access denied'); return events; } },
+    '@/lib/cellar-utils': { formatQuantity: String, downloadCsv: (...args) => { csv = args; } },
+  });
+  const render = () => { index = 0; effects = []; return View({ groupId: 'group', countId: 'c', saveStatus: 'saved' }); };
+  assert.match(JSON.stringify(render()), /Loading saved history/);
+  effects.forEach(fn => fn()); await new Promise(resolve => setImmediate(resolve));
+  let tree = render();
+  assert.deepEqual(requests, [['group', 'c']]);
+  assert.match(JSON.stringify(tree), /Alex/); assert.match(JSON.stringify(tree), /UTC/);
+  const exportButton = nodes(tree).find(n => n.props?.children === 'Export history CSV');
+  assert.equal(exportButton.props.disabled, false); exportButton.props.onClick();
+  assert.equal(csv[1][1][5], .5); assert.equal(csv[1][1][6], .1);
+  fail = true; effects.forEach(fn => fn()); await new Promise(resolve => setImmediate(resolve));
+  tree = render();
+  assert.match(JSON.stringify(tree), /Access denied/);
+  assert.equal(nodes(tree).find(n => n.props?.children === 'Export history CSV').props.disabled, true);
+});

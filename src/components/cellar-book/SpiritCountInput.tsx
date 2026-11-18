@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { productLabel, type Product } from "@/lib/cellar-data";
 import { formatQuantity } from "@/lib/cellar-utils";
 
-export default function SpiritCountInput({ product, quantity, bottlesPerUnit, readOnly, onChange }: { product: Product; quantity: number; bottlesPerUnit: number; readOnly: boolean; onChange: (quantity: number) => void }) {
+export default function SpiritCountInput({ product, quantity, bottlesPerUnit, readOnly, onChange }: { product: Product; quantity: number; bottlesPerUnit: number; readOnly: boolean; onChange: (quantity: number, checked?: boolean) => void }) {
   // Only the display is normalised; opening a saved sheet must not change its stock.
   const bottles = Number((quantity * bottlesPerUnit).toFixed(10));
   const [entry, setEntry] = useState({ quantity, text: bottles === 0 ? "" : String(bottles) });
@@ -18,7 +18,7 @@ export default function SpiritCountInput({ product, quantity, bottlesPerUnit, re
     const next = value / bottlesPerUnit;
     // Keep the typed string so leading/trailing dots survive parent autosaves.
     setEntry({ quantity: next, text });
-    onChange(next);
+    onChange(next, text !== "" && text !== ".");
   };
 
   return <div className="space-y-1">

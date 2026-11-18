@@ -241,6 +241,19 @@ export interface UnlistedCountItem {
   productId?: string;
 }
 
+export interface StockCountAudit {
+  id: string;
+  actorId: string;
+  actorName: string;
+  at: string;
+  action: "Started" | "Updated" | "Completed";
+  changes: Array<{ productId: string; product: string; unit: string; area: string; before: number | null; after: number; checkedBefore: boolean; checkedAfter: boolean }>;
+  removed: string[];
+  restored: string[];
+  areasChanged: boolean;
+  notes?: string[];
+}
+
 export interface StockCount {
   id: string;
   date: string;
@@ -253,6 +266,11 @@ export interface StockCount {
   unlistedItems?: UnlistedCountItem[];
   /** Removed lines retain their figures for undo, but do not reconcile stock. */
   excludedProductIds?: string[];
+  /** Explicit product checks per location; absent on historical sheets. */
+  progress?: Record<string, string[]>;
+  completionReview?: string;
+  /** Appended only on the server; read separately to avoid autosave conflicts. */
+  audit?: StockCountAudit[];
   quantities: Record<string, number>;
   expected: Record<string, number>;
 }

@@ -1,3 +1,4 @@
+import { areaChecked, productChecked } from "@/lib/cellar-count-progress";
 import { draughtPackGallons, draughtCountBreakdown } from "@/lib/cellar-draught-count";
 import { countSupplierSections } from "@/lib/cellar-count-sections";
 import { jsPDF } from "jspdf";
@@ -69,10 +70,11 @@ export function createStockCountPdf({ count, products, suppliers = [], siteName,
     for (const productId of section.ids) {
       const quantity = count.quantities[productId];
       const product = productById.get(productId);
-      const locationsText = (count.locations ?? []).map((area) => `${area.name}: ${blank ? "________" : formatQuantity(area.quantities[productId] ?? 0)}`).join("\n");
+      const locationsText = (count.locations ?? []).map((area) => `${area.name}: ${blank ? "________" : areaChecked(count, productId, area.id) ? formatQuantity(area.quantities[productId] ?? 0) : "Not checked"}`).join("\n");
       const name = product ? `${productLabel(product)}\n${productCategoryLabel(product)}${locationsText ? `\n${locationsText}` : ""}` : `Unavailable product (${productId})`;
       const capacity = product ? draughtPackGallons(product) : null;
-      const breakdown = capacity ? draughtCountBreakdown(quantity, capacity) : null;
+      const checked = productChecked(count, productId);
+      const breakdown = capacity && checked ? draughtCountBreakdown(quantity, capacity) : null;
       const draughtText = breakdown ? blank ? `\nFull ${product!.unit}s: ____\nUK gallons: ____` : `\nFull ${product!.unit}s: ${breakdown.full}\nUK gallons: ${formatQuantity(breakdown.gallons)}` : "";
       const pack = product ? `${product.pack}\nper ${productUnitLabel(product)}${draughtText}` : "Unknown pack";
       pdf.setFont("helvetica", "normal");
@@ -95,8 +97,8 @@ export function createStockCountPdf({ count, products, suppliers = [], siteName,
         if (!blank && offset === 0) {
           const expected = count.expected[productId] ?? 0;
           pdf.text(formatQuantity(expected), 565, y + 10, { align: "right" });
-          pdf.text(formatQuantity(quantity), 660, y + 10, { align: "right" });
-          pdf.text(formatQuantity(quantity - expected), right - 5, y + 10, { align: "right" });
+          pdf.text(checked ? formatQuantity(quantity) : "Not checked", 660, y + 10, { align: "right" });
+          pdf.text(checked ? formatQuantity(quantity - expected) : "Not checked", right - 5, y + 10, { align: "right" });
         }
         if (blank && offset === 0) {
           pdf.line(555, y + 20, 615, y + 20);

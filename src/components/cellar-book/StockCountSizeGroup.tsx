@@ -5,8 +5,8 @@ import { productLabel, type Product } from "@/lib/cellar-data";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatQuantity } from "@/lib/cellar-utils";
 
-export default function StockCountSizeGroup({ products, quantities, children }: { products: Product[]; quantities: Record<string, number>; children: (product: Product) => ReactNode }) {
-  const [selectedId, setSelectedId] = useState(products[0]?.id ?? "");
+export default function StockCountSizeGroup({ products, quantities, children, focusedId }: { focusedId?: string; products: Product[]; quantities: Record<string, number>; children: (product: Product) => ReactNode }) {
+  const [selectedId, setSelectedId] = useState(products.find((product) => product.id === focusedId)?.id ?? products[0]?.id ?? "");
   const selected = products.find((product) => product.id === selectedId) ?? products[0];
   if (!selected) return null;
   return <div className="border-b border-border">

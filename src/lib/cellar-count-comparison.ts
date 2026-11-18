@@ -1,3 +1,4 @@
+import { productChecked } from "@/lib/cellar-count-progress";
 import { includedCountEntries } from "@/lib/cellar-count-range";
 import type { Product, StockCount } from "@/lib/cellar-data";
 
@@ -19,9 +20,9 @@ export function previousCompletedCounts(counts: StockCount[], current: StockCoun
 /** Compare only like-for-like IDs; an absent line is not a zero count. */
 export function compareStockCounts(current: StockCount, previous: StockCount) {
   if (current.siteId !== previous.siteId || current.id === previous.id) return [];
-  const currentValues = Object.fromEntries(includedCountEntries(current));
-  const previousValues = Object.fromEntries(includedCountEntries(previous));
-  return [...new Set([...Object.keys(currentValues), ...Object.keys(previousValues)])].map((productId) => {
+  const currentValues = Object.fromEntries(includedCountEntries(current).filter(([id]) => productChecked(current, id)));
+  const previousValues = Object.fromEntries(includedCountEntries(previous).filter(([id]) => productChecked(previous, id)));
+  return [...new Set([...includedCountEntries(current).map(([id]) => id), ...includedCountEntries(previous).map(([id]) => id)])].map((productId) => {
     const now = Object.hasOwn(currentValues, productId) ? currentValues[productId] : null;
     const before = Object.hasOwn(previousValues, productId) ? previousValues[productId] : null;
     return { productId, current: now, previous: before, difference: now !== null && before !== null ? now - before : null };

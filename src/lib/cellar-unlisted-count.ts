@@ -18,6 +18,7 @@ export function resolveUnlistedItem(count: StockCount, itemId: string, product: 
     ...count,
     unlistedItems: count.unlistedItems!.map((entry) => entry.id === itemId ? { ...entry, productId: product.id } : entry),
     quantities: { ...count.quantities, [product.id]: unlistedItemTotal(item) },
+    ...(count.progress ? { progress: Object.fromEntries((count.locations ?? [{ id: "total" }]).map((area) => [area.id, [...new Set([...(count.progress?.[area.id] ?? []), ...(Object.hasOwn(item.quantities, area.id) ? [product.id] : [])])]])) } : {}),
     expected: { ...count.expected, [product.id]: product.stock[count.siteId] ?? 0 },
     locations: count.locations?.map((area) => ({ ...area, quantities: { ...area.quantities, [product.id]: item.quantities[area.id] ?? 0 } })),
   };

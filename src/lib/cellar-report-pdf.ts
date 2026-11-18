@@ -1,3 +1,4 @@
+import { productChecked } from "@/lib/cellar-count-progress";
 import { transferDisplay } from "@/lib/cellar-transfer-units";
 import { jsPDF } from "jspdf";
 import { getDocumentPhoto } from "@/lib/cellar-attachments";
@@ -349,8 +350,8 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
       `${siteNames.get(count.siteId) ?? "Unknown pub"} · ${reportDate(count.date)} · ${count.type} (${count.status})`,
       `${productNames.get(productId) ?? "Removed product"} · ${products.find((product) => product.id === productId)?.category ?? ""}`,
       quantity(expected),
-      quantity(counted),
-      `${variance > 0 ? "+" : ""}${quantity(variance)}`,
+      productChecked(count, productId) ? quantity(counted) : "Not checked",
+      productChecked(count, productId) ? `${variance > 0 ? "+" : ""}${quantity(variance)}` : "Not checked",
     ];
   }));
   drawTableSection("Stocktake reports", ["PUB · DATE · TYPE", "PRODUCT · CATEGORY", "EXPECTED", "COUNTED", "VARIANCE"], [96, 160, 78, 78, contentWidth - 412], stockTakeRows);

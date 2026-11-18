@@ -244,7 +244,7 @@ export function scopeCellarPayload(
       batches: recipe.batches.filter((batch) => siteSet.has(batch.siteId)),
       serves: recipe.serves.filter((serve) => siteSet.has(serve.siteId)),
     })),
-    counts: payload.data.counts.filter((count) => siteSet.has(count.siteId)),
+    counts: payload.data.counts.filter((count) => siteSet.has(count.siteId)).map((count) => { const { audit, ...visible } = count; void audit; return visible; }),
     transfers: payload.data.transfers.filter((transfer) => siteSet.has(transfer.fromSiteId) && siteSet.has(transfer.toSiteId)),
     weeklySales: payload.data.weeklySales
       .filter((record) => siteSet.has(record.siteId))
