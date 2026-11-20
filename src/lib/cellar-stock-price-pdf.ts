@@ -1,3 +1,4 @@
+import { servingCostLines } from "@/lib/cellar-serving-cost";
 import { jsPDF } from "jspdf";
 import { parForSite, productLabel, productUnitLabel, type Product, type Site, type Supplier } from "@/lib/cellar-data";
 import { productSections, productCategoryLabel } from "@/lib/cellar-draught-types";
@@ -33,7 +34,7 @@ export function createStockPricePdf({ products, sites, suppliers, showPrices }: 
     pdf.setFontSize(10);
     pdf.text(pdf.splitTextToSize(`${site.name} | Generated ${generated}`, right - left).slice(0, 2), left, 54);
     pdf.setFontSize(8);
-    pdf.text("Current catalogue cost per stock unit (not selling price). Each pack size has separate stock. Filters applied as in Products.", left, 82);
+    pdf.text("Current catalogue costs, not selling prices. Pint/measure costs are before wastage. Each size keeps separate stock.", left, 82);
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(9);
     pdf.text("PRODUCT / CATEGORY", left + 4, 103);
@@ -71,7 +72,7 @@ export function createStockPricePdf({ products, sites, suppliers, showPrices }: 
       pdf.setFontSize(10);
       const columns: string[][] = [
         pdf.splitTextToSize(`${productLabel(product)}\n${productCategoryLabel(product)}`, 230),
-        pdf.splitTextToSize(`${product.pack}\nper ${productUnitLabel(product)}`, 130),
+        pdf.splitTextToSize(`${product.pack}\nper ${productUnitLabel(product)}${servingCostLines(product).map(line => `\n${line}`).join("")}`, 130),
         pdf.splitTextToSize(supplierById.get(product.supplierId)?.name ?? "Unknown supplier", 130),
       ];
       const maxLines = Math.max(...columns.map((lines) => lines.length));

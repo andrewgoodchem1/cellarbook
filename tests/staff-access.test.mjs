@@ -3116,3 +3116,83 @@ test('wastage-only staff can save with untouched price-redacted document drafts;
   f.as('admin'); reopened = await f.actions.getCellarSnapshot('group');
   assert.deepEqual(reopened.reviewDrafts[0], payload.reviewDrafts[0], 'draft monetary values and private photo stay exactly intact');
 }));
+
+test('serving costs use exact UK pints and explicit measures without changing stock or rounding intermediate values', () => withFixture(async f => {
+  const { productServingCosts: costs, servingCostLines: lines } = f.load('@/lib/cellar-serving-cost');
+  const keg = { category: 'Draught', unit: 'keg', pack: '11 gallon keg', cost: 176 };
+  assert.deepEqual(costs(keg), [{ label: 'pint', servingsPerStockUnit: 88, cost: 2 }]);
+  assert.match(lines(keg)[0], /£2.00 \/ pint \(88 pints per keg\)/);
+  assert.equal(costs({ ...keg, unit: 'cask', pack: '9 gallon cask', cost: 72 })[0].cost, 1);
+  const litres = costs({ ...keg, pack: '50L keg', cost: 100 })[0];
+  assert.ok(Math.abs(litres.servingsPerStockUnit - 50000 / 568.26125) < 1e-10);
+  assert.ok(Math.abs(litres.cost - 100 / (50000 / 568.26125)) < 1e-10);
+  const spirit = { category: 'Spirits', unit: 'each', pack: '700ml bottle', containerMl: 700, cost: 28 };
+  assert.deepEqual(costs(spirit).map(s => [s.label, s.cost]), [['25 ml', 1], ['35 ml', 1.4], ['50 ml', 2]]);
+  assert.equal(costs({ ...spirit, unit: 'case', bottlesPerCase: 6, cost: 168 })[0].cost, 1);
+  assert.equal(costs({ ...spirit, unit: 'case', pack: '6 x 700ml', containerMl: undefined, cost: 168 })[0].cost, 1);
+  assert.deepEqual(costs({ category: 'Wine', unit: 'bottle', pack: '75cl', cost: 9 }).map(s => [s.label, s.cost]), [['125 ml', 1.5], ['175 ml', 2.1], ['250 ml', 3]]);
+  assert.equal(costs({ ...keg, cost: 0 })[0].cost, 0);
+  for (const product of [{ ...keg, pack: 'unknown' }, { ...keg, pack: '11 US gallon keg' }, { ...keg, cost: Infinity }, { ...spirit, cost: -1 }, { ...spirit, containerMl: 0 }, { ...spirit, unit: 'case', pack: '700ml' }, { ...spirit, recipeId: 'recipe' }, { category: 'Food', cost: 10 }]) assert.deepEqual(costs(product), []);
+  const before = structuredClone(spirit); costs(spirit); assert.deepEqual(spirit, before);
+}));
+
+test('stock and price sheet prints pint and measure costs, paginates, filters pubs and keeps price permission gate', () => withFixture(async f => {
+  const { createStockPricePdf } = f.load('@/lib/cellar-stock-price-pdf');
+  const keg = { id: 'k', name: 'Lager', category: 'Draught', unit: 'keg', pack: '11 gallon keg', cost: 176, stock: { pub: 2 }, par: 3, supplierId: 's' };
+  const spirit = { ...keg, id: 'g', name: 'Gin', category: 'Spirits', unit: 'bottle', pack: '700ml', cost: 28 };
+  const options = { products: [keg, spirit, { ...keg, id: 'private', name: 'Other pub secret', supplierId: 'private' }], sites: [{ id: 'pub', name: 'Our pub' }], suppliers: [{ id: 's', name: 'Supplier', sites: ['pub'] }, { id: 'private', name: 'Private supplier', sites: ['other'] }], showPrices: true };
+  const output = createStockPricePdf(options).output();
+  assert.match(output, /88 pints per/); assert.match(output, /2.00 \/ pint/); assert.match(output, /1.00 \/ 25 ml/);
+  assert.doesNotMatch(output, /Other pub secret/);
+  assert.throws(() => createStockPricePdf({ ...options, showPrices: false }), /Viewing supplier prices/);
+  const many = createStockPricePdf({ ...options, products: Array.from({ length: 40 }, (_, i) => ({ ...spirit, id: String(i), name: `Gin ${i}` })) });
+  assert.ok(many.getNumberOfPages() > 1); assert.match(many.output(), /Gin 39/);
+}));
+
+test('catalogue shows serving costs on desktop/mobile and CSV only with price permission', () => withFixture(async f => {
+  const Costs = Symbol('ProductServingCosts'); let prices = true, csv;
+  const keg = { id: 'k', name: 'Lager', category: 'Draught', unit: 'keg', pack: '11 gallon keg', cost: 176, stock: { pub: 2 }, opening: {}, par: 3, supplierId: 's' };
+  const mocks = Object.fromEntries(['cellar-data','cellar-draught-types','cellar-spirit-types','cellar-product-sizes','cellar-unlisted-count','cellar-serving-cost'].map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)]));
+  const View = component('ProductsView', {
+    ...mocks,
+    '@/components/cellar-book/ProductServingCosts': { __esModule: true, default: Costs },
+    '@/lib/cellar-utils': { ...f.load('@/lib/cellar-utils'), downloadCsv: (name, rows) => { csv = rows; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { products: [keg], counts: [], sites: [{ id: 'pub', name: 'Pub' }], suppliers: [{ id: 's', name: 'Supplier', sites: ['pub'] }] }, siteId: 'pub', role: 'Stock Taker', allowedSiteIds: ['pub'], canDo: action => action === 'view-prices' && prices }) },
+  });
+  const exportCsv = tree => nodes(tree).find(n => [n.props?.children].flat().some(c => typeof c === 'string' && c.trim() === 'Export CSV')).props.onClick();
+  let tree = View();
+  assert.equal(nodes(tree).filter(n => n.type === Costs).length, 2);
+  exportCsv(tree); let column = csv[0].findIndex(s => String(s).startsWith('Cost per pint'));
+  assert.ok(column >= 0); assert.match(csv[1][column], /88 pints per keg/);
+  prices = false; tree = View();
+  assert.equal(nodes(tree).filter(n => n.type === Costs).length, 0);
+  exportCsv(tree); assert.equal(csv[0].some(s => String(s).startsWith('Cost per pint')), false);
+  assert.doesNotMatch(JSON.stringify(csv), /pints per keg|£2.00/);
+}));
+
+test('stocktake row shows serving costs only to price-authorised counters', () => withFixture(async f => {
+  const count = cellarOnlyCount();
+  const keg = { id: 'keg', name: 'Lager', category: 'Draught', unit: 'keg', pack: '11 gallon keg', cost: 176, stock: { pub: 2 }, opening: {}, par: 3, supplierId: 's' };
+  const Group = Symbol('Group'), Costs = Symbol('Costs'); let prices = true;
+  const mocks = Object.fromEntries(['cellar-count-range','cellar-count-progress','cellar-count-locations','cellar-unlisted-count','cellar-count-sections','cellar-product-sizes','cellar-draught-types','cellar-draught-count','cellar-data'].map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)]));
+  const View = component('StockTakeView', {
+    ...mocks, react: { useState: initial => [initial, () => {}], useEffect() {} },
+    '@/components/cellar-book/ProductServingCosts': { __esModule: true, default: Costs },
+    '@/components/cellar-book/StockCountSizeGroup': { __esModule: true, default: Group },
+    '@/lib/cellar-utils': { ...f.load('@/lib/cellar-utils') },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { products: [keg], sites: [{ id: 'pub', name: 'Pub' }], suppliers: [{ id: 's', name: 'Supplier' }], counts: [count] }, siteId: 'pub', role: 'Stock Taker', allowedSiteIds: ['pub'], canDo: action => action !== 'view-prices' || prices }) },
+  });
+  const row = () => nodes(View()).find(n => n.type === Group).props.children(keg);
+  assert.equal(nodes(row()).filter(n => n.type === Costs).length, 1);
+  prices = false; assert.equal(nodes(row()).filter(n => n.type === Costs).length, 0);
+}));
+
+test('shared serving price display renders labelled GBP costs and omits unknown pack yields', () => withFixture(async f => {
+  const Display = component('ProductServingCosts', { '@/lib/cellar-serving-cost': f.load('@/lib/cellar-serving-cost') });
+  const product = { category: 'Draught', unit: 'keg', pack: '11 gallon keg', cost: 176 };
+  const tree = Display({ product });
+  assert.equal(tree.props['aria-label'], 'Cost per pint or measure');
+  assert.match(JSON.stringify(tree), /£2.00 \/ pint \(88 pints per keg\)/);
+  assert.match(tree.props.title, /before wastage; not selling price/);
+  assert.equal(Display({ product: { ...product, pack: 'unknown' } }), null);
+}));
