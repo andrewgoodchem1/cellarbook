@@ -95,7 +95,7 @@ interface CellarBookContextValue {
   addCount: (count: StockCount) => void;
   updateCount: (count: StockCount) => void;
   completeCount: (count: StockCount) => void;
-  addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => StockTransfer | null;
+  addStockTransfer: (input: Omit<StockTransfer, "id" | "unit" | "transferredBy" | "recordOnly">) => StockTransfer | null;
   addSupplier: (supplier: Supplier) => boolean;
   updateSupplier: (supplier: Supplier) => boolean;
   addProduct: (product: Product) => boolean;
@@ -285,7 +285,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
       products: current.products.map((product) => count.quantities[product.id] === undefined ? product : { ...product, stock: { ...product.stock, [count.siteId]: count.quantities[product.id] } }),
     }));
   };
-  const addStockTransfer = (input: Omit<StockTransfer, "id" | "unit" | "transferredBy">) => {
+  const addStockTransfer = (input: Omit<StockTransfer, "id" | "unit" | "transferredBy" | "recordOnly">) => {
     const fromLocation = input.fromLocation?.trim() || "Pub stock";
     const toLocation = input.toLocation?.trim() || "Pub stock";
     const internalMove = input.fromSiteId === input.toSiteId;
@@ -293,9 +293,10 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     if (!allowedSiteIds.includes(input.fromSiteId) || !allowedSiteIds.includes(input.toSiteId)) return null;
     if (!data.sites.some((site) => site.id === input.fromSiteId) || !data.sites.some((site) => site.id === input.toSiteId)) return null;
     const product = data.products.find((item) => item.id === input.productId);
-    if (!product || product.archived || (product.stock[input.fromSiteId] ?? 0) < input.quantity) return null;
+    if (!product || product.archived) return null;
     const transfer: StockTransfer = {
       ...input,
+      recordOnly: true,
       fromLocation,
       toLocation,
       id: crypto.randomUUID(),
@@ -305,22 +306,8 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     };
     setData((current) => {
       const currentProduct = current.products.find((item) => item.id === transfer.productId);
-      if (!currentProduct || currentProduct.archived || (currentProduct.stock[transfer.fromSiteId] ?? 0) < transfer.quantity) return current;
-      if (internalMove) return { ...current, transfers: [transfer, ...current.transfers] };
-      const sourceBalance = currentProduct.stock[transfer.fromSiteId] ?? 0;
-      const destinationBalance = currentProduct.stock[transfer.toSiteId] ?? 0;
-      return {
-        ...current,
-        transfers: [transfer, ...current.transfers],
-        products: current.products.map((item) => item.id !== transfer.productId ? item : {
-          ...item,
-          stock: {
-            ...item.stock,
-            [transfer.fromSiteId]: Number((sourceBalance - transfer.quantity).toFixed(4)),
-            [transfer.toSiteId]: Number((destinationBalance + transfer.quantity).toFixed(4)),
-          },
-        }),
-      };
+      if (!currentProduct || currentProduct.archived) return current;
+      return { ...current, transfers: [transfer, ...current.transfers] };
     });
     return transfer;
   };

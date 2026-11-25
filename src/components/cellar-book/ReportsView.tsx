@@ -139,7 +139,7 @@ function varianceTotals(rows: WeeklyProductSale[], products: Product[], sites: S
       const deliveries = sumBy(history, (row) => row.deliveriesIn);
       const credits = sumBy(history, (row) => row.creditsOut);
       const recordedTransfers = transfersInPeriod
-        .filter((transfer) => transfer.productId === product.id)
+        .filter((transfer) => !transfer.recordOnly && transfer.productId === product.id)
         .reduce((sum, transfer) => sum + (transfer.toSiteId === siteId ? transfer.quantity : 0) - (transfer.fromSiteId === siteId ? transfer.quantity : 0), 0);
       const transfers = sumBy(history, (row) => row.transfers) + recordedTransfers;
       const closing = useLiveClosing

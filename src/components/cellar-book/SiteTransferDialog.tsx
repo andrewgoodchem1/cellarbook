@@ -35,10 +35,9 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
   const [notes, setNotes] = useState("");
   const [savedTransfer, setSavedTransfer] = useState<StockTransfer | null>(null);
   const product = products.find((item) => item.id === productId);
-  const available = product?.stock[fromSiteId] ?? 0;
   const amount = Number(quantity);
   const internalMove = fromSiteId === toSiteId;
-  const canSubmit = Boolean(product && fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date && Number.isFinite(amount) && amount > 0 && amount <= available);
+  const canSubmit = Boolean(product && fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date && Number.isFinite(amount) && amount > 0);
 
   const downloadSheet = (transfer: StockTransfer) => {
     const transferProduct = products.find((item) => item.id === transfer.productId);
@@ -55,6 +54,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
       unit: transfer.unit,
       transferredBy: transfer.transferredBy,
       notes: transfer.notes,
+      recordOnly: transfer.recordOnly,
     });
   };
 
@@ -62,11 +62,11 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
     if (!product || !canSubmit) return;
     const saved = addStockTransfer({ fromSiteId, fromLocation, toSiteId, toLocation, productId, quantity: amount, date, notes });
     if (!saved) {
-      toast.error("This transfer couldn’t be saved", { description: "Check the sending pub’s available stock and try again." });
+      toast.error("This transfer couldn’t be saved", { description: "Check the product, pubs and your transfer permissions, then try again." });
       return;
     }
     setSavedTransfer(saved);
-    toast.success("Stock transfer recorded", { description: internalMove ? "The pub-wide balance stays the same for an internal move." : `${amount} ${productUnitLabel(product)} moved between pub stock balances.` });
+    toast.success("Stock transfer recorded", { description: "Record only — stock levels at both pubs are unchanged." });
   };
 
   return (
@@ -75,7 +75,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
         {savedTransfer ? <>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><Check size={20} className="text-primary" /> Transfer recorded</DialogTitle>
-            <DialogDescription>Your movement is saved. Download a sheet to print or keep as a PDF.</DialogDescription>
+            <DialogDescription>Your transfer record is saved. Stock levels are unchanged. Download a sheet to print or keep as a PDF.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 rounded-md border border-border bg-muted/25 p-4 text-sm">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -92,8 +92,8 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
           </DialogFooter>
         </> : <>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><ArrowRightLeft size={20} className="text-primary" /> Transfer stock</DialogTitle>
-          <DialogDescription>Move stock between pubs or record an internal handover to a kitchen area.</DialogDescription>
+          <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><ArrowRightLeft size={20} className="text-primary" /> Record transfer</DialogTitle>
+          <DialogDescription>Record a transfer between pubs or an internal handover. This does not adjust stock levels, even when the sending pub shows zero.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -133,17 +133,13 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="transfer-quantity">Quantity {product ? `(${productUnitLabel(product)})` : ""}</Label>
-            <Input id="transfer-quantity" type="number" min="0.01" step="0.01" max={available} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
+            <Input id="transfer-quantity" type="number" min="0.01" step="0.01" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="transfer-date">Transfer date</Label>
             <Input id="transfer-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </div>
-          {product && !internalMove && <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2">
-            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{available} {productUnitLabel(product)}</p></div>
-            <div><p className="text-muted-foreground">Receiving balance after transfer</p><p className="mt-1 font-semibold tabular-nums">{(product.stock[toSiteId] ?? 0) + (Number.isFinite(amount) ? amount : 0)} {productUnitLabel(product)}</p></div>
-          </div>}
-          {product && internalMove && <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Internal move · {available} {productUnitLabel(product)} in {sites.find((site) => site.id === fromSiteId)?.name}</p><p className="mt-1 leading-5 text-muted-foreground">The sheet records the handover between areas; the pub-wide stock total stays unchanged.</p></div>}
+          <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Record only · no stock adjustment</p><p className="mt-1 leading-5 text-muted-foreground">Any positive quantity can be recorded regardless of the stock shown. Neither pub’s stock balance will change.</p></div>
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="transfer-notes">Note <span className="font-normal text-muted-foreground">(optional)</span></Label>
             <Textarea id="transfer-notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add a reason or handover detail" rows={2} />
@@ -151,7 +147,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={saveTransfer} disabled={!canSubmit}>{internalMove ? "Record handover" : "Transfer stock"}</Button>
+          <Button onClick={saveTransfer} disabled={!canSubmit}>{internalMove ? "Record handover" : "Record transfer"}</Button>
         </DialogFooter>
         </>}
       </DialogContent>

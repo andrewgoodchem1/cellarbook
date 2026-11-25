@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 
 export interface StockTransferSheetDetails {
+  recordOnly?: boolean;
   reference: string;
   date: string;
   fromSite: string;
@@ -65,6 +66,12 @@ export function downloadStockTransferSheet(details: StockTransferSheetDetails): 
   pdf.setDrawColor(...brass);
   pdf.setLineWidth(1.5);
   pdf.line(margin + contentWidth / 2, 155, margin + contentWidth / 2, 207);
+
+  if (details.recordOnly) {
+    pdf.setFontSize(9);
+    pdf.setTextColor(...muted);
+    pdf.text("Record only - no stock levels were adjusted.", margin, 241);
+  }
 
   const tableY = 257;
   pdf.setFillColor(...green);

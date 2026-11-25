@@ -398,7 +398,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     productNames.get(transfer.productId) ?? "Removed product",
     `${quantity(transfer.quantity)} ${transfer.unit}`,
     transfer.transferredBy,
-    transfer.notes,
+    [transfer.recordOnly ? "Record only - no stock adjustment" : "", transfer.notes].filter(Boolean).join(" · "),
   ]);
   drawTableSection("Site transfer report", ["DATE", "SENDING PUB", "RECEIVING PUB", "PRODUCT", "QUANTITY", "MOVED BY", "NOTE"], [54, 65, 65, 100, 60, 75, contentWidth - 419], transferRows);
 

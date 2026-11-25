@@ -231,6 +231,8 @@ export interface StockCount {
 }
 
 export interface StockTransfer {
+  /** New transfers are records only; absent on legacy transfers. */
+  recordOnly?: boolean;
   id: string;
   date: string;
   fromSiteId: string;
