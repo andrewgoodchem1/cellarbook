@@ -927,7 +927,8 @@ test('real transfer provider records internal handovers and refuses the old imme
   const cross = api.addStockTransfer({ ...input, toSiteId: 'other' });
   assert.equal(cross, null, 'inter-pub dispatch must use the server acceptance workflow'); assert.equal(state.products[0].stock.pub, 1); assert.equal(state.products[0].stock.other, 0);
   assert.equal(api.addStockTransfer({ ...input, toSiteId: 'foreign' }), null);
-  assert.equal(api.addStockTransfer({ ...input, quantity: 25 / 24, itemQuantity: 25 }), null);
+  assert.equal(api.addStockTransfer({ ...input, quantity: 25 / 24, itemQuantity: 25 }).recordOnly, true);
+  assert.equal(state.products[0].stock.pub, 1);
 }));
 
 test('transfer dialog defaults a case of beer to individual cans and passes one-can stock equivalent', () => withFixture(async f => {
@@ -947,7 +948,7 @@ test('transfer dialog defaults a case of beer to individual cans and passes one-
   selectFor('transfer-product').props.onValueChange('beer'); tree = render();
   selectFor('transfer-to-location').props.onValueChange('Hop Pole Kitchen'); tree = render();
   let input = nodes(tree).find(n => n.props?.id === 'transfer-quantity');
-  assert.equal(input.props.step, '1'); assert.equal(input.props.max, 24);
+  assert.equal(input.props.step, '1'); assert.equal(input.props.max, undefined, 'record-only quantity is not capped by stock');
   input.props.onChange({ target: { value: '1' } }); tree = render();
   const button = nodes(tree).find(n => n.props?.children === 'Record handover');
   assert.equal(button.props.disabled, false); button.props.onClick();
@@ -2268,7 +2269,7 @@ async function transferFixture(f) {
 }
 const transferInput = (requestId = '11111111-1111-4111-8111-111111111111') => ({ requestId, fromSiteId: 'pub', toSiteId: 'privatePub', productId: 'beer', quantity: 1 / 24, itemQuantity: 1, date: '2026-11-18', notes: 'Send one can' });
 
-test('dispatch removes sender stock, receiving-only staff see and accept exactly once, with server attribution and no other-pub stock access', () => withFixture(async f => {
+test('record-only dispatch preserves sender stock, receiving-only staff see and accept exactly once, with server attribution and no other-pub stock access', () => withFixture(async f => {
   const transfers = await transferFixture(f);
   f.as('staff');
   const destinations = await transfers.listTransferDestinations('group');
@@ -2279,7 +2280,7 @@ test('dispatch removes sender stock, receiving-only staff see and accept exactly
   assert.equal(transfer.status, 'Pending'); assert.equal(transfer.transferredBy, 'staff'); assert.equal(transfer.dispatchedById, 'staff');
   await transfers.dispatchCellarTransfer(transferInput(), 'group');
   sender = await f.actions.getCellarSnapshot('group');
-  assert.ok(Math.abs(sender.data.products[0].stock.pub - (2 - 1 / 24)) < 1e-9);
+  assert.equal(sender.data.products[0].stock.pub, 2); assert.equal(transfer.recordOnly, true);
   assert.equal(sender.data.products[0].stock.privatePub, undefined);
   const conflict = await f.actions.saveCellarSnapshot(stale, stale.revision, 'group'); assert.ok(conflict.conflict);
   await assert.rejects(transfers.receiveCellarTransfer('group', transfer.id, 'Accepted'), /receiving pub/);
@@ -2294,7 +2295,7 @@ test('dispatch removes sender stock, receiving-only staff see and accept exactly
   await transfers.receiveCellarTransfer('group', transfer.id, 'Accepted');
   await transfers.receiveCellarTransfer('group', transfer.id, 'Accepted');
   receiver = await f.actions.getCellarSnapshot('group');
-  assert.ok(Math.abs(receiver.data.products[0].stock.privatePub - (3 + 1 / 24)) < 1e-9);
+  assert.equal(receiver.data.products[0].stock.privatePub, 3);
   assert.equal(receiver.data.transfers[0].receivedBy, 'wrongEmail'); assert.equal(receiver.data.transfers[0].receivedById, 'wrongEmail');
   assert.ok(receiver.data.transfers[0].receivedAt);
   assert.equal((await transfers.listPendingCellarTransfers('group')).length, 0);
@@ -2302,16 +2303,17 @@ test('dispatch removes sender stock, receiving-only staff see and accept exactly
   // Unrelated saves from one endpoint must preserve the transfer and all other balances.
   await f.actions.saveCellarSnapshot(receiver, receiver.revision, 'group');
   f.as('admin'); const all = await f.actions.getCellarSnapshot('group');
-  assert.ok(Math.abs(all.data.products[0].stock.pub - (2 - 1 / 24)) < 1e-9);
-  assert.ok(Math.abs(all.data.products[0].stock.privatePub - (3 + 1 / 24)) < 1e-9);
+  assert.equal(all.data.products[0].stock.pub, 2);
+  assert.equal(all.data.products[0].stock.privatePub, 3);
 }));
 
-test('rejecting pending delivery returns source stock once, concurrent decisions cannot duplicate it, permission/group checks remain enforced', () => withFixture(async f => {
+test('rejecting record-only delivery leaves stock unchanged, concurrent decisions cannot duplicate it, permission/group checks remain enforced', () => withFixture(async f => {
   const transfers = await transferFixture(f); f.as('staff');
   const input = transferInput();
   await transfers.dispatchCellarTransfer(input, 'group');
   await assert.rejects(transfers.dispatchCellarTransfer({ ...input, quantity: 1, itemQuantity: 24 }, 'group'), /reference/);
-  await assert.rejects(transfers.dispatchCellarTransfer({ ...transferInput('22222222-2222-4222-8222-222222222222'), quantity: 10, itemQuantity: 240 }, 'group'), /insufficient/);
+  const oversized = await transfers.dispatchCellarTransfer({ ...transferInput('22222222-2222-4222-8222-222222222222'), quantity: 10, itemQuantity: 240 }, 'group');
+  assert.equal(oversized.recordOnly, true);
   await assert.rejects(transfers.dispatchCellarTransfer({ ...transferInput('22222222-2222-4222-8222-222222222222'), fromSiteId: 'privatePub', toSiteId: 'pub' }, 'group'), /assigned pub/);
   f.as('otherAdmin'); await assert.rejects(transfers.receiveCellarTransfer('group', input.requestId, 'Accepted'), /access/);
   f.as('wrongEmail');
@@ -2320,7 +2322,7 @@ test('rejecting pending delivery returns source stock once, concurrent decisions
   await transfers.receiveCellarTransfer('group', input.requestId, 'Rejected');
   f.as('admin'); let all = await f.actions.getCellarSnapshot('group');
   assert.equal(all.data.products[0].stock.pub, 2); assert.equal(all.data.products[0].stock.privatePub, 3);
-  assert.equal(all.data.transfers[0].status, 'Rejected');
+  assert.equal(all.data.transfers.find(t => t.id === input.requestId).status, 'Rejected');
   all.rolePermissionOverrides = { 'Site Manager': { 'transfer-stock': false } };
   await f.actions.saveCellarSnapshot(all, all.revision, 'group');
   f.as('staff'); await assert.rejects(transfers.dispatchCellarTransfer(transferInput('33333333-3333-4333-8333-333333333333'), 'group'), /role/);
@@ -2404,7 +2406,7 @@ test('stock refresh rebases a committed transfer without dropping unrelated unsa
 test('sender-only transfer dialog loads a names-only destination directory, dispatches pending and refreshes without local destination credit', () => withFixture(async f => {
   let hooks = [], index, effects = [], dispatched, refreshed = false, local = false;
   const source = { id: 'pub', name: 'Sender' }, destination = { id: 'privatePub', name: 'Receiver' };
-  const product = { id: 'beer', name: 'Beer', category: 'Bottled Beer', pack: '24 x 330ml', unit: 'case', bottlesPerCase: 24, stock: { pub: 1 } };
+  const product = { id: 'beer', name: 'Beer', category: 'Bottled Beer', pack: '24 x 330ml', unit: 'case', bottlesPerCase: 24, stock: { pub: 0 } };
   const Dialog = component('SiteTransferDialog', {
     react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = typeof initial === 'function' ? initial() : initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useEffect: fn => { effects.push(fn); } },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
@@ -3115,4 +3117,37 @@ test('wastage-only staff can save with untouched price-redacted document drafts;
   await assert.rejects(f.actions.saveCellarSnapshot(deleted, deleted.revision, 'group'), /remove document reviews/);
   f.as('admin'); reopened = await f.actions.getCellarSnapshot('group');
   assert.deepEqual(reopened.reviewDrafts[0], payload.reviewDrafts[0], 'draft monetary values and private photo stay exactly intact');
+}));
+
+
+test('record-only transfers allow zero stock in either direction and never change balances on receipt or rejection', () => withFixture(async f => {
+  const transfers = await transferFixture(f), lib = f.load('@/lib/cellar-transfer-units');
+  f.as('admin');
+  const rows = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  rows[0].payload.data.products[0].stock = { pub: 0, privatePub: 0 };
+  await f.db.update(f.schema.cellarWorkspace).set({ payload: rows[0].payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  const before = (await f.actions.getCellarSnapshot('group')).data.products;
+  const sent = await transfers.dispatchCellarTransfer({ ...transferInput(), quantity: 5, itemQuantity: 120 }, 'group');
+  assert.equal(sent.recordOnly, true); assert.deepEqual(lib.transferMovements(sent), []);
+  assert.match(lib.transferStatusLabel(sent), /record only/);
+  await transfers.receiveCellarTransfer('group', sent.id, 'Accepted');
+  const back = await transfers.dispatchCellarTransfer({ ...transferInput('44444444-4444-4444-8444-444444444444'), fromSiteId: 'privatePub', toSiteId: 'pub', quantity: 8, itemQuantity: 192 }, 'group');
+  await transfers.receiveCellarTransfer('group', back.id, 'Rejected');
+  assert.deepEqual((await f.actions.getCellarSnapshot('group')).data.products, before);
+  for (const quantity of [0, -1, NaN, Infinity]) await assert.rejects(transfers.dispatchCellarTransfer({ ...transferInput(), quantity }, 'group'), /valid transfer/);
+}));
+
+test('legacy pending receipt and rejection still reconcile stock deducted before record-only transfers', () => withFixture(async f => {
+  const transfers = await transferFixture(f); f.as('admin');
+  const rows = await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  const payload = rows[0].payload;
+  const base = { date: '2026-11-18', fromSiteId: 'pub', toSiteId: 'privatePub', productId: 'beer', quantity: 1, unit: 'case', transferredBy: 'Earlier staff', notes: '', status: 'Pending' };
+  payload.data.transfers = [{ ...base, id: 'legacy-accept' }, { ...base, id: 'legacy-reject' }];
+  payload.data.products[0].stock.pub = 0;
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  await transfers.receiveCellarTransfer('group', 'legacy-accept', 'Accepted');
+  await transfers.receiveCellarTransfer('group', 'legacy-reject', 'Rejected');
+  await transfers.receiveCellarTransfer('group', 'legacy-reject', 'Rejected');
+  const all = await f.actions.getCellarSnapshot('group');
+  assert.equal(all.data.products[0].stock.pub, 1); assert.equal(all.data.products[0].stock.privatePub, 4);
 }));

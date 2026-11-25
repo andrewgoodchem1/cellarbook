@@ -50,19 +50,18 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
     return () => { active = false; };
   }, [groupId]);
   const product = products.find((item) => item.id === productId);
-  const available = product?.stock[fromSiteId] ?? 0;
   const caseSize = product ? transferCaseSize(product) : null;
   const individual = Boolean(caseSize && quantityMode === "individual");
   const enteredAmount = Number(quantity);
   const amount = individual && product ? individualTransferQuantity(product, enteredAmount) ?? NaN : enteredAmount;
   const displayUnit = individual ? "individual cans/bottles" : product ? productUnitLabel(product) : "";
-  const availableEntry = individual ? Math.floor((available * caseSize!) + 1e-8) : available;
   const internalMove = fromSiteId === toSiteId;
-  const canSubmit = Boolean(product && fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date && Number.isFinite(amount) && amount > 0 && amount <= available + 1e-9);
+  const canSubmit = Boolean(product && fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date && Number.isFinite(amount) && amount > 0);
 
   const downloadSheet = (transfer: StockTransfer) => {
     const transferProduct = products.find((item) => item.id === transfer.productId);
     downloadStockTransferSheet({
+      recordOnly: transfer.recordOnly,
       reference: transfer.id,
       date: transfer.date,
       fromSite: sites.find((site) => site.id === transfer.fromSiteId)?.name ?? "Unknown pub",
@@ -93,22 +92,22 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
     const saved = addStockTransfer({ fromSiteId, fromLocation, toSiteId, toLocation, productId, quantity: amount, ...(individual ? { itemQuantity: enteredAmount } : {}), date, notes });
     setBusy(false);
     if (!saved) {
-      toast.error("This transfer couldn’t be saved", { description: "Check the sending pub’s available stock and try again." });
+      toast.error("This transfer couldn’t be saved", { description: "Check the product, pubs and your transfer permissions, then try again." });
       return;
     }
     setSavedTransfer(saved);
-    toast.success("Stock transfer recorded", { description: internalMove ? "The pub-wide balance stays the same for an internal move." : `${enteredAmount} ${displayUnit} moved between pub stock balances.` });
+    toast.success("Stock transfer recorded", { description: "Record only — neither pub’s stock balance is adjusted." });
   };
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-h-[88dvh] max-w-lg overflow-y-auto">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {!internalMove && <p className="text-xs text-muted-foreground">The sending pub’s stock is deducted at dispatch. The receiving pub must accept before it is added to their stock. Save current edits before dispatching.</p>}
+        {!internalMove && <p className="text-xs text-muted-foreground">Record only: stock levels are not adjusted at dispatch, acceptance or rejection. Save current edits before recording.</p>}
         {savedTransfer ? <>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><Check size={20} className="text-primary" /> {savedTransfer.status === "Pending" ? "Awaiting acceptance" : "Transfer recorded"}</DialogTitle>
-            <DialogDescription>{savedTransfer.status === "Pending" ? "Dispatched. The receiving pub must accept before stock is added there." : "Your movement is saved. Download a sheet to print or keep as a PDF."}</DialogDescription>
+            <DialogDescription>{savedTransfer.status === "Pending" ? "Transfer recorded for acceptance. Neither pub’s stock balance is adjusted." : "Your transfer record is saved without adjusting stock. Download a sheet to print or keep as a PDF."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 rounded-md border border-border bg-muted/25 p-4 text-sm">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -125,8 +124,8 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
           </DialogFooter>
         </> : <>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><ArrowRightLeft size={20} className="text-primary" /> Transfer stock</DialogTitle>
-          <DialogDescription>Move stock between pubs or record an internal handover to a kitchen area.</DialogDescription>
+          <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><ArrowRightLeft size={20} className="text-primary" /> Record transfer</DialogTitle>
+          <DialogDescription>Record a transfer between pubs or a kitchen handover, even when stock shows zero. Stock levels stay unchanged.</DialogDescription>
         </DialogHeader>
         <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -167,17 +166,13 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
           {caseSize && <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="transfer-unit">Transfer quantity unit</Label><Select value={quantityMode} onValueChange={(value) => { if (value) { setQuantityMode(value); setQuantity(""); } }}><SelectTrigger id="transfer-unit" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="individual">Individual cans / bottles</SelectItem><SelectItem value="stock">Cases of {caseSize}</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">{caseSize} containers per case. Enter 1 for one can or bottle in individual mode; stock stays recorded in case equivalents.</p></div>}
           <div className="space-y-1.5">
             <Label htmlFor="transfer-quantity">Quantity {product ? `(${displayUnit})` : ""}</Label>
-            <Input id="transfer-quantity" type="number" min={individual ? "1" : "0.01"} step={individual ? "1" : "any"} max={availableEntry} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
+            <Input id="transfer-quantity" type="number" min={individual ? "1" : "0.01"} step={individual ? "1" : "any"} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="transfer-date">Transfer date</Label>
             <Input id="transfer-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </div>
-          {product && !internalMove && <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2">
-            <div><p className="text-muted-foreground">Available to send</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(availableEntry)} {displayUnit}</p></div>
-            <div><p className="text-muted-foreground">Receiving stock</p><p className="mt-1 font-semibold">Added only after acceptance</p></div>
-          </div>}
-          {product && internalMove && <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Internal move · {formatQuantity(availableEntry)} {displayUnit} in {sites.find((site) => site.id === fromSiteId)?.name}</p><p className="mt-1 leading-5 text-muted-foreground">The sheet records the handover between areas; the pub-wide stock total stays unchanged.</p></div>}
+          <div className="rounded-md border border-border bg-muted/35 p-3 text-xs sm:col-span-2"><p className="font-semibold">Record only · no stock adjustment</p><p className="mt-1 leading-5 text-muted-foreground">Any positive quantity can be recorded regardless of stock shown. Neither pub’s balance will change.</p></div>
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="transfer-notes">Note <span className="font-normal text-muted-foreground">(optional)</span></Label>
             <Textarea id="transfer-notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add a reason or handover detail" rows={2} />

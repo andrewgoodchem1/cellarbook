@@ -27,7 +27,7 @@ export function validIndividualTransfer(transfer: StockTransfer, product?: Produ
 
 /** Missing status is a historical immediate transfer, already included in balances. */
 export function transferMovements(transfer: StockTransfer): Array<{ siteId: string; date: string; quantity: number }> {
-  if (transfer.fromSiteId === transfer.toSiteId) return [];
+  if (transfer.recordOnly || transfer.fromSiteId === transfer.toSiteId) return [];
   const sent = { siteId: transfer.fromSiteId, date: transfer.date, quantity: -transfer.quantity };
   if (transfer.status === "Pending") return [sent];
   if (transfer.status === "Rejected") return [sent, { siteId: transfer.fromSiteId, date: transfer.receivedAt?.slice(0, 10) ?? transfer.date, quantity: transfer.quantity }];
@@ -36,6 +36,10 @@ export function transferMovements(transfer: StockTransfer): Array<{ siteId: stri
 
 export function transferStatusLabel(transfer: StockTransfer): string {
   const receipt = `${transfer.receivedBy ? ` by ${transfer.receivedBy}` : ""}${transfer.receivedAt ? ` on ${transfer.receivedAt.slice(0, 10)}` : ""}`;
+  if (transfer.recordOnly) {
+    const state = transfer.status === "Pending" ? "Awaiting acceptance" : transfer.status ?? "Recorded";
+    return `${state}${receipt} - record only (no stock adjustment)`;
+  }
   if (transfer.status === "Pending") return "Awaiting acceptance (in transit)";
   if (transfer.status === "Rejected") return `Rejected${receipt} - returned to sender`;
   if (transfer.status === "Accepted") return `Accepted${receipt}`;
