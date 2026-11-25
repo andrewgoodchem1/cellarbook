@@ -75,8 +75,6 @@ export async function dispatchCellarTransfer(input: TransferInput, groupId: stri
     const product = payload.data.products.find((item) => item.id === input.productId);
     if (!product || product.archived || product.recipeId) throw Error("Choose an active stock product.");
     if (input.itemQuantity !== undefined && individualTransferQuantity(product, input.itemQuantity) !== input.quantity) throw Error("Individual containers must match the stock-unit quantity.");
-    const balance = product.stock[from.id] ?? 0;
-    if (balance + 1e-9 < input.quantity) throw Error("The sending pub has insufficient stock.");
     const transfer: StockTransfer = {
       id: input.requestId, date: input.date, fromSiteId: from.id, toSiteId: to.id,
       fromSiteName: from.name, toSiteName: to.name,
@@ -84,9 +82,8 @@ export async function dispatchCellarTransfer(input: TransferInput, groupId: stri
       productId: product.id, quantity: input.quantity, unit: productUnitLabel(product),
       ...(input.itemQuantity !== undefined ? { itemQuantity: input.itemQuantity, itemsPerCase: transferCaseSize(product)! } : {}),
       transferredBy: actor.name, dispatchedById: actor.id, dispatchedAt: new Date().toISOString(),
-      status: "Pending", notes: input.notes.trim(),
+      recordOnly: true, status: "Pending", notes: input.notes.trim(),
     };
-    product.stock[from.id] = Number(Math.max(0, balance - input.quantity).toFixed(10));
     payload.data.transfers.unshift(transfer);
     return transfer;
   });
@@ -102,7 +99,7 @@ export async function receiveCellarTransfer(groupId: string, transferId: string,
     const product = payload.data.products.find((item) => item.id === transfer.productId);
     if (!product || !payload.data.sites.some((site) => site.id === transfer.fromSiteId) || !payload.data.sites.some((site) => site.id === transfer.toSiteId)) throw Error("A transfer pub or product is missing. Contact the Group Admin.");
     const target = decision === "Accepted" ? transfer.toSiteId : transfer.fromSiteId;
-    product.stock[target] = Number(((product.stock[target] ?? 0) + transfer.quantity).toFixed(10));
+    if (!transfer.recordOnly) product.stock[target] = Number(((product.stock[target] ?? 0) + transfer.quantity).toFixed(10));
     transfer.status = decision;
     transfer.receivedBy = actor.name; transfer.receivedById = actor.id; transfer.receivedAt = new Date().toISOString();
     return transfer;

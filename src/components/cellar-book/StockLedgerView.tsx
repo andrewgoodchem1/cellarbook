@@ -68,6 +68,7 @@ export default function StockLedgerView() {
   const downloadTransferSheet = (transfer: StockTransfer) => {
     const product = data.products.find((item) => item.id === transfer.productId);
     downloadStockTransferSheet({
+      recordOnly: transfer.recordOnly,
       reference: transfer.id,
       date: transfer.date,
       fromSite: (transfer.fromSiteName ?? siteName(transfer.fromSiteId)),
@@ -112,7 +113,7 @@ export default function StockLedgerView() {
     <div className="space-y-5">
       <LedgerRefresh />
       <PendingTransfersPanel />
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex flex-wrap gap-2">{canDo("transfer-stock") && transferSites.length > 0 && <Button variant="outline" className="h-9 gap-2" onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} /> Transfer stock</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
+      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Live stock position</p><p className="mt-1 max-w-[64ch] text-sm leading-6 text-muted-foreground">Every approved note moves the closing quantity for its pub. Choose a product to follow the paper trail behind its balance.</p></div><div className="flex flex-wrap gap-2">{canDo("transfer-stock") && transferSites.length > 0 && <Button variant="outline" className="h-9 gap-2" onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} /> Record transfer</Button>}<Button variant="outline" className="h-9 gap-2" onClick={exportLedger}><Download size={15} /> Export CSV</Button><Button variant="outline" nativeButton={false} render={<Link href="/stock-take" />} className="h-9 gap-2">Count stock <ChevronRight size={15} /></Button></div></section>
 
       <section className="grid gap-3 sm:grid-cols-3">
         <article className="rounded-md border border-border bg-card p-4"><p className="text-xs text-muted-foreground">Products on ledger</p><p className="mt-2 font-heading text-3xl tabular-nums">{formatQuantity(siteProducts.length)}</p><p className="mt-1 text-[10px] text-muted-foreground">Across {formatQuantity(activeSiteIds.length)} {activeSiteIds.length === 1 ? "site" : "sites"}</p></article>

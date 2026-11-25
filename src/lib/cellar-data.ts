@@ -285,6 +285,8 @@ export interface StockCount {
 }
 
 export interface StockTransfer {
+  /** New handover records never post stock movements; legacy entries keep their behaviour. */
+  recordOnly?: boolean;
   /** Missing status means a historical completed movement; never post it again. */
   status?: "Pending" | "Accepted" | "Rejected";
   fromSiteName?: string;
