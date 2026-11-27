@@ -287,7 +287,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     }
   }
 
-  const drawTableSection = (title: string, headers: string[], widths: number[], rows: string[][]) => {
+  const drawTableSection = (title: string, headers: string[], widths: number[], rows: string[][], prominentQuantityIndex = -1) => {
     const drawSectionHeading = (continued = false) => {
       pdf.addPage();
       drawTopRule();
@@ -327,14 +327,19 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     rows.forEach((row) => {
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(8);
-      const cellLines = row.map((cell, index) => pdf.splitTextToSize(cell || "—", widths[index] - 12));
-      const lineCount = Math.max(...cellLines.map((lines) => lines.length));
-      const rowHeight = Math.max(22, lineCount * 10 + 8);
+      const cellLines = row.map((cell, index) => {
+        pdf.setFont("helvetica", index === prominentQuantityIndex ? "bold" : "normal");
+        pdf.setFontSize(index === prominentQuantityIndex ? 11 : 8);
+        return pdf.splitTextToSize(cell || "—", widths[index] - 12);
+      });
+      const rowHeight = Math.max(prominentQuantityIndex >= 0 ? 36 : 22, ...cellLines.map((lines, index) => lines.length * (index === prominentQuantityIndex ? 13 : 10) + (prominentQuantityIndex >= 0 ? 12 : 8)));
       if (rowY + rowHeight > pageHeight - 45) rowY = drawHeader(drawSectionHeading(true));
       pdf.setTextColor(...ink);
       let x = pageMargin;
       cellLines.forEach((lines, index) => {
-        pdf.text(lines, x + 6, rowY + 11);
+        pdf.setFont("helvetica", index === prominentQuantityIndex ? "bold" : "normal");
+        pdf.setFontSize(index === prominentQuantityIndex ? 11 : 8);
+        pdf.text(lines, x + 6, rowY + (prominentQuantityIndex >= 0 ? 13 : 11));
         x += widths[index];
       });
       rowY += rowHeight;
@@ -374,7 +379,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
       reportDate(record.date), siteName, itemName, quantityLabel,
       record.reason ?? "", [record.recordedBy, record.notes].filter(Boolean).join(" · "),
     ]);
-    drawTableSection(category ? `Wastage · ${wastageCategoryHeading(category)}` : "Wastage report", ["DATE", "PUB", "ITEM", "QUANTITY", "REASON", "RECORDED BY · NOTES"], [55, 65, 115, 62, 72, contentWidth - 369], rows);
+    drawTableSection(category ? `Wastage · ${wastageCategoryHeading(category)}` : "Wastage report", ["DATE", "PUB", "ITEM", "QUANTITY", "REASON", "RECORDED BY · NOTES"], [55, 55, 100, 112, 60, contentWidth - 382], rows, 3);
   }
 
   const configuredPints = (record: CleaningRecord) => sites

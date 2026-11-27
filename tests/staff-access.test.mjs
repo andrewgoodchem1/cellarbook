@@ -3190,6 +3190,7 @@ test('wastage PDF groups categories, repeats headings across pages and keeps tra
   assert.ok(output.indexOf('25 ml per shot') < output.indexOf('(Wine)'));
   assert.ok((output.match(/25 ml per shot/g) || []).length >= 3);
   assert.match(output, /2 shots/); assert.match(output, /50 ml/); assert.match(output, /Gin 69/);
+  assert.match(output, /\/F2 11 Tf/, 'quantities use larger bold type');
   assert.doesNotMatch(report.createWastageReportPdf({ ...options, showPrices: false }).output(), /(?:9\.87|999\.99)\) Tj|EST\. VALUE/);
 }));
 
@@ -3214,6 +3215,8 @@ test('wastage CSV and PDF exports share category order and shot totals without c
   });
   const run = () => { index = 0; for (const button of nodes(View()).filter(n => n.props?.onClick && [n.props.children].flat().some(c => c === ' PDF' || c === ' CSV'))) button.props.onClick(); };
   run();
+  index = 0;
+  assert.ok(nodes(View()).some(n => /text-lg font-bold/.test(n.props?.className ?? '') && /1 shot/.test(String(n.props?.children))), 'register quantities are prominent');
   assert.equal(pdf.rows.length, 2); assert.equal(pdf.rows[0].category, 'Spirits'); assert.equal(pdf.rows[1].category, 'Wine');
   assert.equal(pdf.rows[0].quantityLabel, '2 shots (50 ml)'); assert.equal(pdf.rows[0].entryCount, 2); assert.equal(pdf.rows[0].estimatedValue, 1);
   assert.match(pdf.rows[0].entryDetails, /1 shot/);
@@ -3236,6 +3239,7 @@ test('combined paperwork PDF keeps wastage category sections and 25 ml spirit sh
     await f.load('@/lib/cellar-report-pdf').downloadCellarReportPdf(options);
     const text = [...output.matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map(match => match[1].replace(/\\([\\()])/g, '$1')).join(' ');
     assert.match(text, /25 ml per shot/); assert.match(text, /2 shots \(50 ml\)/);
+    assert.match(output, /\/F2 11 Tf/, 'combined PDF quantities use larger bold type');
     assert.match(output, /Uncategorised/); assert.match(output, /Historical product/);
     assert.ok(output.indexOf('25 ml per shot') < output.indexOf('Uncategorised'));
     assert.deepEqual(options, before);

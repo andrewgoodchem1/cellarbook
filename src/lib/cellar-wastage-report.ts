@@ -47,7 +47,7 @@ export function createWastageReportPdf(options: WastageReportOptions) {
     { label: "DATE RANGE / ENTRIES", width: 92 },
     { label: "PUB", width: 63 },
     { label: "STOCK ITEM", width: 113 },
-    { label: "TOTAL QUANTITY", width: 90 },
+    { label: "TOTAL QUANTITY", width: 135 },
     ...(showPrices ? [{ label: "EST. VALUE", width: 70 }] : []),
   ];
   let y = 0;
@@ -121,8 +121,12 @@ export function createWastageReportPdf(options: WastageReportOptions) {
     pdf.setFont("helvetica", "normal");
     pdf.setFontSize(7);
     const values = [`${row.dateRange}\n${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`, row.siteName, row.itemName, row.quantityLabel, ...(showPrices ? [formatMoney(row.estimatedValue)] : [])];
-    const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width - 8));
-    const rowHeight = Math.max(29, ...wrapped.map((lines) => lines.length * 8 + 10));
+    const wrapped = values.map((value, index) => {
+      pdf.setFont("helvetica", index === 3 || index === 4 ? "bold" : "normal");
+      pdf.setFontSize(index === 3 ? 11 : index === 4 ? 9 : 8);
+      return pdf.splitTextToSize(value, columns[index].width - 12);
+    });
+    const rowHeight = Math.max(38, ...wrapped.map((lines, index) => lines.length * (index === 3 ? 13 : 10) + 16));
     const newCategory = row.category !== currentCategory;
     if (y + rowHeight + (newCategory ? 24 : 0) > pageHeight - 40) {
       pdf.addPage();
@@ -140,7 +144,9 @@ export function createWastageReportPdf(options: WastageReportOptions) {
     pdf.setTextColor(...ink);
     let x = margin + 5;
     wrapped.forEach((lines, index) => {
-      pdf.text(lines, x, y + 11);
+      pdf.setFont("helvetica", index === 3 || index === 4 ? "bold" : "normal");
+      pdf.setFontSize(index === 3 ? 11 : index === 4 ? 9 : 8);
+      pdf.text(lines, x, y + 15);
       x += columns[index].width;
     });
     y += rowHeight;
