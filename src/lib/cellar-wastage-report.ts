@@ -1,6 +1,8 @@
+import { sortWastageReportRows, wastageCategoryHeading } from "@/lib/cellar-wastage-format";
 import type { WastageTransferRow } from "@/lib/cellar-wastage-transfers";
 import { jsPDF } from "jspdf";
 export interface WastageReportRow {
+  category: string;
   dateRange: string;
   entryCount: number;
   siteName: string;
@@ -107,15 +109,30 @@ export function createWastageReportPdf(options: WastageReportOptions) {
   y = showPrices ? 195 : 174;
   drawTableHead();
 
-  rows.forEach((row) => {
+  let currentCategory = "";
+  const drawCategory = (category: string) => {
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(9);
+    pdf.setTextColor(...green);
+    pdf.text(wastageCategoryHeading(category), margin + 5, y + 14);
+    y += 24;
+  };
+  sortWastageReportRows(rows).forEach((row) => {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
     const values = [`${row.dateRange}\n${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`, row.siteName, row.itemName, row.quantityLabel, ...(showPrices ? [formatMoney(row.estimatedValue)] : [])];
-    const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width - 8).slice(0, 3));
+    const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width - 8));
     const rowHeight = Math.max(29, ...wrapped.map((lines) => lines.length * 8 + 10));
-    if (y + rowHeight > pageHeight - 40) {
+    const newCategory = row.category !== currentCategory;
+    if (y + rowHeight + (newCategory ? 24 : 0) > pageHeight - 40) {
       pdf.addPage();
       drawHeader(true);
       drawTableHead();
+      drawCategory(row.category);
+    } else if (newCategory) {
+      drawCategory(row.category);
     }
+    currentCategory = row.category;
     pdf.setDrawColor(...rule);
     pdf.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight);
     pdf.setFont("helvetica", "normal");

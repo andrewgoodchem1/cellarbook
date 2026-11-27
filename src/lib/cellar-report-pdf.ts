@@ -1,3 +1,4 @@
+import { sortWastageReportRows, spiritWastageQuantityLabel, wastageCategory, wastageCategoryHeading } from "@/lib/cellar-wastage-format";
 import { productChecked } from "@/lib/cellar-count-progress";
 import { transferDisplay, transferStatusLabel } from "@/lib/cellar-transfer-units";
 import { jsPDF } from "jspdf";
@@ -356,15 +357,25 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
   }));
   drawTableSection("Stocktake reports", ["PUB · DATE · TYPE", "PRODUCT · CATEGORY", "EXPECTED", "COUNTED", "VARIANCE"], [96, 160, 78, 78, contentWidth - 412], stockTakeRows);
 
-  const wastageRows = wastage.map((record) => [
-    reportDate(record.date),
-    siteNames.get(record.siteId) ?? "Unknown pub",
-    record.itemName || productNames.get(record.productId) || "Unlabelled item",
-    `${quantity(record.quantity)} ${record.unit}`,
-    record.reason ?? "",
-    [record.recordedBy, record.notes].filter(Boolean).join(" · "),
-  ]);
-  drawTableSection("Wastage report", ["DATE", "PUB", "ITEM", "QUANTITY", "REASON", "RECORDED BY · NOTES"], [55, 65, 115, 62, 72, contentWidth - 369], wastageRows);
+  const categorisedWastage = sortWastageReportRows(wastage.map((record) => {
+    const product = products.find((item) => item.id === record.productId);
+    return {
+      record,
+      category: wastageCategory(product),
+      itemName: record.itemName || productNames.get(record.productId) || "Unlabelled item",
+      siteName: siteNames.get(record.siteId) ?? "Unknown pub",
+      quantityLabel: spiritWastageQuantityLabel(record.quantity, record.unit, product) ?? `${quantity(record.quantity)} ${record.unit}`,
+    };
+  }));
+  const wastageCategories = [...new Set(categorisedWastage.map((row) => row.category))];
+  // Retain the explicit empty section when there are no matching entries.
+  for (const category of wastageCategories.length ? wastageCategories : [""]) {
+    const rows = categorisedWastage.filter((row) => row.category === category).map(({ record, itemName, siteName, quantityLabel }) => [
+      reportDate(record.date), siteName, itemName, quantityLabel,
+      record.reason ?? "", [record.recordedBy, record.notes].filter(Boolean).join(" · "),
+    ]);
+    drawTableSection(category ? `Wastage · ${wastageCategoryHeading(category)}` : "Wastage report", ["DATE", "PUB", "ITEM", "QUANTITY", "REASON", "RECORDED BY · NOTES"], [55, 65, 115, 62, 72, contentWidth - 369], rows);
+  }
 
   const configuredPints = (record: CleaningRecord) => sites
     .find((site) => site.id === record.siteId)

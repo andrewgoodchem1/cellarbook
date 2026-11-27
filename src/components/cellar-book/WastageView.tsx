@@ -1,5 +1,6 @@
 "use client";
 
+import { sortWastageReportRows, spiritWastageQuantityLabel, wastageCategory } from "@/lib/cellar-wastage-format";
 import { wastagePickerProducts, wastageGroupKey, wastageDisplayName, draughtWastageEstimate } from "@/lib/cellar-draught-wastage-groups";
 import { productsForPubWastage } from "@/lib/cellar-wastage-products";
 import WastageSyncPanel from "@/components/cellar-book/WastageSyncPanel";
@@ -25,7 +26,7 @@ import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { dateLabel, downloadCsv, money, siteName } from "@/lib/cellar-utils";
 import { downloadWastageReportPdf } from "@/lib/cellar-wastage-report";
 import { downloadCellarCleaningReportPdf } from "@/lib/cellar-cleaning-report";
-import { inferContainerMl, productLabel, productUnitLabel, type Product } from "@/lib/cellar-data";
+import { productLabel, productUnitLabel, type Product } from "@/lib/cellar-data";
 import type { CleaningRecord, WastageRecord } from "@/lib/cellar-operations";
 import { toast } from "sonner";
 
@@ -125,21 +126,18 @@ function groupCleaningRecords(records: CleaningRecord[]): CleaningGroup[] {
   return [...groups.values()];
 }
 
-function spiritBottleEquivalent(millilitres: number, bottleMl = 700) {
-  const bottles = millilitres / bottleMl;
-  return `${bottles.toFixed(2)} ${bottles === 1 ? "bottle" : "bottles"}`;
-}
-
-function volumeEquivalent(category: Product["category"], millilitres: number, bottleMl = 700) {
+function volumeEquivalent(category: Product["category"], millilitres: number) {
   if (category === "Draught") return `${(millilitres / UK_PINT_ML).toFixed(2)} UK pints`;
-  if (category === "Spirits") return spiritBottleEquivalent(millilitres, bottleMl);
+  if (category === "Spirits") return `${compactNumber(millilitres / 25)} shots (25 ml each)`;
   return "";
 }
 
 function wastageQuantityLabel(quantity: number, unit: string, product: Product | undefined) {
+  const spiritLabel = spiritWastageQuantityLabel(quantity, unit, product);
+  if (spiritLabel) return spiritLabel;
   if (product?.category === "Soft Drinks") return `${compactNumber(quantity, 2)} ${unit === "each" ? "bottles/cans" : unit === "ml poured" ? "ml finished drink" : unit === "ml" && product.unit === "litre" ? "ml of syrup" : unit}`;
   if (unit === "ml" && product && product.category !== "Cocktail mixes") {
-    return `${compactNumber(quantity)} ml · ${volumeEquivalent(product.category, quantity, product.containerMl ?? inferContainerMl(product.pack) ?? 700)}`;
+    return `${compactNumber(quantity)} ml · ${volumeEquivalent(product.category, quantity)}`;
   }
   return `${compactNumber(quantity, 2)} ${unit}`;
 }
@@ -251,7 +249,7 @@ export default function WastageView() {
         });
       }
     }
-    return [...groups.values()].map((group) => {
+    return sortWastageReportRows([...groups.values()].map((group) => {
       const product = data.products.find((item) => item.id === group.productId);
       const newestRecord = group.records[0];
       const oldestRecord = group.records[group.records.length - 1];
@@ -269,12 +267,13 @@ export default function WastageView() {
         dateRange,
         entryCount: group.records.length,
         entryDetails,
+        category: wastageCategory(product),
         itemName: group.itemName,
         siteName: siteName(group.siteId, data.sites),
         quantityLabel: wastageQuantityLabel(group.quantity, group.unit, product),
         estimatedValue: group.estimatedValue,
       };
-    });
+    }));
   })();
   const reportTransfers = wastageTransferRows({ transfers: data.transfers, products: data.products, sites: data.sites, allowedSiteIds, selectedSiteIds: reportSiteIds, fromDate: reportFrom, toDate: reportTo, showPrices: canDo("view-prices") });
   const transferEstimatedTotal = reportTransfers.reduce((total, row) => total + (row.estimatedCost ?? 0), 0);
@@ -417,9 +416,9 @@ export default function WastageView() {
     return `Due ${displayDate(date)}`;
   };
   const exportWastageCsv = () => {
-    const headers = ["Date range", "Pub", "Stock item", "Total quantity", "Entries", "Entry details"];
+    const headers = ["Category", "Date range", "Pub", "Stock item", "Total quantity (spirits: 25 ml per shot)", "Entries", "Entry details"];
     if (canDo("view-prices")) headers.push("Estimated stock value (draught: average current cost per litre across active sizes)");
-    downloadCsv("cellarbook-wastage-report.csv", [headers, ...reportRows.map((row) => [row.dateRange, row.siteName, row.itemName, row.quantityLabel, row.entryCount, row.entryDetails, ...(canDo("view-prices") ? [row.estimatedValue.toFixed(2)] : [])]), ...wastageTransferCsv(reportTransfers, canDo("view-prices"))]);
+    downloadCsv("cellarbook-wastage-report.csv", [headers, ...reportRows.map((row) => [row.category, row.dateRange, row.siteName, row.itemName, row.quantityLabel, row.entryCount, row.entryDetails, ...(canDo("view-prices") ? [row.estimatedValue.toFixed(2)] : [])]), ...wastageTransferCsv(reportTransfers, canDo("view-prices"))]);
   };
   const exportWastagePdf = () => {
     downloadWastageReportPdf({ rows: reportRows, transfers: reportTransfers, fromDate: reportFrom, toDate: reportTo, scopeName: reportScopeName, showPrices: canDo("view-prices"), estimatedTotal: reportEstimatedTotal });
@@ -474,7 +473,7 @@ export default function WastageView() {
           </section>
           <section className="rounded-md border border-border bg-card p-4 sm:p-5">
             <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
-              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a wastage report</h3><p className="mt-1 text-sm text-muted-foreground">Choose a pub and date range. Downloads include wastage totals and a separate transfer section showing where stock went. Draught sizes combine by name/type; draught values estimate the average current cost per litre across active sizes. Transfers are not added to wastage.</p></div>
+              <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">Downloadable report</p><h3 className="mt-1 font-heading text-2xl">Pull a wastage report</h3><p className="mt-1 text-sm text-muted-foreground">Choose a pub and date range. Products are grouped by category; spirits show 25 ml shots (50 ml = 2 shots). Downloads include wastage totals and a separate transfer section showing where stock went. Draught sizes combine by name/type; draught values estimate the average current cost per litre across active sizes. Transfers are not added to wastage.</p></div>
               <div className="rounded-sm bg-secondary px-3 py-2 text-sm font-semibold tabular-nums">{formatQuantity(reportRows.length)} product {reportRows.length === 1 ? "total" : "totals"} · {formatQuantity(reportWastage.length)} {reportWastage.length === 1 ? "entry" : "entries"}{canDo("view-prices") && <span className="ml-2 text-muted-foreground">· {money(reportEstimatedTotal)}</span>}</div>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -603,7 +602,7 @@ export default function WastageView() {
                   const volumePreview = product?.category === "Draught" && previewMl !== null
                     ? `${compactNumber(previewMl)} ml · ${volumeEquivalent("Draught", previewMl)}`
                     : product && measuredByVolume && quantity > 0
-                    ? product.category === "Soft Drinks" ? `${compactNumber(Math.round(quantity))} ml${product.unit === "litre" ? " finished drink" : ""}` : `${compactNumber(Math.round(quantity))} ml · ${volumeEquivalent(product.category, Math.round(quantity), product.containerMl ?? inferContainerMl(product.pack) ?? 700)}`
+                    ? product.category === "Soft Drinks" ? `${compactNumber(Math.round(quantity))} ml${product.unit === "litre" ? " finished drink" : ""}` : `${compactNumber(Math.round(quantity))} ml · ${volumeEquivalent(product.category, Math.round(quantity))}`
                     : "";
                   return (
                     <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 lg:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
@@ -621,7 +620,7 @@ export default function WastageView() {
                         {product?.category === "Soft Drinks" && <Select value={entryUnit} onValueChange={(value) => value && updateWastageLine(index, "unit", value)}><SelectTrigger aria-label={`Wastage unit for ${product.name}`} className="w-full"><SelectValue /></SelectTrigger><SelectContent>{softDrinkWastageUnits(product).map((unit) => <SelectItem key={unit} value={unit}>{unit === "each" ? "Each bottle / can" : product.unit === "litre" ? "Finished drink (ml, after ratio)" : "Millilitres (ml)"}</SelectItem>)}</SelectContent></Select>}
                         <Input id={`wastage-quantity-${index}`} type="number" min={product?.recipeId ? "1" : measuredByVolume || product?.category === "Soft Drinks" ? "1" : "0.01"} step={product?.recipeId || measuredByVolume || product?.category === "Soft Drinks" ? "1" : "0.01"} value={line.quantity} onChange={(event) => updateWastageLine(index, "quantity", event.target.value)} placeholder={entryUnit === "pint" ? "e.g. 0.50" : measuredByVolume ? "e.g. 50" : product?.category === "Soft Drinks" ? "e.g. 1" : "e.g. 0.5"} />
                         {product?.recipeId && <p className="text-xs text-muted-foreground">{recipePreview ? recipeWastageDescription({ recipeWastage: recipePreview } as WastageRecord) : "Configure a valid recipe and enter a whole number of pours."} Prepared premix available here: {recipe?.premixStockMlBySite[wastageForm.siteId || siteId] ?? 0} ml. A 100ml deal wastes 100ml premix, not 50ml; mixers scale to all drinks in the deal.</p>}
-                        {(measuredByVolume || entryUnit === "pint") && <p className="text-xs text-muted-foreground">{volumePreview || (product?.category === "Draught" ? "1 UK pint = 568.26 ml." : product?.category === "Soft Drinks" ? "Uses the saved container volume and case size; post-mix uses the configured ratio to convert finished-drink ml to syrup." : "50 ml is 1/14 of a 700 ml bottle.")}</p>}
+                        {(measuredByVolume || entryUnit === "pint") && <p className="text-xs text-muted-foreground">{volumePreview || (product?.category === "Draught" ? "1 UK pint = 568.26 ml." : product?.category === "Soft Drinks" ? "Uses the saved container volume and case size; post-mix uses the configured ratio to convert finished-drink ml to syrup." : "50 ml is 2 shots (25 ml per shot).")}</p>}
                       </div>
                       <Button type="button" variant="ghost" size="sm" className="justify-self-start sm:mb-0.5" disabled={wastageForm.lines.length === 1} onClick={() => setWastageForm((current) => ({ ...current, lines: current.lines.filter((_, lineIndex) => lineIndex !== index) }))}>Remove</Button>
                     </div>

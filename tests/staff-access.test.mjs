@@ -2051,6 +2051,7 @@ test('wastage form offers saved mixes as full pours, previews premix and mixers,
   let index, submitted;
   const form = { date: '2026-11-18', siteId: 'pub', lines: [{ productId: 'mix', quantity: '1', unit: '' }], recordedBy: '', notes: 'Dropped deal' };
   const View = component('WastageView', {
+    '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : n === 9 ? form : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
@@ -2230,6 +2231,7 @@ test('wastage view shows destinations and exports transfer-only sheets without e
   data.transfers = [{ id: 't', date: '2026-11-18', productId: 'vodka', quantity: 1, unit: 'bottle', fromSiteId: 'pub', toSiteId: 'pub', toLocation: 'Kitchen', transferredBy: 'Alex', notes: '' }];
   let showPrices = true, index, csv, pdf;
   const View = component('WastageView', {
+    '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-recipe-wastage': f.load('@/lib/cellar-recipe-wastage'),
@@ -3018,6 +3020,7 @@ test('wastage view offers Bare Bones once without pack labels and exports combin
   let index, pdf, submitted;
   const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
   const View = component('WastageView', {
+    '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
     react: { useState: initial => { const i = index++; return [i === 2 ? '2026-11-18' : i === 9 ? { date: '2026-11-18', siteId: 'pub', lines: [{ productId: '30', quantity: '500', unit: 'ml' }], recordedBy: '', notes: '' } : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn() },
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: () => 'Pub', money: String },
@@ -3077,6 +3080,7 @@ test('wastage form lists only selected-pub products, places Add item last and re
   let hooks = [], index;
   const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
   const View = component('WastageView', {
+    '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
     react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = i === 2 ? '2026-11-18' : i === 9 ? { date: '2026-11-18', siteId: 'pub', lines: [{ productId: 'vodka', quantity: '25', unit: 'ml' }], recordedBy: '', notes: 'Keep notes' } : initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useEffect() {}, useMemo: fn => fn() },
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
@@ -3150,4 +3154,90 @@ test('legacy pending receipt and rejection still reconcile stock deducted before
   await transfers.receiveCellarTransfer('group', 'legacy-reject', 'Rejected');
   const all = await f.actions.getCellarSnapshot('group');
   assert.equal(all.data.products[0].stock.pub, 1); assert.equal(all.data.products[0].stock.privatePub, 4);
+}));
+
+
+test('wastage spirit reports use 25 ml shots, preserve fractions and never guess unknown legacy packs', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-wastage-format');
+  const spirit = { id: 'gin', category: 'Spirits', unit: 'bottle', pack: '70cl bottle', containerMl: 700 };
+  assert.equal(lib.spiritWastageQuantityLabel(50, 'ml', spirit), '2 shots (50 ml)');
+  assert.equal(lib.spiritWastageQuantityLabel(25, 'ml', spirit), '1 shot (25 ml)');
+  assert.equal(lib.spiritWastageQuantityLabel(12.5, 'ml', spirit), '0.5 shots (12.5 ml)');
+  assert.equal(lib.spiritWastageQuantityLabel(0.5, 'bottle', spirit), '14 shots (350 ml)');
+  assert.equal(lib.spiritWastageQuantityLabel(1, 'case', { ...spirit, unit: 'case', bottlesPerCase: 6 }), '168 shots (4,200 ml)');
+  assert.equal(lib.spiritWastageQuantityLabel(1, 'bottle', { ...spirit, pack: 'unknown', containerMl: undefined }), null);
+  assert.equal(lib.spiritWastageQuantityLabel(50, 'ml', { ...spirit, category: 'Wine' }), null);
+  assert.equal(lib.spiritWastageQuantityLabel(50, 'ml', undefined), null);
+  const row = (category, itemName, siteName = 'Pub') => ({ category, itemName, siteName });
+  const rows = [row('Uncategorised', 'Old item'), row('Spirits', 'Vodka'), row('Wine', 'House white'), row('Spirits', 'Gin', 'Zoo'), row('Draught', 'Ale'), row('Spirits', 'Gin', 'Alpha')];
+  const before = structuredClone(rows);
+  assert.deepEqual(lib.sortWastageReportRows(rows).map(r => r.itemName + '/' + r.siteName), ['Ale/Pub', 'Gin/Alpha', 'Gin/Zoo', 'Vodka/Pub', 'House white/Pub', 'Old item/Pub']);
+  assert.deepEqual(rows, before);
+  assert.equal(lib.wastageCategory(undefined), 'Uncategorised');
+}));
+
+test('wastage PDF groups categories, repeats headings across pages and keeps transfers separate', () => withFixture(async f => {
+  const report = f.load('@/lib/cellar-wastage-report');
+  const row = { category: 'Spirits', dateRange: '18/11/2026', siteName: 'Our pub', itemName: 'Gin', entryCount: 1, quantityLabel: '2 shots (50 ml)', estimatedValue: 9.87 };
+  const rows = Array.from({ length: 70 }, (_, i) => ({ ...row, itemName: `Gin ${i}` }));
+  rows.unshift({ ...row, category: 'Wine', itemName: 'Wine' });
+  rows.push({ ...row, category: 'Draught', itemName: 'Ale' });
+  const options = { rows, fromDate: '2026-11-18', toDate: '2026-11-18', scopeName: 'Our pub', showPrices: true, estimatedTotal: 999.99 };
+  const pdf = report.createWastageReportPdf(options);
+  const output = pdf.output();
+  assert.ok(pdf.getNumberOfPages() > 2);
+  assert.ok(output.indexOf('(Draught)') < output.indexOf('25 ml per shot'));
+  assert.ok(output.indexOf('25 ml per shot') < output.indexOf('(Wine)'));
+  assert.ok((output.match(/25 ml per shot/g) || []).length >= 3);
+  assert.match(output, /2 shots/); assert.match(output, /50 ml/); assert.match(output, /Gin 69/);
+  assert.doesNotMatch(report.createWastageReportPdf({ ...options, showPrices: false }).output(), /(?:9\.87|999\.99)\) Tj|EST\. VALUE/);
+}));
+
+test('wastage CSV and PDF exports share category order and shot totals without changing source entries', () => withFixture(async f => {
+  const data = f.workspace.emptyCellarPayload().data;
+  data.sites = [{ id: 'pub', name: 'Pub' }];
+  data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub'] }];
+  const base = { unit: 'bottle', pack: '70cl bottle', containerMl: 700, supplierId: 's', stock: { pub: 5 }, cost: 14 };
+  data.products = [{ ...base, id: 'gin', name: 'Gin', category: 'Spirits' }, { ...base, id: 'wine', name: 'Wine', category: 'Wine' }];
+  const record = { date: '2026-11-18', siteId: 'pub', unit: 'ml', quantity: 25, recordedBy: 'Staff', notes: '' };
+  const operations = { wastage: [{ ...record, id: 'wine', productId: 'wine', itemName: 'Wine' }, { ...record, id: 'g1', productId: 'gin', itemName: 'Gin' }, { ...record, id: 'g2', productId: 'gin', itemName: 'Gin' }], cleaning: [] };
+  const before = structuredClone({ data, operations });
+  let index, csv, pdf, showPrices = true;
+  const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers','cellar-wastage-format'];
+  const View = component('WastageView', {
+    ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
+    react: { useState: initial => { const i = index++; return [i === 2 ? '2026-11-18' : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn() },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: () => 'Pub', money: String, downloadCsv: (name, rows) => { csv = rows; } },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
+    '@/lib/cellar-wastage-report': { downloadWastageReportPdf: options => { pdf = options; } },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'pub', allowedSiteIds: ['pub'], canDo: action => action !== 'view-prices' || showPrices, ready: true, memberName: 'Staff', operations }) },
+  });
+  const run = () => { index = 0; for (const button of nodes(View()).filter(n => n.props?.onClick && [n.props.children].flat().some(c => c === ' PDF' || c === ' CSV'))) button.props.onClick(); };
+  run();
+  assert.equal(pdf.rows.length, 2); assert.equal(pdf.rows[0].category, 'Spirits'); assert.equal(pdf.rows[1].category, 'Wine');
+  assert.equal(pdf.rows[0].quantityLabel, '2 shots (50 ml)'); assert.equal(pdf.rows[0].entryCount, 2); assert.equal(pdf.rows[0].estimatedValue, 1);
+  assert.match(pdf.rows[0].entryDetails, /1 shot/);
+  assert.equal(csv[0][0], 'Category'); assert.equal(csv[1][0], 'Spirits'); assert.equal(csv[1][4], '2 shots (50 ml)'); assert.equal(csv[2][0], 'Wine');
+  showPrices = false; run(); assert.equal(pdf.showPrices, false); assert.doesNotMatch(JSON.stringify(csv[0]), /Estimated/); assert.equal(csv[1].length, 7);
+  assert.deepEqual({ data, operations }, before);
+}));
+
+
+test('combined paperwork PDF keeps wastage category sections and 25 ml spirit shots', () => withFixture(async f => {
+  const { jsPDF } = nativeRequire('jspdf');
+  const originalSave = jsPDF.API.save;
+  let output;
+  jsPDF.API.save = function () { output = this.output(); return this; };
+  const products = [{ id: 'gin', name: 'Gin', category: 'Spirits', unit: 'bottle', pack: '70cl bottle', containerMl: 700 }];
+  const record = { id: 'w1', date: '2026-11-18', siteId: 'pub', productId: 'gin', itemName: 'Gin', unit: 'ml', quantity: 50, recordedBy: 'Staff', notes: '' };
+  const options = { documents: [], counts: [], transfers: [], cleaning: [], suppliers: [], sites: [{ id: 'pub', name: 'Pub' }], products, wastage: [record, { ...record, id: 'w2', productId: 'missing', itemName: 'Historical product', unit: 'each', quantity: 1 }], fromDate: '2026-11-18', toDate: '2026-11-18', showPrices: false };
+  const before = structuredClone(options);
+  try {
+    await f.load('@/lib/cellar-report-pdf').downloadCellarReportPdf(options);
+    const text = [...output.matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map(match => match[1].replace(/\\([\\()])/g, '$1')).join(' ');
+    assert.match(text, /25 ml per shot/); assert.match(text, /2 shots \(50 ml\)/);
+    assert.match(output, /Uncategorised/); assert.match(output, /Historical product/);
+    assert.ok(output.indexOf('25 ml per shot') < output.indexOf('Uncategorised'));
+    assert.deepEqual(options, before);
+  } finally { jsPDF.API.save = originalSave; }
 }));
