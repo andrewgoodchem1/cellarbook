@@ -27,7 +27,7 @@ import { toast } from "sonner";
 import { newProductSize, normalizedPack, productSizeGroups } from "@/lib/cellar-product-sizes";
 
 const categories = stockCategories;
-const draughtPackSizes = ["30L keg", "50L keg", "11 gallon keg", "9 gallon cask", "18 gallon cask"];
+const draughtPackSizes = ["20L keg", "30L keg", "50L keg", "11 gallon keg", "9 gallon cask", "18 gallon cask"];
 const bottleCountCategories: StockCategory[] = [...bottledDrinkCategories, "Spirits", "Wine"];
 
 function usesContainerDetails(category: StockCategory, unit: string) {

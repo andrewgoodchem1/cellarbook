@@ -2,6 +2,8 @@
 
 import { sortWastageReportRows, spiritWastageQuantityLabel, wastageCategory } from "@/lib/cellar-wastage-format";
 import { wastagePickerProducts, wastageGroupKey, wastageDisplayName, draughtWastageEstimate } from "@/lib/cellar-draught-wastage-groups";
+import { productsForPubDraught } from "@/lib/cellar-draught-setup";
+import { Checkbox } from "@/components/ui/checkbox";
 import { productsForPubWastage } from "@/lib/cellar-wastage-products";
 import WastageSyncPanel from "@/components/cellar-book/WastageSyncPanel";
 import PendingTransfersPanel from "@/components/cellar-book/PendingTransfersPanel";
@@ -306,13 +308,10 @@ export default function WastageView() {
   const canClean = canDo("record-cleaning");
   const cleaningSiteId = cleaningForm.siteId || (siteId !== "group" ? siteId : "");
   const cleaningSite = data.sites.find((site) => site.id === cleaningSiteId);
-  const configuredDraughtLines = (cleaningSite?.draughtLines ?? [])
-    .map((line) => ({ ...line, product: data.products.find((product) => product.id === line.productId) }))
-    .filter((line) => line.product?.category === "Draught");
-
-  const linePintsForSite = (selectedSiteId: string) => Object.fromEntries(
-    (data.sites.find((site) => site.id === selectedSiteId)?.draughtLines ?? []).map((line) => [line.productId, String(line.cleaningPints)]),
-  );
+  const cleaningProducts = cleaningSiteId ? productsForPubDraught(data.products, data.suppliers, cleaningSiteId)
+    .sort((a, b) => productLabel(a).localeCompare(productLabel(b), "en-GB", { numeric: true }) || a.pack.localeCompare(b.pack)) : [];
+  const selectedCleaningProducts = cleaningProducts.filter((product) => Object.hasOwn(cleaningForm.linePints, product.id));
+  const defaultCleaningPints = (productId: string) => cleaningSite?.draughtLines?.find((line) => line.productId === productId)?.cleaningPints ?? 3;
 
   const updateWastageLine = (index: number, field: "productId" | "quantity" | "unit", value: string) => {
     setWastageForm((current) => ({
@@ -325,7 +324,7 @@ export default function WastageView() {
 
   const openCleaningDialog = () => {
     const selectedSiteId = siteId !== "group" ? siteId : cleaningForm.siteId;
-    setCleaningForm((current) => ({ ...current, siteId: selectedSiteId, linePints: linePintsForSite(selectedSiteId) }));
+    setCleaningForm((current) => ({ ...current, siteId: selectedSiteId, linePints: {} }));
     setCleaningOpen(true);
   };
 
@@ -372,28 +371,27 @@ export default function WastageView() {
 
   const addCleaning = () => {
     const chosenSiteId = cleaningSiteId;
-    if (!chosenSiteId || !configuredDraughtLines.length || !cleaningForm.date || !cleaningForm.time || !cleaningForm.method.trim() || !cleaningForm.cleanedBy.trim()) {
-      toast.error("Choose a pub with draught lines set up, then add the cleaning details.");
+    if (!chosenSiteId || !selectedCleaningProducts.length || !cleaningForm.date || !cleaningForm.time || !cleaningForm.method.trim() || !cleaningForm.cleanedBy.trim()) {
+      toast.error("Choose a pub, select at least one draught product, then add the cleaning details.");
       return;
     }
-    const invalidLine = configuredDraughtLines.find((line) => {
-      const pints = Number(cleaningForm.linePints[line.productId]);
+    const invalidLine = selectedCleaningProducts.find((product) => {
+      const pints = Number(cleaningForm.linePints[product.id]);
       return !Number.isFinite(pints) || pints <= 0;
     });
     if (invalidLine) {
-      toast.error(`Enter a positive pint amount for ${invalidLine.product?.name ?? "each line"}.`);
+      toast.error(`Enter a positive pint amount for ${productLabel(invalidLine)}.`);
       return;
     }
-    const records = configuredDraughtLines.map((line): CleaningRecord => {
-      const product = line.product;
-      const pints = Number(cleaningForm.linePints[line.productId]);
+    const records = selectedCleaningProducts.map((product): CleaningRecord => {
+      const pints = Number(cleaningForm.linePints[product.id]);
       return {
         id: crypto.randomUUID(),
         date: cleaningForm.date,
         time: cleaningForm.time,
         siteId: chosenSiteId,
-        productId: line.productId,
-        lineName: product?.name ?? "Draught line",
+        productId: product.id,
+        lineName: productLabel(product),
         amountMl: Math.round(pints * MILLILITRES_PER_PINT),
         method: cleaningForm.method.trim(),
         cleanedBy: cleaningForm.cleanedBy.trim(),
@@ -405,7 +403,7 @@ export default function WastageView() {
     setStore((current) => ({ ...current, cleaning: [...records, ...current.cleaning] }));
     setCleaningOpen(false);
     setCleaningForm(emptyCleaningForm(siteId === "group" ? "" : siteId, today, timeNow));
-    toast.success(`${records.length} line-cleaning ${records.length === 1 ? "record" : "records"} saved to your shared stock book.`);
+    toast.success(`${records.length} line-cleaning ${records.length === 1 ? "record" : "records"} queued to save. Wait for Saved.`);
   };
 
   const periodLabel = period === "day" ? "today" : period === "week" ? "this week" : "this month";
@@ -642,30 +640,42 @@ export default function WastageView() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="font-heading text-2xl">Log a line clean</DialogTitle>
-            <DialogDescription>Record the pints drawn off each configured draught line, the cleaning method and who completed it.</DialogDescription>
+            <DialogDescription>Select any draught products supplied to this pub, even if they are not connected in draught setup. Record only the products you cleaned.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="cleaning-site">Pub</Label>
-              <Select value={cleaningForm.siteId || (siteId !== "group" ? siteId : "choose-site")} onValueChange={(value) => value && setCleaningForm({ ...cleaningForm, siteId: value === "choose-site" ? "" : value, linePints: value === "choose-site" ? {} : linePintsForSite(value) })}>
+              <Select value={cleaningForm.siteId || (siteId !== "group" ? siteId : "choose-site")} onValueChange={(value) => value && setCleaningForm({ ...cleaningForm, siteId: value === "choose-site" ? "" : value, linePints: {} })}>
                 <SelectTrigger id="cleaning-site" className="w-full"><SelectValue placeholder="Choose a pub" /></SelectTrigger>
                 <SelectContent>{siteId === "group" && <SelectItem value="choose-site">Choose a pub</SelectItem>}{visibleSites.map((site) => <SelectItem key={site.id} value={site.id}>{site.name} · {site.town}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            {configuredDraughtLines.length ? (
+            {cleaningProducts.length ? (
               <div className="space-y-2 sm:col-span-2">
-                <p className="text-sm font-medium">Pints drawn off per line</p>
-                <div className="divide-y divide-border overflow-hidden rounded-md border border-border">
-                  {configuredDraughtLines.map((line) => (
-                    <div key={line.productId} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5">
-                      <div className="min-w-0"><p className="truncate text-sm font-medium">{line.product?.name}</p><p className="text-xs text-muted-foreground">{compactNumber(Number(cleaningForm.linePints[line.productId] || 0) * MILLILITRES_PER_PINT)} ml</p></div>
-                      <div className="flex shrink-0 items-center gap-2"><Input aria-label={`Pints drawn off for ${line.product?.name}`} type="number" min="0.1" step="0.1" className="w-24 tabular-nums" value={cleaningForm.linePints[line.productId] ?? String(line.cleaningPints)} onChange={(event) => setCleaningForm((current) => ({ ...current, linePints: { ...current.linePints, [line.productId]: event.target.value } }))} /><span className="text-xs text-muted-foreground">pints</span></div>
-                    </div>
-                  ))}
+                <p className="text-sm font-medium">Choose products and pints drawn off</p>
+                <p className="text-xs text-muted-foreground">Only ticked products are recorded. Configured lines use their saved pint amount; other products start at 3 pints.</p>
+                <div className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                  {cleaningProducts.map((product) => {
+                    const selected = Object.hasOwn(cleaningForm.linePints, product.id);
+                    return (
+                      <div key={product.id} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Checkbox id={`clean-product-${product.id}`} checked={selected} onCheckedChange={(checked) => setCleaningForm((current) => {
+                            const linePints = { ...current.linePints };
+                            if (checked) linePints[product.id] = String(defaultCleaningPints(product.id));
+                            else delete linePints[product.id];
+                            return { ...current, linePints };
+                          })} />
+                          <div className="min-w-0"><Label htmlFor={`clean-product-${product.id}`} className="block text-sm font-medium">{productLabel(product)}</Label><p className="text-xs text-muted-foreground">{product.pack} · {data.suppliers.find((supplier) => supplier.id === product.supplierId)?.name}</p>{selected && <p className="text-xs text-muted-foreground">{compactNumber(Number(cleaningForm.linePints[product.id] || 0) * MILLILITRES_PER_PINT)} ml</p>}</div>
+                        </div>
+                        {selected && <div className="flex shrink-0 items-center gap-2"><Input aria-label={`Pints drawn off for ${productLabel(product)} · ${product.pack}`} type="number" min="0.1" step="0.1" className="w-20 tabular-nums" value={cleaningForm.linePints[product.id]} onChange={(event) => setCleaningForm((current) => ({ ...current, linePints: { ...current.linePints, [product.id]: event.target.value } }))} /><span className="text-xs text-muted-foreground">pints</span></div>}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
-              <p className="rounded-md border border-dashed border-border bg-muted/40 p-3 text-sm text-muted-foreground sm:col-span-2">Set up this pub’s draught products first in <Link href="/sites" className="font-semibold text-primary underline underline-offset-4">Sites</Link>.</p>
+              <p className="rounded-md border border-dashed border-border bg-muted/40 p-3 text-sm text-muted-foreground sm:col-span-2">{cleaningSiteId ? "No active draught products supplied to this pub. Check its supplier assignments and product catalogue." : "Choose a pub to see its draught products."}</p>
             )}
             <div className="space-y-1.5"><Label htmlFor="cleaning-date">Date</Label><Input id="cleaning-date" type="date" value={cleaningForm.date} onChange={(event) => setCleaningForm({ ...cleaningForm, date: event.target.value })} /></div>
             <div className="space-y-1.5"><Label htmlFor="cleaning-time">Time</Label><Input id="cleaning-time" type="time" value={cleaningForm.time} onChange={(event) => setCleaningForm({ ...cleaningForm, time: event.target.value })} /></div>
@@ -675,7 +685,7 @@ export default function WastageView() {
             <div className="space-y-1.5"><Label htmlFor="cleaning-due">Next due <span className="font-normal text-muted-foreground">(optional)</span></Label><Input id="cleaning-due" type="date" value={cleaningForm.nextDueDate} onChange={(event) => setCleaningForm({ ...cleaningForm, nextDueDate: event.target.value })} /></div>
             <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="cleaning-notes">Notes <span className="font-normal text-muted-foreground">(optional)</span></Label><Textarea id="cleaning-notes" value={cleaningForm.notes} onChange={(event) => setCleaningForm({ ...cleaningForm, notes: event.target.value })} placeholder="Add anything the next shift should know" rows={3} /></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setCleaningOpen(false)}>Cancel</Button><Button onClick={addCleaning} disabled={!configuredDraughtLines.length}>Save cleaning records</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setCleaningOpen(false)}>Cancel</Button><Button onClick={addCleaning} disabled={!selectedCleaningProducts.length}>Save cleaning records</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

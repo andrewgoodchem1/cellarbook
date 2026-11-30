@@ -725,7 +725,7 @@ test('Products flags unlisted items and requires an explicit price before admin 
     '@/lib/cellar-draught-types': f.load('@/lib/cellar-draught-types'),
     '@/lib/cellar-product-sizes': f.load('@/lib/cellar-product-sizes'),
     '@/lib/cellar-utils': { formatQuantity: String, money: String, siteName: () => 'Pub', supplierName: () => 'Supplier' },
-    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { counts: [count], products: [], suppliers: [{ id: 'supplier', name: 'Supplier', sites: ['pub'] }], sites: [{ id: 'pub', name: 'Pub' }] }, siteId: 'pub', role: 'Group Admin', canDo: () => true, allowedSiteIds: ['pub'], resolveCountItem: (...args) => { resolved = args; return true; } }) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data: { counts: [count], products: [], suppliers: [{ id: 'supplier', name: 'Supplier', sites: ['pub'] }], sites: [{ id: 'pub', name: 'Pub' }] }, siteId: 'pub', role: 'Group Admin', canDo: () => true, allowedSiteIds: ['pub'], addProduct: product => { resolved = ['new', 'new', product]; return true; }, resolveCountItem: (...args) => { resolved = args; return true; } }) },
   });
   const render = () => { index = 0; return View(); };
   let tree = render();
@@ -740,6 +740,12 @@ test('Products flags unlisted items and requires an explicit price before admin 
   assert.equal(resolved[0], 'count'); assert.equal(resolved[1], 'item');
   assert.equal(resolved[2].supplierId, 'supplier'); assert.equal(resolved[2].cost, 7.5);
   assert.equal(resolved[2].unit, 'bottle'); assert.equal(resolved[2].stock.pub, 0);
+  states[formIndex] = { ...states[formIndex], category: 'Draught', unit: 'keg', pack: '30L keg' };
+  tree = render();
+  const pack = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(child => child.props?.id === 'product-pack'));
+  assert.ok(nodes(pack).some(n => n.props?.value === '20L keg'), '20L is a preset option, not custom text');
+  pack.props.onValueChange('20L keg'); tree = render(); save();
+  assert.equal(resolved[2].pack, '20L keg'); assert.equal(resolved[2].unit, 'keg');
 }));
 
 test('100ml deal makes two cocktails: portion, ingredient cost and explicit overrides', () => withFixture(async f => {
@@ -2051,6 +2057,7 @@ test('wastage form offers saved mixes as full pours, previews premix and mixers,
   let index, submitted;
   const form = { date: '2026-11-18', siteId: 'pub', lines: [{ productId: 'mix', quantity: '1', unit: '' }], recordedBy: '', notes: 'Dropped deal' };
   const View = component('WastageView', {
+    '@/lib/cellar-draught-setup': f.load('@/lib/cellar-draught-setup'),
     '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : n === 9 ? form : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
@@ -2231,6 +2238,7 @@ test('wastage view shows destinations and exports transfer-only sheets without e
   data.transfers = [{ id: 't', date: '2026-11-18', productId: 'vodka', quantity: 1, unit: 'bottle', fromSiteId: 'pub', toSiteId: 'pub', toLocation: 'Kitchen', transferredBy: 'Alex', notes: '' }];
   let showPrices = true, index, csv, pdf;
   const View = component('WastageView', {
+    '@/lib/cellar-draught-setup': f.load('@/lib/cellar-draught-setup'),
     '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     react: { useState: initial => { const n = index++; return [n === 2 ? '2026-11-18' : initial, () => {}]; }, useEffect: () => {}, useMemo: fn => fn() },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
@@ -3020,6 +3028,7 @@ test('wastage view offers Bare Bones once without pack labels and exports combin
   let index, pdf, submitted;
   const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
   const View = component('WastageView', {
+    '@/lib/cellar-draught-setup': f.load('@/lib/cellar-draught-setup'),
     '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
     react: { useState: initial => { const i = index++; return [i === 2 ? '2026-11-18' : i === 9 ? { date: '2026-11-18', siteId: 'pub', lines: [{ productId: '30', quantity: '500', unit: 'ml' }], recordedBy: '', notes: '' } : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn() },
@@ -3080,6 +3089,7 @@ test('wastage form lists only selected-pub products, places Add item last and re
   let hooks = [], index;
   const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers'];
   const View = component('WastageView', {
+    '@/lib/cellar-draught-setup': f.load('@/lib/cellar-draught-setup'),
     '@/lib/cellar-wastage-format': f.load('@/lib/cellar-wastage-format'),
     ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
     react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = i === 2 ? '2026-11-18' : i === 9 ? { date: '2026-11-18', siteId: 'pub', lines: [{ productId: 'vodka', quantity: '25', unit: 'ml' }], recordedBy: '', notes: 'Keep notes' } : initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useEffect() {}, useMemo: fn => fn() },
@@ -3206,6 +3216,7 @@ test('wastage CSV and PDF exports share category order and shot totals without c
   let index, csv, pdf, showPrices = true;
   const modules = ['cellar-data','cellar-draught-wastage','cellar-draught-wastage-groups','cellar-wastage-products','cellar-soft-drink-wastage','cellar-recipe-wastage','cellar-wastage-transfers','cellar-wastage-format'];
   const View = component('WastageView', {
+    '@/lib/cellar-draught-setup': f.load('@/lib/cellar-draught-setup'),
     ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
     react: { useState: initial => { const i = index++; return [i === 2 ? '2026-11-18' : initial, () => {}]; }, useEffect() {}, useMemo: fn => fn() },
     '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: () => 'Pub', money: String, downloadCsv: (name, rows) => { csv = rows; } },
@@ -3244,4 +3255,64 @@ test('combined paperwork PDF keeps wastage category sections and 25 ml spirit sh
     assert.ok(output.indexOf('25 ml per shot') < output.indexOf('Uncategorised'));
     assert.deepEqual(options, before);
   } finally { jsPDF.API.save = originalSave; }
+}));
+
+
+test('line cleaning selects unconnected draught products, records only checked rows and clears on pub changes', () => withFixture(async f => {
+  const data = f.workspace.emptyCellarPayload().data;
+  data.sites = [{ id: 'pub', name: 'Pub', draughtLines: [{ productId: 'connected', cleaningPints: 4 }] }, { id: 'privatePub', name: 'Other pub' }];
+  data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub'] }, { id: 'other', sites: ['privatePub'] }, { id: 'retired', sites: ['pub'], archived: true }];
+  const base = { name: 'Beer', category: 'Draught', unit: 'keg', pack: '20L keg', supplierId: 's', stock: { pub: 8 }, opening: { pub: 8 }, cost: 70 };
+  data.products = [
+    { ...base, id: 'connected' }, { ...base, id: 'unconnected', name: 'Cider', draughtType: 'Draught cider' },
+    { ...base, id: 'cask', name: 'Ale', pack: '9 gallon cask', unit: 'cask' },
+    { ...base, id: 'archived', archived: true }, { ...base, id: 'foreign', supplierId: 'other' },
+    { ...base, id: 'retired-supplier', supplierId: 'retired' }, { ...base, id: 'spirit', category: 'Spirits' },
+  ];
+  const before = structuredClone(data);
+  let index = 0, states = [], operations = { wastage: [], cleaning: [] }, errors = [];
+  const modules = ['cellar-data', 'cellar-draught-setup', 'cellar-draught-wastage', 'cellar-draught-wastage-groups', 'cellar-wastage-products', 'cellar-soft-drink-wastage', 'cellar-recipe-wastage', 'cellar-wastage-transfers', 'cellar-wastage-format'];
+  const View = component('WastageView', {
+    ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
+    react: { useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }]; }, useEffect() {}, useMemo: fn => fn() },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'pub', allowedSiteIds: ['pub', 'privatePub'], canDo: () => true, ready: true, memberName: 'Staff', operations, setOperations: fn => { operations = fn(operations); } }) },
+    sonner: { toast: { success() {}, error: message => errors.push(message) } },
+  });
+  const render = () => { index = 0; return View(); };
+  const button = label => nodes(render()).find(n => n.props?.children === label);
+  const check = (id, value) => nodes(render()).find(n => n.props?.id === `clean-product-${id}`).props.onCheckedChange(value);
+  const input = id => nodes(render()).find(n => n.props?.id === id);
+  render();
+  states[10] = { ...states[10], siteId: 'pub', date: '2026-11-30', time: '10:30', method: 'Solution', cleanedBy: 'Staff' };
+  assert.deepEqual(nodes(render()).filter(n => n.props?.id?.startsWith('clean-product-')).map(n => n.props.id).sort(), ['clean-product-cask', 'clean-product-connected', 'clean-product-unconnected']);
+  assert.equal(button('Save cleaning records').props.disabled, true);
+  check('connected', true); assert.equal(states[10].linePints.connected, '4');
+  check('connected', false); check('unconnected', true); assert.equal(states[10].linePints.unconnected, '3');
+  const pints = () => nodes(render()).find(n => n.props?.['aria-label']?.startsWith('Pints drawn off for Cider'));
+  pints().props.onChange({ target: { value: '' } }); button('Save cleaning records').props.onClick();
+  assert.equal(operations.cleaning.length, 0); assert.match(errors.pop(), /positive pint/);
+  pints().props.onChange({ target: { value: '2.5' } }); button('Save cleaning records').props.onClick();
+  assert.equal(operations.cleaning.length, 1); assert.equal(operations.cleaning[0].productId, 'unconnected');
+  assert.equal(operations.cleaning[0].amountMl, Math.round(2.5 * 568), 'preserves the existing cleaning pint conversion');
+  assert.equal(operations.cleaning[0].method, 'Solution'); assert.equal(operations.cleaning[0].cleanedBy, 'Staff');
+  check('cask', true);
+  nodes(render()).find(n => n.props?.onValueChange && nodes(n).some(child => child.props?.id === 'cleaning-site')).props.onValueChange('privatePub');
+  assert.deepEqual(states[10].linePints, {}); assert.equal(input('clean-product-foreign').props.checked, false);
+  assert.deepEqual(data, before, 'cleaning does not change setup, products or stock');
+  const snapshot = await f.workspace.readCellarSnapshot((await f.db.select().from(f.schema.cellarMembership))[0], 'admin');
+  snapshot.data = data;
+  snapshot.operations.cleaning = operations.cleaning;
+  f.as('admin');
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+  const [saved] = await f.db.select().from(f.schema.cellarWorkspace);
+  assert.equal(saved.payload.operations.cleaning[0].productId, 'unconnected', 'server persists an unconnected product');
+}));
+
+test('20 litre draught packs retain keg volume, counts and costs', () => withFixture(async f => {
+  const lib = f.load('@/lib/cellar-data');
+  const product = { category: 'Draught', unit: 'keg', pack: '20L keg', cost: 80 };
+  assert.equal(lib.stockUnitVolumeMl(product), 20000);
+  assert.equal(50 / lib.stockUnitVolumeMl(product) * product.cost, 0.2);
 }));
