@@ -35,7 +35,7 @@ export function downloadCellarCleaningReportPdf({ rows, fromDate, toDate, scopeN
     { label: "DATE RANGE / CLEANS", width: 32, get: (row: CellarCleaningReportRow) => `${row.dateRange}\n${row.cleanCount} cleans` },
     { label: "PUB", width: 24, get: (row: CellarCleaningReportRow) => row.site },
     { label: "LINE / PRODUCT", width: 30, get: (row: CellarCleaningReportRow) => row.line },
-    { label: "TOTAL DRAW-OFF", width: 20, get: (row: CellarCleaningReportRow) => `${row.amountMl.toLocaleString("en-GB")} ml` },
+    { label: "TOTAL DRAW-OFF", width: 20, get: (row: CellarCleaningReportRow) => `${(row.amountMl / 568).toLocaleString("en-GB", { maximumFractionDigits: 2 })} pints` },
     { label: "METHODS / SOLUTIONS", width: 30, get: (row: CellarCleaningReportRow) => row.methods || "—" },
     { label: "CLEANED BY", width: 24, get: (row: CellarCleaningReportRow) => row.cleanedBy || "—" },
     { label: "CHECKED BY", width: 24, get: (row: CellarCleaningReportRow) => row.checkedBy || "—" },

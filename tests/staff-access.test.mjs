@@ -3270,12 +3270,12 @@ test('line cleaning selects unconnected draught products, records only checked r
     { ...base, id: 'retired-supplier', supplierId: 'retired' }, { ...base, id: 'spirit', category: 'Spirits' },
   ];
   const before = structuredClone(data);
-  let index = 0, states = [], operations = { wastage: [], cleaning: [] }, errors = [];
+  let index = 0, states = [], operations = { wastage: [], cleaning: [] }, errors = [], csv;
   const modules = ['cellar-data', 'cellar-draught-setup', 'cellar-draught-wastage', 'cellar-draught-wastage-groups', 'cellar-wastage-products', 'cellar-soft-drink-wastage', 'cellar-recipe-wastage', 'cellar-wastage-transfers', 'cellar-wastage-format'];
   const View = component('WastageView', {
     ...Object.fromEntries(modules.map(name => [`@/lib/${name}`, f.load(`@/lib/${name}`)])),
     react: { useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }]; }, useEffect() {}, useMemo: fn => fn() },
-    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String },
+    '@/lib/cellar-utils': { formatQuantity: String, dateLabel: String, siteName: id => id, money: String, downloadCsv: (name, rows) => { csv = rows; } },
     '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
     '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ data, siteId: 'pub', allowedSiteIds: ['pub', 'privatePub'], canDo: () => true, ready: true, memberName: 'Staff', operations, setOperations: fn => { operations = fn(operations); } }) },
     sonner: { toast: { success() {}, error: message => errors.push(message) } },
@@ -3293,10 +3293,26 @@ test('line cleaning selects unconnected draught products, records only checked r
   const pints = () => nodes(render()).find(n => n.props?.['aria-label']?.startsWith('Pints drawn off for Cider'));
   pints().props.onChange({ target: { value: '' } }); button('Save cleaning records').props.onClick();
   assert.equal(operations.cleaning.length, 0); assert.match(errors.pop(), /positive pint/);
-  pints().props.onChange({ target: { value: '2.5' } }); button('Save cleaning records').props.onClick();
+  pints().props.onChange({ target: { value: '2.5' } });
+  const form = nodes(render()).find(n => n.type === 'DialogContent' && nodes(n).some(child => child.props?.id === 'cleaning-site'));
+  const formText = nodes(form).flatMap(n => [n.props?.children].flat(Infinity)).filter(v => typeof v === 'string').join(' ');
+  assert.doesNotMatch(formText, /\bml\b/);
+  assert.ok(nodes(form).some(n => n.props?.htmlFor === pints().props.id && n.props?.children === 'Pints drawn off'));
+  button('Save cleaning records').props.onClick();
   assert.equal(operations.cleaning.length, 1); assert.equal(operations.cleaning[0].productId, 'unconnected');
   assert.equal(operations.cleaning[0].amountMl, Math.round(2.5 * 568), 'preserves the existing cleaning pint conversion');
   assert.equal(operations.cleaning[0].method, 'Solution'); assert.equal(operations.cleaning[0].cleanedBy, 'Staff');
+  // Show saved volumes in every register mode and export only pints, not ml.
+  states[0] = 'cleaning'; states[2] = '2026-11-30';
+  for (const period of ['day', 'week', 'month']) {
+    states[1] = period;
+    const text = nodes(render()).flatMap(n => [n.props?.children].flat(Infinity)).filter(v => typeof v === 'string').join(' ');
+    assert.match(text, /2.5\s+pints/);
+    assert.doesNotMatch(text, /1,?420 ml/);
+  }
+  nodes(render()).find(n => n.type === 'Button' && [n.props?.children].flat().some(child => typeof child === 'string' && child.trim() === 'CSV')).props.onClick();
+  assert.equal(csv[0].includes('Total draw-off (ml)'), false);
+  assert.equal(csv[1][csv[0].indexOf('Total draw-off (pints)')], '2.5');
   check('cask', true);
   nodes(render()).find(n => n.props?.onValueChange && nodes(n).some(child => child.props?.id === 'cleaning-site')).props.onValueChange('privatePub');
   assert.deepEqual(states[10].linePints, {}); assert.equal(input('clean-product-foreign').props.checked, false);
@@ -3315,4 +3331,26 @@ test('20 litre draught packs retain keg volume, counts and costs', () => withFix
   const product = { category: 'Draught', unit: 'keg', pack: '20L keg', cost: 80 };
   assert.equal(lib.stockUnitVolumeMl(product), 20000);
   assert.equal(50 / lib.stockUnitVolumeMl(product) * product.cost, 0.2);
+}));
+
+
+test('cleaning PDF exports show pints only and retain source amounts', () => withFixture(async f => {
+  const { jsPDF } = nativeRequire('jspdf');
+  const originalSave = jsPDF.API.save;
+  let output, pages;
+  jsPDF.API.save = function () { output = this.output(); pages = this.getNumberOfPages(); return this; };
+  const row = { dateRange: '30/11/2026', site: 'Pub', line: 'Beer', cleanCount: 1, amountMl: 1420, methods: 'Solution', cleanedBy: 'Staff', checkedBy: '', nextDueDate: '', notes: '' };
+  const rows = Array.from({ length: 70 }, (_, i) => ({ ...row, amountMl: i % 2 ? 1704 : 1420 }));
+  const before = structuredClone(rows);
+  try {
+    f.load('@/lib/cellar-cleaning-report').downloadCellarCleaningReportPdf({ rows, fromDate: '2026-11-30', toDate: '2026-11-30', scopeName: 'Pub' });
+    assert.ok(pages > 1); assert.match(output, /2.5 pints/); assert.match(output, /3 pints/);
+    assert.doesNotMatch(output, /(?:1,?420|1,?704) ml/); assert.deepEqual(rows, before);
+    const record = { id: 'c', date: '2026-11-30', time: '10:00', siteId: 'pub', productId: 'beer', lineName: 'Beer', amountMl: 1420, method: 'Solution', cleanedBy: 'Staff', checkedBy: '', nextDueDate: '', notes: '' };
+    const options = { documents: [], counts: [], transfers: [], wastage: [], cleaning: [record, { ...record, id: 'legacy', amountMl: undefined }], suppliers: [], sites: [{ id: 'pub', name: 'Pub', draughtLines: [{ productId: 'beer', cleaningPints: 3 }] }], products: [], fromDate: '2026-11-30', toDate: '2026-11-30', showPrices: false };
+    const saved = structuredClone(options);
+    await f.load('@/lib/cellar-report-pdf').downloadCellarReportPdf(options);
+    assert.match(output, /2.5 pints/); assert.match(output, /3 pints/); assert.match(output, /Not recorded/);
+    assert.doesNotMatch(output, /1,?420 ml/); assert.deepEqual(options, saved);
+  } finally { jsPDF.API.save = originalSave; }
 }));

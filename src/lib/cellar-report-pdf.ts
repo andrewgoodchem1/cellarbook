@@ -390,7 +390,7 @@ export async function downloadCellarReportPdf(options: CellarReportPdfOptions): 
     const actualPints = record.amountMl === undefined ? null : record.amountMl / 568;
     const actualDrawOff = record.amountMl === undefined
       ? "Not recorded"
-      : `${quantity(record.amountMl)} ml · ${quantity(actualPints ?? 0)} pints`;
+      : `${quantity(actualPints ?? 0)} pints`;
     const details = [
       record.method,
       record.cleanedBy ? `Cleaned by ${record.cleanedBy}` : "",
