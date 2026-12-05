@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "@fontsource/instrument-serif/400.css";
 import "@fontsource-variable/inter";
@@ -12,6 +12,8 @@ export const metadata: Metadata = {
   title: "CellarBook | Pub stock, all in one place",
   description: "Keep deliveries, supplier credits and pub stock counts together across every site.",
 };
+
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default function RootLayout({
   children,

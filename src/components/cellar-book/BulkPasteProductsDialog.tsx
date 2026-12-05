@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import { useMemo, useState } from "react";
 import { ClipboardPaste, PackagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -65,6 +67,7 @@ function splitDelimitedRow(row: string, separator: string): string[] {
 }
 
 function categoryDefaults(category: StockCategory) {
+  if (category === "Spirits") return { pack: "", containerMl: "700", containersPerCase: "", unit: "each" };
   if (category === "Draught") return { pack: "30L keg", containerMl: "", containersPerCase: "", unit: "keg" };
   if (bottleCountCategories.includes(category) || category === "Soft Drinks") return { pack: "", containerMl: "330", containersPerCase: "24", unit: "case" };
   return { pack: "each", containerMl: "", containersPerCase: "", unit: "each" };
@@ -126,18 +129,19 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
       if (!Number.isFinite(par) || par < 0) return { ...row, issue: "Par must be zero or more." };
       if (!Number.isFinite(cost) || cost < 0) return { ...row, issue: "Cost must be zero or more." };
       const unit = row.unit.trim() || "each";
+      if (category === "Spirits" && !["each", "bottle"].includes(unit)) return { ...row, issue: "Spirits are counted per individual bottle. Set Unit to each and Cost/Par per bottle." };
       const tracksLiquidVolume = bottleCountCategories.includes(category) || (category === "Soft Drinks" && unit !== "litre");
       const containerMl = tracksLiquidVolume ? Number(row.containerMl) || inferContainerMl(row.pack) : undefined;
-      const bottlesPerCase = tracksLiquidVolume ? Number(row.containersPerCase) || inferCaseSize(row.pack) : undefined;
+      const bottlesPerCase = tracksLiquidVolume && unit === "case" ? Number(row.containersPerCase) || inferCaseSize(row.pack) : undefined;
       if (!tracksLiquidVolume && !row.pack.trim()) return { ...row, issue: "Add a pack or format." };
       if (tracksLiquidVolume && (!containerMl || !Number.isInteger(containerMl) || containerMl <= 0)) return { ...row, issue: "Add a valid bottle or container volume in ml, or use a legacy Pack column." };
-      if (tracksLiquidVolume && (!bottlesPerCase || ![6, 12, 15, 24].includes(bottlesPerCase))) return { ...row, issue: "Containers per case must be 6, 12, 15 or 24." };
+      if (tracksLiquidVolume && unit === "case" && (!bottlesPerCase || !Number.isInteger(bottlesPerCase) || bottlesPerCase <= 0)) return { ...row, issue: "Enter a positive whole-number case size." };
       const product: Product = {
         id: "",
         name: row.name.trim(),
         flavour: row.flavour.trim() || undefined,
         category,
-        pack: tracksLiquidVolume ? `${bottlesPerCase} × ${containerMl}ml` : row.pack.trim(),
+        pack: tracksLiquidVolume ? unit === "case" ? `${bottlesPerCase} × ${containerMl}ml` : `${containerMl}ml each` : row.pack.trim(),
         unit,
         bottlesPerCase,
         containerMl,
@@ -229,10 +233,10 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
             </div>
             {defaultUsesContainers && <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5"><Label htmlFor="bulk-product-container-volume">Default container volume (ml)</Label><Input id="bulk-product-container-volume" type="number" min="1" step="1" value={defaultContainerMl} onChange={(event) => setDefaultContainerMl(event.target.value)} placeholder="e.g. 330" /></div>
-              <div className="space-y-1.5"><Label htmlFor="bulk-product-case-quantity">Default containers per case</Label><Select value={defaultContainersPerCase || "unset"} onValueChange={(value) => value && setDefaultContainersPerCase(value === "unset" ? "" : value)}><SelectTrigger id="bulk-product-case-quantity" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unset">Choose containers</SelectItem>{[6, 12, 15, 24].map((size) => <SelectItem key={size} value={String(size)}>{size} containers</SelectItem>)}</SelectContent></Select></div>
+              {defaultUnit === "case" && <div className="space-y-1.5"><Label htmlFor="bulk-product-case-quantity">Default containers per case</Label><Input id="bulk-product-case-quantity" type="number" min="1" step="1" value={defaultContainersPerCase} onChange={(event) => setDefaultContainersPerCase(event.target.value)} placeholder="e.g. 24" /></div>}
             </div>}
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5"><Label htmlFor="bulk-product-unit">Count unit</Label><Input id="bulk-product-unit" value={defaultUnit} onChange={(event) => setDefaultUnit(event.target.value)} placeholder="case, keg, each" /></div>
+              <div className="space-y-1.5"><Label htmlFor="bulk-product-unit">Count unit</Label><Input id="bulk-product-unit" readOnly={defaultCategory === "Spirits"} value={defaultUnit} onChange={(event) => setDefaultUnit(event.target.value)} placeholder="case, keg, each" /></div>
               <div className="space-y-1.5"><Label htmlFor="bulk-product-par">Default par</Label><Input id="bulk-product-par" type="number" min="0" value={defaultPar} onChange={(event) => setDefaultPar(event.target.value)} /></div>
             </div>
             {showPrices && <div className="space-y-1.5"><Label htmlFor="bulk-product-cost">Default cost (£)</Label><Input id="bulk-product-cost" type="number" min="0" step="0.01" value={defaultCost} onChange={(event) => setDefaultCost(event.target.value)} /></div>}
@@ -244,14 +248,14 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
           </div>
           {text.trim() && <section aria-live="polite" className="rounded-md border border-border bg-muted/20">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-              <p className="text-sm font-medium">Reviewing {reviewedRows.length} {reviewedRows.length === 1 ? "row" : "rows"}</p>
-              <p className="text-xs tabular-nums text-muted-foreground">{readyRows.length} ready · {issueCount} need attention · {duplicateCount} already listed</p>
+              <p className="text-sm font-medium">Reviewing {formatQuantity(reviewedRows.length)} {reviewedRows.length === 1 ? "row" : "rows"}</p>
+              <p className="text-xs tabular-nums text-muted-foreground">{formatQuantity(readyRows.length)} ready · {formatQuantity(issueCount)} need attention · {formatQuantity(duplicateCount)} already listed</p>
             </div>
             <ul className="max-h-48 divide-y divide-border overflow-y-auto">
               {reviewedRows.map((row) => <li key={`${row.line}-${row.name}`} className="flex min-w-0 items-start justify-between gap-3 px-3 py-2 text-sm">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{row.name || `Row ${row.line}`}{row.flavour.trim() ? <span className="font-normal text-muted-foreground"> · {row.flavour.trim()}</span> : null}</p>
-                  <p className="truncate text-xs text-muted-foreground">{row.category} · {row.containerMl || row.containersPerCase ? `${row.containerMl || "?"} ml · ${row.containersPerCase || "?"} per case` : row.pack || "No packaging details"} · {row.unit || defaultUnit}</p>
+                  <p className="truncate text-xs text-muted-foreground">{row.category} · {row.containerMl || row.containersPerCase ? `${row.containerMl || "?"} ml${row.unit === "case" ? ` · ${row.containersPerCase || "?"} per case` : " per bottle"}` : row.pack || "No packaging details"} · {row.unit || defaultUnit}</p>
                 </div>
                 <span className={row.issue ? "shrink-0 text-xs text-destructive" : row.duplicate ? "shrink-0 text-xs text-muted-foreground" : "shrink-0 text-xs text-primary"}>{row.issue ?? (row.duplicate ? "Already listed" : "Ready")}</span>
               </li>)}
@@ -260,7 +264,7 @@ export default function BulkPasteProductsDialog({ open, suppliers, products, sit
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => closeDialog(false)}>Cancel</Button>
-          <Button className="gap-2" onClick={addProducts} disabled={!readyRows.length || issueCount > 0}><PackagePlus size={15} /> Add {readyRows.length} {readyRows.length === 1 ? "product" : "products"}</Button>
+          <Button className="gap-2" onClick={addProducts} disabled={!readyRows.length || issueCount > 0}><PackagePlus size={15} /> Add {formatQuantity(readyRows.length)} {readyRows.length === 1 ? "product" : "products"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

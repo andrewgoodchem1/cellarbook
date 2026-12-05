@@ -26,7 +26,7 @@ function isInPeriod(date: string, period: UsagePeriod, today: string) {
 const helpResources = [
   {
     title: "Receive supplier deliveries",
-    description: "Add delivery notes, review the extracted lines, match products, and confirm stock updates.",
+    description: "Enter delivery notes manually, match products, and confirm stock updates.",
     href: "/inbox",
     label: "Open document inbox",
     icon: FileText,

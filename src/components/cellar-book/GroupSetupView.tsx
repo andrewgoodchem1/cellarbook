@@ -54,7 +54,9 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
           }
         }
       }
-      await createCellarGroup(groupName, importedPayload);
+      const created = await createCellarGroup(groupName, importedPayload);
+      if (created.error) throw new Error(created.error);
+      if (!created.groupId) throw new Error("The organisation could not be created.");
       let failedPhotoTransfers = 0;
       const legacyPhotos = importedData?.documents.filter((document) => document.sourcePhotoId && !/^https:\/\//i.test(document.sourcePhotoId)) ?? [];
       const legacyPhotoIds = legacyPhotos.map((document) => document.sourcePhotoId as string);
@@ -72,7 +74,7 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
             failedPhotoTransfers += 1;
             continue;
           }
-          const target = await startCellarPhotoUpload({ filename: `paperwork-${photoUrls.size + 1}`, contentType, size: photo.size, siteId: sourceDocument.siteId, documentType: sourceDocument.type });
+          const target = await startCellarPhotoUpload({ filename: `paperwork-${photoUrls.size + 1}`, contentType, size: photo.size, siteId: sourceDocument.siteId, documentType: sourceDocument.type }, created.groupId);
           const response = await fetch(target.uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: photo });
           if (!response.ok) {
             failedPhotoTransfers += 1;
@@ -84,14 +86,15 @@ export default function GroupSetupView({ memberName }: { memberName: string }) {
         }
       }
       if (photoUrls.size) {
-        const snapshot = await getCellarSnapshot();
+        const snapshot = await getCellarSnapshot(created.groupId);
         const updatePhoto = (document: CellarDocument) => ({ ...document, sourcePhotoId: document.sourcePhotoId ? photoUrls.get(document.sourcePhotoId) ?? document.sourcePhotoId : undefined });
-        await saveCellarSnapshot({
+        const result = await saveCellarSnapshot({
           data: { ...snapshot.data, documents: snapshot.data.documents.map(updatePhoto) },
           reviewDrafts: snapshot.reviewDrafts.map((draft) => ({ ...draft, document: updatePhoto(draft.document) })),
           operations: snapshot.operations,
           rolePermissionOverrides: snapshot.rolePermissionOverrides,
-        }, snapshot.revision);
+        }, snapshot.revision, snapshot.groupId);
+        if (result.conflict) throw new Error("New changes arrived during import. Your browser records have been kept; retry the import before clearing them.");
       }
       if (!failedPhotoTransfers && importedData) {
         window.localStorage.removeItem(savedDataKey);
