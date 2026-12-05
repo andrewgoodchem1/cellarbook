@@ -1,5 +1,7 @@
 "use client";
 
+import { formatQuantity } from "@/lib/cellar-utils";
+
 import Link from "next/link";
 import { useMemo } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Beer, Boxes, CircleAlert, FileCheck2, FileClock, PoundSterling, Truck } from "lucide-react";
@@ -7,6 +9,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Button } from "@/components/ui/button";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import CellarStatus from "@/components/cellar-book/CellarStatus";
+import DashboardGreeting from "@/components/cellar-book/DashboardGreeting";
 import { dateLabel, money, siteName, stockValue, supplierName as getSupplierName } from "@/lib/cellar-utils";
 
 const weekStarts = ["2026-09-30", "2026-10-07", "2026-10-14", "2026-10-21", "2026-10-28", "2026-11-04"];
@@ -56,8 +59,7 @@ export default function DashboardView() {
     <div className="space-y-7">
       <section className="flex flex-col gap-3 border-b border-[var(--paper-line)] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Wednesday · 11 November 2026</p>
-          <h2 className="mt-1 font-heading text-3xl tracking-tight sm:text-4xl">Good morning, {greetingName}.</h2>
+          <DashboardGreeting name={greetingName} />
           <p className="mt-1 text-sm text-muted-foreground">Here’s what needs your attention across {siteId === "group" ? "the group" : siteName(siteId, sites)}.</p>
         </div>
         {canDo("upload-any") || canDo("upload-delivery") ? <Button nativeButton={false} render={<Link href="/inbox?upload=1" />} className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Add a document</Button> : <Button nativeButton={false} render={<Link href="/inbox" />} variant="outline" className="h-10 gap-2 self-start sm:self-auto"><FileCheck2 size={16} /> Review inbox</Button>}
@@ -95,7 +97,7 @@ export default function DashboardView() {
         </article>
 
         <article className="min-w-0 rounded-md border border-border bg-card p-4 sm:p-5">
-          <div className="flex items-start justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Needs attention</p><h3 className="mt-1 font-heading text-[24px]">Before the next count</h3></div><span className="rounded-sm bg-warning/10 px-2 py-1 text-[10px] font-semibold text-warning">{attention.length} open</span></div>
+          <div className="flex items-start justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Needs attention</p><h3 className="mt-1 font-heading text-[24px]">Before the next count</h3></div><span className="rounded-sm bg-warning/10 px-2 py-1 text-[10px] font-semibold text-warning">{formatQuantity(attention.length)} open</span></div>
           <div className="mt-4 divide-y divide-border">
             {attention.length === 0 ? <p className="py-5 text-sm text-muted-foreground">You’re all caught up. Nothing needs review.</p> : attention.map(({ document, title, detail, tone }) => (
               <Link key={`${document.id}-${title}`} href={`/documents/${document.id}`} className="flex min-w-0 items-start gap-3 py-3 first:pt-0 last:pb-0 hover:bg-muted/50">
@@ -129,7 +131,7 @@ export default function DashboardView() {
               const supplierDocs = documents.filter((document) => document.supplierId === supplier.id);
               return <div key={supplier.id} className="flex min-w-0 items-center gap-3">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full border border-border bg-background text-xs font-bold text-primary">{supplier.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span>
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{supplier.name}</span><span className="block truncate text-xs text-muted-foreground">{supplierDocs.length} docs · last {dateLabel(supplier.lastDelivery)}</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{supplier.name}</span><span className="block truncate text-xs text-muted-foreground">{formatQuantity(supplierDocs.length)} docs · last {dateLabel(supplier.lastDelivery)}</span></span>
                 <span className="text-right text-sm font-semibold tabular-nums">{visibleMoney ? money(supplier.spend / 6) : `${[12, 9, 6, 5][index]} lines`}</span>
               </div>;
             })}

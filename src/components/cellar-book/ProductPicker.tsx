@@ -1,11 +1,12 @@
 "use client";
 
+import { productSections } from "@/lib/cellar-draught-types";
 import { useState } from "react";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { productLabel, stockCategories, type Product } from "@/lib/cellar-data";
+import { productLabel, type Product } from "@/lib/cellar-data";
 
 interface ProductPickerProps {
   products: Product[];
@@ -32,8 +33,7 @@ export default function ProductPicker({ products, productId, onSelect }: Product
                 <span className="min-w-0 flex-1 truncate">Leave unmatched</span>{!productId && <Check size={14} className="shrink-0" />}
               </CommandItem>
             </CommandGroup>
-            {stockCategories.map((category) => {
-              const categoryProducts = products.filter((product) => product.category === category);
+            {productSections(products).map(({ label: category, products: categoryProducts }) => {
               if (!categoryProducts.length) return null;
               return (
                 <CommandGroup key={category} heading={category}>

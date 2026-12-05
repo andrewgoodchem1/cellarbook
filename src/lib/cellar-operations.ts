@@ -9,6 +9,10 @@ export interface WastageRecord {
   quantity: number;
   unit: string;
   reason?: WastageReason;
+  /** Frozen full-pour deductions; legacy records have no stock effect. */
+  recipeWastage?: { recipeId: string; premixMl: number; pours: number; mixers: Array<{ productId: string; name: string; quantityMl: number; stockQuantity: number; stockUnit: string }>; estimatedCost: number };
+  /** Water parts per one syrup part at time of finished-drink wastage entry. */
+  postMixWaterParts?: number;
   recordedBy: string;
   notes: string;
 }
