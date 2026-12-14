@@ -3354,3 +3354,74 @@ test('cleaning PDF exports show pints only and retain source amounts', () => wit
     assert.doesNotMatch(output, /1,?420 ml/); assert.deepEqual(options, saved);
   } finally { jsPDF.API.save = originalSave; }
 }));
+
+// History is server-owned and deliberately absent from browser snapshots. A small
+// valid edit must not be limited by how much audit history the group already has.
+async function seedLargeCountHistory(f) {
+  const payload = f.workspace.emptyCellarPayload();
+  payload.data.sites = [{ id: 'pub', name: 'Pub' }, { id: 'privatePub', name: 'Other pub' }];
+  payload.data.suppliers = [{ id: 's', name: 'Supplier', sites: ['pub', 'privatePub'], categories: ['Wine'] }];
+  payload.data.products = [{ id: 'wine', name: 'Wine', category: 'Wine', supplierId: 's', pack: '750ml', unit: 'bottle', cost: 5, par: 3, stock: { pub: 10, privatePub: 17 }, opening: {} }];
+  const at = new Date().toISOString();
+  const audit = Array.from({ length: 4000 }, (_, i) => ({
+    id: `event-${i}`, actorId: 'admin', actorName: 'Admin', at, action: 'Updated',
+    changes: [{ productId: 'wine', product: 'Wine · 750ml', unit: 'bottle', area: 'Bar', before: 1, after: 2, checkedBefore: true, checkedAfter: true }],
+    removed: [], restored: [], areasChanged: false, notes: [],
+  }));
+  payload.data.counts = [{ id: 'count', date: at.slice(0, 10), siteId: 'pub', type: 'Full', status: 'In progress', takenBy: 'Admin', quantities: { wine: 0 }, expected: { wine: 10 }, locations: f.load('@/lib/cellar-count-locations').freshCountLocations(), progress: {}, audit }];
+  assert.ok(Buffer.byteLength(JSON.stringify(payload)) > 850_000);
+  await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
+  return payload;
+}
+
+for (const operation of ['product', 'wastage', 'count']) {
+  test(`${operation} saves with more than 850KB of retained count history without losing records`, () => withFixture(async f => {
+    const original = await seedLargeCountHistory(f);
+    f.as('admin');
+    const snapshot = await f.actions.getCellarSnapshot('group');
+    assert.equal(snapshot.data.counts[0].audit, undefined, 'history stays off the wire');
+    if (operation === 'product') snapshot.data.products.push({ ...original.data.products[0], id: 'new-product', name: 'New wine', stock: { pub: 0, privatePub: 0 }, opening: {} });
+    if (operation === 'wastage') snapshot.operations.wastage.push({ id: 'new-waste', date: new Date().toISOString().slice(0, 10), siteId: 'pub', productId: 'wine', itemName: 'Wine', quantity: 1, unit: 'bottle', recordedBy: 'Admin', notes: 'Spill' });
+    if (operation === 'count') snapshot.data.counts[0] = f.load('@/lib/cellar-count-progress').recordCountQuantity(snapshot.data.counts[0], 'area-1', 'wine', 1.25);
+    assert.ok(Buffer.byteLength(JSON.stringify(snapshot)) < 850_000);
+    const saved = await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+    assert.equal(saved.revision, snapshot.revision + 1);
+    const stored = (await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')))[0];
+    const events = stored.payload.data.counts[0].audit;
+    assert.deepEqual(events.slice(0, original.data.counts[0].audit.length), original.data.counts[0].audit);
+    assert.equal(events.length, original.data.counts[0].audit.length + (operation === 'count' ? 1 : 0));
+    assert.deepEqual(stored.payload.data.products[0], original.data.products[0], 'neither pub balance is changed');
+    const reopened = await f.actions.getCellarSnapshot('group');
+    assert.equal(reopened.data.counts[0].audit, undefined);
+    if (operation === 'product') assert.equal(reopened.data.products.find(p => p.id === 'new-product').name, 'New wine');
+    if (operation === 'wastage') assert.equal(reopened.operations.wastage[0].id, 'new-waste');
+    if (operation === 'count') {
+      assert.equal(reopened.data.counts[0].quantities.wine, 1.25);
+      assert.equal(events.at(-1).actorId, 'admin');
+    }
+    const stale = await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
+    assert.ok(stale.conflict, 'large workspaces still enforce revision conflicts');
+    assert.equal((await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')))[0].revision, saved.revision);
+  }));
+}
+
+test('large count history does not bypass staff permissions, pub scope or the incoming request limit', () => withFixture(async f => {
+  const original = await seedLargeCountHistory(f);
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'bar', userId: 'staff', groupId: 'group', role: 'Bar Staff', siteIds: ['pub'] });
+  f.as('staff');
+  const snapshot = await f.actions.getCellarSnapshot('group');
+  const forbidden = structuredClone(snapshot);
+  forbidden.data.products.push({ ...original.data.products[0], id: 'not-allowed', stock: {}, opening: {} });
+  await assert.rejects(f.actions.saveCellarSnapshot(forbidden, snapshot.revision, 'group'), /Manage products/);
+  const waste = { id: 'staff-waste', date: new Date().toISOString().slice(0, 10), siteId: 'pub', productId: 'wine', itemName: 'Wine', quantity: 1, unit: 'bottle', recordedBy: 'Fake', notes: 'Spill' };
+  const foreign = structuredClone(snapshot); foreign.operations.wastage.push({ ...waste, siteId: 'privatePub' });
+  await assert.rejects(f.actions.saveCellarSnapshot(foreign, snapshot.revision, 'group'), /assigned pub/);
+  const oversized = structuredClone(snapshot); oversized.operations.wastage.push({ ...waste, notes: 'x'.repeat(850_000) });
+  await assert.rejects(f.actions.saveCellarSnapshot(oversized, snapshot.revision, 'group'), /too large to save/);
+  snapshot.operations.wastage.push(waste);
+  assert.equal((await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group')).revision, snapshot.revision + 1);
+  const stored = (await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')))[0].payload;
+  assert.deepEqual(stored.data.counts[0].audit, original.data.counts[0].audit);
+  assert.deepEqual(stored.data.products, original.data.products);
+  assert.equal(stored.operations.wastage[0].recordedBy, 'staff');
+}));
