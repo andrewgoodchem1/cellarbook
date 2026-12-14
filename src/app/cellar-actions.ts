@@ -625,7 +625,10 @@ export async function saveCellarSnapshot(payloadValue: unknown, expectedRevision
   }
   const validated = await assertWorkspaceChanges(member, stored, incoming, { id: currentUser.id, name: currentUser.name });
   const merged = applyCellarRetention(validated).payload;
-  if (jsonSize(merged) > 850_000) fail("These records and their count history are too large to save together. Contact your administrator before continuing.");
+  // The 850KB guard above bounds the incoming request, not the stored ledger.
+  // Count audits are server-owned and excluded from client snapshots. Capping
+  // the merged payload here makes accumulated history block even tiny edits.
+  // Preserve that history in Postgres; never truncate it to make a save fit.
   const nextRevision = expectedRevision + 1;
 
   if (!row) {
