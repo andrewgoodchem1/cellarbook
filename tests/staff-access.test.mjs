@@ -3427,6 +3427,34 @@ test('large count history does not bypass staff permissions, pub scope or the in
   assert.equal(stored.operations.wastage[0].recordedBy, 'staff');
 }));
 
+test('large retained history never blocks transfer dispatch, handover or receipt and remains intact', () => withFixture(async f => {
+  const actions = await transferFixture(f);
+  const original = await seedLargeCountHistory(f);
+  const base = { ...transferInput(), productId: 'wine', quantity: 1, itemQuantity: undefined };
+  f.as('staff');
+  const single = await actions.dispatchCellarTransfer(base, 'group');
+  const batch = { ...base, items: [{ ...base, requestId: '22222222-2222-4222-8222-222222222222' }] };
+  const sent = await actions.dispatchCellarTransferBatch(batch, 'group');
+  assert.deepEqual(await actions.dispatchCellarTransferBatch(batch, 'group'), sent, 'unchanged retries do not duplicate records');
+  await actions.dispatchCellarTransferBatch({ ...batch, toSiteId: 'pub', toLocation: 'Kitchen', items: [{ ...base, requestId: '33333333-3333-4333-8333-333333333333' }] }, 'group');
+  const [beforeInvalid] = await f.db.select().from(f.schema.cellarWorkspace);
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...batch, items: [{ ...base, requestId: '44444444-4444-4444-8444-444444444444' }, { ...base, requestId: '55555555-5555-4555-8555-555555555555', productId: 'missing' }] }, 'group'), /active stock product/);
+  const [afterInvalid] = await f.db.select().from(f.schema.cellarWorkspace);
+  assert.deepEqual(afterInvalid, beforeInvalid, 'invalid batches still roll back completely');
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...batch, notes: 'x'.repeat(2001) }, 'group'), /valid transfer details/);
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...batch, items: Array(51).fill(base) }, 'group'), /1–50/);
+  await assert.rejects(actions.receiveCellarTransfer('group', single.id, 'Accepted'), /receiving pub/);
+  f.as('wrongEmail');
+  await actions.receiveCellarTransfer('group', single.id, 'Accepted');
+  await actions.receiveCellarTransfer('group', single.id, 'Accepted');
+  await actions.receiveCellarTransfer('group', sent[0].id, 'Rejected');
+  const [stored] = await f.db.select().from(f.schema.cellarWorkspace);
+  assert.equal(stored.payload.data.transfers.length, 3);
+  assert.deepEqual(stored.payload.data.transfers.map(t => t.status), [undefined, 'Rejected', 'Accepted']);
+  assert.deepEqual(stored.payload.data.counts, original.data.counts, 'all history remains byte-for-byte equivalent');
+  assert.deepEqual(stored.payload.data.products, original.data.products, 'no stock changes');
+}));
+
 test('multi-item transfer batches commit together, retry safely and retain per-item receipt with no stock changes', () => withFixture(async f => {
   const actions = await transferFixture(f);
   const [row] = await f.db.select().from(f.schema.cellarWorkspace);
@@ -3522,6 +3550,12 @@ test('multi-item dialog adds/removes rows, validates every quantity and retries 
   saveStatus = 'saved'; tree = render();
   button('Dispatch for acceptance').props.onClick(); await new Promise(resolve => setImmediate(resolve)); tree = render();
   assert.match(JSON.stringify(tree), /Try again/); assert.doesNotMatch(JSON.stringify(tree), /Awaiting acceptance/);
+  const alert = nodes(tree).find(n => n.props?.role === 'alert');
+  assert.match(alert.props.className, /sticky bottom-0/, 'failure remains visible by the action rather than above the scrollable form');
+  assert.ok(nodes(tree).indexOf(alert) > nodes(tree).indexOf(button('Dispatch for acceptance')));
+  tree = render();
+  assert.match(JSON.stringify(nodes(tree).find(n => n.props?.role === 'alert')), /Your entries are still here/, 'error persists across renders');
+  assert.equal(nodes(tree).find(n => n.props?.id === 'transfer-quantity').props.value, '2');
   assert.deepEqual(calls[0].items.map(item => item.quantity), [2 / 24, 3]);
   fail = false; button('Dispatch for acceptance').props.onClick(); await new Promise(resolve => setImmediate(resolve)); tree = render();
   assert.deepEqual(calls[1], calls[0]); assert.match(JSON.stringify(tree), /Awaiting acceptance/); assert.match(JSON.stringify(tree), /was saved, but the workspace/);
