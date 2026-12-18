@@ -4,7 +4,7 @@ import { sortWastageReportRows, spiritWastageQuantityLabel, wastageCategory } fr
 import { wastagePickerProducts, wastageGroupKey, wastageDisplayName, draughtWastageEstimate } from "@/lib/cellar-draught-wastage-groups";
 import { productsForPubDraught } from "@/lib/cellar-draught-setup";
 import { Checkbox } from "@/components/ui/checkbox";
-import { productsForPubWastage } from "@/lib/cellar-wastage-products";
+import { productsForPubWastage, productsForWastageEntry, searchWastageProducts } from "@/lib/cellar-wastage-products";
 import WastageSyncPanel from "@/components/cellar-book/WastageSyncPanel";
 import PendingTransfersPanel from "@/components/cellar-book/PendingTransfersPanel";
 
@@ -60,7 +60,7 @@ function periodStart(period: Period, today: string) {
 }
 
 function emptyWastageForm(siteId: string, today: string) {
-  return { date: today, siteId, lines: [{ productId: "", quantity: "", unit: "" }], recordedBy: "", notes: "" };
+  return { date: today, siteId, lines: [{ productId: "", quantity: "", unit: "" }] as Array<{ productId: string; quantity: string; unit: string; search?: string }>, recordedBy: "", notes: "" };
 }
 
 function emptyCleaningForm(siteId: string, today: string, time: string) {
@@ -174,7 +174,7 @@ export default function WastageView() {
   }, [siteId, timeNow, today]);
 
   const entrySiteId = wastageForm.siteId || (siteId !== "group" ? siteId : "");
-  const pubWastageProducts = productsForPubWastage(data, entrySiteId);
+  const pubWastageProducts = productsForWastageEntry(data, entrySiteId);
   const pickerProducts = wastagePickerProducts(pubWastageProducts);
   const wastageOptionLabel = (item: Product) => item.category === "Draught" ? `${productLabel(item)} · ml or UK pints · estimated cost` : `${productLabel(item)} · ${item.pack} · ${item.recipeId ? "full pour/deal + mixers" : item.category === "Soft Drinks" ? item.unit === "litre" ? "ml finished drink" : "each or ml" : item.category === "Spirits" ? "ml" : `per ${item.unit}`}`;
   const visibleSites = data.sites.filter((site) => allowedSiteIds.includes(site.id));
@@ -313,7 +313,7 @@ export default function WastageView() {
   const selectedCleaningProducts = cleaningProducts.filter((product) => Object.hasOwn(cleaningForm.linePints, product.id));
   const defaultCleaningPints = (productId: string) => cleaningSite?.draughtLines?.find((line) => line.productId === productId)?.cleaningPints ?? 3;
 
-  const updateWastageLine = (index: number, field: "productId" | "quantity" | "unit", value: string) => {
+  const updateWastageLine = (index: number, field: "productId" | "quantity" | "unit" | "search", value: string) => {
     setWastageForm((current) => ({
       ...current,
       lines: current.lines.map((line, lineIndex) => lineIndex === index
@@ -585,11 +585,14 @@ export default function WastageView() {
             </div>
             <section className="space-y-2 sm:col-span-2" aria-label="Wastage items">
               <div className="flex items-center justify-between gap-3">
-                <div><Label>Stock items</Label><p className="mt-0.5 text-xs text-muted-foreground">Add a separate quantity for each item. Choices follow the selected pub’s active suppliers and product range.</p></div>
+                <div><Label>Stock items</Label><p className="mt-0.5 text-xs text-muted-foreground">Add a separate quantity for each item. Search all active items in this organisation’s catalogue, regardless of supplier assignments or stocktake exclusions. Recipes need prepared stock at this pub.</p></div>
               </div>
               <p className="text-xs text-muted-foreground">Draught names appear once across keg sizes. Costs are estimates using the average current cost per litre of the active sizes, not a specific keg. Catalogue/stocktake size records and balances remain separate.</p>
               <div className="space-y-2">
                 {wastageForm.lines.map((line, index) => {
+                  const matches = searchWastageProducts(pickerProducts, data.suppliers, line.search ?? "");
+                  // Keep a chosen item visible while searching without changing its quantity.
+                  const choices = pickerProducts.filter(item => item.id === line.productId || matches.some(match => match.id === item.id));
                   const product = data.products.find((item) => item.id === line.productId);
                   const entryUnit = product?.recipeId ? "pour" : product?.category === "Soft Drinks" ? line.unit || softDrinkWastageUnits(product)[0] : product?.category === "Draught" ? line.unit || "ml" : product?.category === "Spirits" ? "ml" : product ? productUnitLabel(product) : "";
                   const measuredByVolume = entryUnit === "ml" || entryUnit === "ml poured";
@@ -606,9 +609,12 @@ export default function WastageView() {
                     <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 lg:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end">
                       <div className="min-w-0 space-y-1.5">
                         <Label htmlFor={`wastage-product-${index}`}>Stock item {formatQuantity(index + 1)}</Label>
-                        <Select value={line.productId || "choose-item"} items={{ "choose-item": "Choose an item", ...getProductCategorySelectItems(pickerProducts, wastageOptionLabel) }} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
+                        <Label htmlFor={`wastage-search-${index}`} className="text-xs text-muted-foreground">Search items</Label>
+                        <Input id={`wastage-search-${index}`} type="search" value={line.search ?? ""} onChange={(event) => updateWastageLine(index, "search", event.target.value)} placeholder="Name, flavour, category, pack or supplier" disabled={!entrySiteId} />
+                        {line.search?.trim() && <p role="status" className="text-xs text-muted-foreground">{matches.length ? `${matches.length} matching item${matches.length === 1 ? "" : "s"}. Choose below.` : "No matching items. Clear or change your search."}{line.productId && " Your selected item is kept below."}</p>}
+                        <Select value={line.productId || "choose-item"} items={{ "choose-item": "Choose an item", ...getProductCategorySelectItems(choices, wastageOptionLabel) }} onValueChange={(value) => value && updateWastageLine(index, "productId", value === "choose-item" ? "" : value)}>
                           <SelectTrigger id={`wastage-product-${index}`} className="w-full"><SelectValue placeholder="Choose an item" /></SelectTrigger>
-                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={pickerProducts} formatOption={wastageOptionLabel} /></SelectContent>
+                          <SelectContent><SelectItem value="choose-item">Choose an item</SelectItem><ProductCategorySelectOptions products={choices} formatOption={wastageOptionLabel} /></SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1.5">
@@ -626,7 +632,7 @@ export default function WastageView() {
                 })}
               </div>
               <Button type="button" variant="outline" size="sm" className="w-full gap-1.5 sm:w-auto" disabled={!pickerProducts.length} onClick={() => setWastageForm((current) => ({ ...current, lines: [...current.lines, { productId: "", quantity: "", unit: "" }] }))}><Plus size={14} /> Add item</Button>
-              {!entrySiteId ? <p className="text-xs text-muted-foreground">Choose a pub first to see its stock items.</p> : !pickerProducts.length && <p className="text-xs text-muted-foreground">No eligible wastage items for this pub. Check its active supplier assignments and product range; recipes need prepared stock here.</p>}
+              {!entrySiteId ? <p className="text-xs text-muted-foreground">Choose a pub first to see its stock items.</p> : !pickerProducts.length && <p className="text-xs text-muted-foreground">No active catalogue items available. Recipes need prepared stock here.</p>}
             </section>
             <div className="space-y-1.5"><Label htmlFor="wastage-date">Date</Label><Input id="wastage-date" type="date" value={wastageForm.date} onChange={(event) => setWastageForm({ ...wastageForm, date: event.target.value })} /></div>
             <div className="space-y-1.5"><Label htmlFor="wastage-by">Recorded by</Label><Input id="wastage-by" value={memberName || wastageForm.recordedBy} readOnly onChange={(event) => setWastageForm({ ...wastageForm, recordedBy: event.target.value })} placeholder="Staff name" /></div>
