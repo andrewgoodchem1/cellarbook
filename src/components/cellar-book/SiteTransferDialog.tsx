@@ -102,7 +102,6 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-h-[88dvh] max-w-lg overflow-y-auto">
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {!savedTransfer && <p className="text-xs text-muted-foreground">Record only: stock levels are not adjusted at dispatch, acceptance or rejection. Save current edits before recording.</p>}
         {savedTransfer ? <>
           <DialogHeader>
@@ -195,6 +194,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
           <Button onClick={() => void saveTransfer()} disabled={!canSubmit || busy || saveStatus !== "saved"}>{busy ? "Saving…" : internalMove ? "Record handover" : "Dispatch for acceptance"}</Button>
         </DialogFooter>
         </>}
+        {error && <p role="alert" className="sticky bottom-0 rounded-md border border-destructive bg-background p-3 text-sm text-destructive">{error} {!savedTransfer && "Your entries are still here. Retry without changing them if the result is uncertain."}</p>}
       </DialogContent>
     </Dialog>
   );

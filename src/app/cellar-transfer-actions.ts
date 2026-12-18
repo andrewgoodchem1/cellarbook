@@ -38,7 +38,9 @@ async function mutateTransfer<T>(groupId: string, apply: (payload: CellarPayload
     if (!can(role, "transfer-stock", payload.rolePermissionOverrides)) throw Error("Your role can’t transfer or receive stock.");
     const siteIds = role === "Group Admin" ? payload.data.sites.map((site) => site.id) : member.siteIds;
     const transfer = apply(payload, siteIds, actor);
-    if (Buffer.byteLength(JSON.stringify(payload), "utf8") > 850_000) throw Error("This stock book is too large to save. Contact your administrator.");
+    // Transfer input is bounded separately (50 lines, validated fields). This is
+    // the server-owned stock book, including retained count audit history, not
+    // an incoming browser snapshot: never cap or truncate it to record a transfer.
     await tx.update(cellarWorkspace).set({ payload: payload as unknown as Record<string, unknown>, revision: rows[0].revision + 1, updatedAt: new Date() }).where(eq(cellarWorkspace.groupId, groupId));
     return transfer;
   });
