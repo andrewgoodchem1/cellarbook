@@ -1,6 +1,6 @@
 "use client";
 
-import { productsForPubWastage } from "@/lib/cellar-wastage-products";
+import { productsForWastageEntry } from "@/lib/cellar-wastage-products";
 import { applyRecipeWastage, validCocktailRecipe } from "@/lib/cellar-recipe-wastage";
 import type { WastageRecord } from "@/lib/cellar-operations";
 import { canCompleteReviewedCount } from "@/lib/cellar-count-progress";
@@ -532,7 +532,7 @@ export function CellarBookProvider({ children, snapshot }: { children: React.Rea
     return true;
   };
   const recordWastage = (records: WastageRecord[]) => {
-    if (!can(role, "record-wastage", rolePermissionOverrides) || !records.length || records.some((record) => !allowedSiteIds.includes(record.siteId) || !productsForPubWastage(data, record.siteId).some((product) => product.id === record.productId) || !record.date || !Number.isFinite(record.quantity) || record.quantity <= 0)) return "Choose valid wastage at an assigned pub.";
+    if (!can(role, "record-wastage", rolePermissionOverrides) || !records.length || records.some((record) => !allowedSiteIds.includes(record.siteId) || !productsForWastageEntry(data, record.siteId).some((product) => product.id === record.productId) || !record.date || !Number.isFinite(record.quantity) || record.quantity <= 0)) return "Choose valid wastage at an assigned pub.";
     const result = applyRecipeWastage(data, records);
     if ("error" in result) return result.error;
     setData(result.data);

@@ -1,6 +1,6 @@
 "use server";
 
-import { productsForPubWastage } from "@/lib/cellar-wastage-products";
+import { productsForWastageEntry } from "@/lib/cellar-wastage-products";
 import { spiritTypes } from "@/lib/cellar-spirit-types";
 import { applyCellarRetention } from "@/lib/cellar-retention";
 import { applyRecipeWastage, validCocktailRecipe } from "@/lib/cellar-recipe-wastage";
@@ -385,7 +385,7 @@ async function assertWorkspaceChanges(
   const newWastage = incoming.operations.wastage.filter((record) => !priorWastage.has(record.id));
   if (new Set(incoming.operations.wastage.map((record) => record.id)).size !== incoming.operations.wastage.length) fail("Wastage IDs must be unique.");
   for (const record of newWastage) {
-    if (!inScope(record.siteId) || !productsForPubWastage(stored.data, record.siteId).some((product) => product.id === record.productId) || !Number.isFinite(record.quantity) || record.quantity <= 0 || !record.date) fail("Record positive wastage at an assigned pub.");
+    if (!inScope(record.siteId) || !productsForWastageEntry(stored.data, record.siteId).some((product) => product.id === record.productId) || !Number.isFinite(record.quantity) || record.quantity <= 0 || !record.date) fail("Record positive wastage at an assigned pub.");
   }
   for (const before of stored.operations.wastage.filter((record) => inScope(record.siteId))) {
     const after = incoming.operations.wastage.find((record) => record.id === before.id);

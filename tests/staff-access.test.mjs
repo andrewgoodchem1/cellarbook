@@ -2013,6 +2013,14 @@ test('provider records prepared-drink wastage with matching stock updates and al
   assert.equal(operations.wastage[0].recordedBy, 'Actual staff');
   assert.equal(api().updateSitePar('vodka', 'pub', 4), false);
   assert.equal(api().recordCocktailBatch('recipe', 'pub'), false, 'bar staff cannot use wastage access to manufacture stock');
+  data.suppliers.forEach(supplier => { supplier.sites = ['privatePub']; });
+  data.sites[0].stockCountExcludedProductIds = ['vodka'];
+  const catalogueWaste = { id: 'catalogue-waste', productId: 'vodka', siteId: 'pub', date: '2026-11-18', itemName: 'Vodka', unit: 'ml', quantity: 25, recordedBy: 'Forged', notes: '' };
+  assert.equal(api().recordWastage([catalogueWaste]), null, 'provider accepts active catalogue items outside pub range');
+  assert.match(api().recordWastage([{ ...catalogueWaste, id: 'foreign', siteId: 'privatePub' }]), /assigned pub/);
+  assert.match(api().recordWastage([{ ...catalogueWaste, id: 'missing', productId: 'missing' }]), /assigned pub/);
+  data.suppliers.forEach(supplier => { supplier.sites = ['pub', 'privatePub']; });
+  data.sites[0].stockCountExcludedProductIds = [];
   role = 'Site Manager';
   assert.equal(api().updateSitePar('vodka', 'privatePub', 8), false);
   assert.equal(api().updateSitePar('vodka', 'pub', 0), true);
@@ -3067,23 +3075,31 @@ test('pub wastage range excludes foreign/archived suppliers and excluded product
   assert.deepEqual(data, before);
 }));
 
-test('server refuses a new wastage entry for another pub supplier but keeps saved historical wastage after reassignment', () => withFixture(async f => {
+test('server accepts catalogue wastage despite supplier assignments and stocktake exclusions, preserving historical entries', () => withFixture(async f => {
   const payload = f.workspace.emptyCellarPayload(); payload.data = cocktailWastageData(f);
   payload.data.suppliers[0].sites = ['privatePub'];
+  payload.data.sites[0].stockCountExcludedProductIds = ['vodka'];
+  payload.data.products.push({ ...payload.data.products[0], id: 'retired-product', archived: true });
   await f.db.update(f.schema.cellarWorkspace).set({ payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
-  f.as('admin'); let snapshot = await f.actions.getCellarSnapshot('group');
+  await f.db.insert(f.schema.cellarMembership).values({ id: 'barstaff', userId: 'staff', groupId: 'group', role: 'Bar Staff', siteIds: ['pub'] });
+  f.as('staff'); let snapshot = await f.actions.getCellarSnapshot('group');
   const waste = { id: 'w', productId: 'vodka', siteId: 'pub', date: '2026-11-18', itemName: 'Vodka', unit: 'ml', quantity: 25, recordedBy: 'Staff', notes: '' };
   snapshot.operations.wastage.push(waste);
-  await assert.rejects(f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group'), /positive wastage/);
+  await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
   const stored = (await f.db.select().from(f.schema.cellarWorkspace).where(eq(f.schema.cellarWorkspace.groupId, 'group')))[0];
   stored.payload.operations.wastage = [waste];
   await f.db.update(f.schema.cellarWorkspace).set({ payload: stored.payload }).where(eq(f.schema.cellarWorkspace.groupId, 'group'));
-  snapshot = await f.actions.getCellarSnapshot('group'); snapshot.data.threshold += 1;
+  snapshot = await f.actions.getCellarSnapshot('group');
   await f.actions.saveCellarSnapshot(snapshot, snapshot.revision, 'group');
   const reopened = await f.actions.getCellarSnapshot('group'); assert.equal(reopened.operations.wastage[0].id, 'w');
+  for (const patch of [{ productId: 'retired-product' }, { productId: 'unknown' }, { siteId: 'privatePub' }]) {
+    const bad = structuredClone(reopened); bad.operations.wastage.push({ ...waste, ...patch, id: 'invalid' });
+    await assert.rejects(f.actions.saveCellarSnapshot(bad, bad.revision, 'group'), /assigned pub/);
+  }
+  await assert.rejects(f.actions.getCellarSnapshot('other'), /Set up your pub group/);
 }));
 
-test('wastage form lists only selected-pub products, places Add item last and resets rows when pub changes', () => withFixture(async f => {
+test('wastage form searches the full catalogue, keeps selections and resets rows when pub changes', () => withFixture(async f => {
   const data = cocktailWastageData(f);
   data.suppliers = [{ id: 'supplier', name: 'Hop supplier', sites: ['pub'] }, { id: 'foreign-s', name: 'Other supplier', sites: ['privatePub'] }];
   data.products.push({ ...data.products[0], id: 'foreign', name: 'Other pub only', supplierId: 'foreign-s' });
@@ -3101,7 +3117,18 @@ test('wastage form lists only selected-pub products, places Add item last and re
   const render = () => { index = 0; return View(); };
   let tree = render();
   const picker = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-product-0'));
-  assert.equal('foreign' in picker.props.items, false); assert.ok('vodka' in picker.props.items);
+  assert.equal('foreign' in picker.props.items, true); assert.ok('vodka' in picker.props.items);
+  const search = () => nodes(tree).find(n => n.props?.id === 'wastage-search-0');
+  search().props.onChange({ target: { value: 'other PUB' } }); tree = render();
+  let searched = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-product-0'));
+  assert.equal('foreign' in searched.props.items, true); assert.equal('mixer' in searched.props.items, false);
+  assert.equal('vodka' in searched.props.items, true, 'selected item stays visible');
+  assert.equal(nodes(tree).find(n => n.props?.id === 'wastage-quantity-0').props.value, '25');
+  search().props.onChange({ target: { value: 'no-such-product' } }); tree = render();
+  assert.match(JSON.stringify(tree), /No matching items/);
+  search().props.onChange({ target: { value: '' } }); tree = render();
+  searched = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-product-0'));
+  assert.ok(Object.keys(searched.props.items).length > 2, 'clearing search restores choices');
   const section = nodes(tree).find(n => n.props?.['aria-label'] === 'Wastage items');
   const flat = nodes(section);
   const add = flat.findIndex(n => [n.props?.children].flat().some(c => c === ' Add item'));
@@ -3110,7 +3137,8 @@ test('wastage form lists only selected-pub products, places Add item last and re
   const pub = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-site'));
   pub.props.onValueChange('privatePub'); tree = render();
   const nextPicker = nodes(tree).find(n => n.props?.onValueChange && nodes(n).some(c => c.props?.id === 'wastage-product-0'));
-  assert.equal(nextPicker.props.value, 'choose-item'); assert.equal('vodka' in nextPicker.props.items, false); assert.equal('foreign' in nextPicker.props.items, true);
+  assert.equal(nodes(tree).find(n => n.props?.id === 'wastage-search-0').props.value, '');
+  assert.equal(nextPicker.props.value, 'choose-item'); assert.equal('vodka' in nextPicker.props.items, true); assert.equal('foreign' in nextPicker.props.items, true);
   assert.equal(nodes(tree).some(n => n.props?.id === 'wastage-product-1'), false);
   assert.equal(nodes(tree).find(n => n.props?.id === 'wastage-notes').props.value, 'Keep notes');
 }));
@@ -3564,4 +3592,29 @@ test('multi-item dialog adds/removes rows, validates every quantity and retries 
   hooks = []; tree = render(); button('Add another item').props.onClick(); tree = render();
   nodes(tree).find(n => n.props?.['aria-label'] === 'Remove item 2').props.onClick(); tree = render();
   assert.equal(nodes(tree).filter(n => n.props?.['aria-label']?.startsWith('Remove item')).length, 1);
+}));
+
+
+test('wastage entry eligibility includes all active catalogue products without changing report costing scope', () => withFixture(async f => {
+  const { productsForWastageEntry, productsForPubWastage, searchWastageProducts } = f.load('@/lib/cellar-wastage-products');
+  const data = cocktailWastageData(f);
+  data.sites[0].stockCountExcludedProductIds = ['vodka'];
+  data.suppliers[0].sites = ['privatePub'];
+  data.products.push({ ...data.products[0], id: 'archived', archived: true });
+  data.products.push({ ...data.products[0], id: 'fruit', name: 'Berry Gin', flavour: 'Raspberry', pack: '700ml', spiritType: 'Gin', supplierId: 'retired' });
+  data.suppliers.push({ id: 'retired', name: 'Old Supplier', sites: [], archived: true });
+  const before = structuredClone(data);
+  const all = productsForWastageEntry(data, 'pub');
+  assert.ok(all.some(p => p.id === 'vodka')); assert.ok(all.some(p => p.id === 'fruit'));
+  assert.ok(!all.some(p => p.id === 'archived'));
+  assert.deepEqual(productsForWastageEntry(data, ''), []);
+  assert.deepEqual(productsForWastageEntry(data, 'outside-organisation'), []);
+  assert.ok(!productsForPubWastage(data, 'pub').some(p => p.id === 'vodka'), 'report cost basis is unchanged');
+  assert.deepEqual(searchWastageProducts(all, data.suppliers, '  RASPBERRY   gin 700ML ').map(p => p.id), ['fruit']);
+  assert.deepEqual(searchWastageProducts(all, data.suppliers, 'old supplier').map(p => p.id), ['fruit']);
+  assert.deepEqual(searchWastageProducts(all, data.suppliers, 'no match'), []);
+  assert.deepEqual(searchWastageProducts(all, data.suppliers, ' '), all);
+  assert.deepEqual(data, before);
+  data.cocktailRecipes.forEach(recipe => { recipe.premixStockMlBySite.pub = 0; });
+  assert.ok(productsForWastageEntry(data, 'pub').every(product => !product.recipeId), 'recipes still require prepared stock here');
 }));
