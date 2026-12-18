@@ -23,7 +23,7 @@ interface TransferInput {
 
 // Lock authorisation and the entire stock book together. Snapshot saves use revision
 // compare-and-swap, so an older tab cannot overwrite this committed stock movement.
-async function mutateTransfer(groupId: string, apply: (payload: CellarPayload, siteIds: string[], actor: { id: string; name: string }) => StockTransfer) {
+async function mutateTransfer<T>(groupId: string, apply: (payload: CellarPayload, siteIds: string[], actor: { id: string; name: string }) => T) {
   if (!groupId?.trim()) throw Error("Select an organisation.");
   const actor = await requireUser();
   return db.transaction(async (tx) => {
@@ -55,38 +55,65 @@ export async function listTransferDestinations(groupId: string) {
   return payload.data.sites.map(({ id, name, town }) => ({ id, name, town }));
 }
 
-export async function dispatchCellarTransfer(input: TransferInput, groupId: string) {
+function validateTransferInput(input: TransferInput) {
   if (!input || typeof input.requestId !== "string" || !/^[a-f0-9-]{36}$/.test(input.requestId)
     || !Number.isFinite(input.quantity) || input.quantity <= 0 || typeof input.date !== "string"
     || !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(Date.parse(input.date)) || new Date(input.date).toISOString().slice(0, 10) !== input.date
     || typeof input.notes !== "string" || input.notes.length > 2000
     || [input.fromLocation, input.toLocation].some((value) => value !== undefined && (typeof value !== "string" || value.length > 100))) throw Error("Choose valid transfer details.");
-  return mutateTransfer(groupId, (payload, siteIds, actor) => {
-    if (!siteIds.includes(input.fromSiteId)) throw Error("Dispatch stock only from an assigned pub.");
-    if (input.fromSiteId === input.toSiteId) throw Error("Use an internal handover for movements within one pub.");
-    const from = payload.data.sites.find((site) => site.id === input.fromSiteId);
-    const to = payload.data.sites.find((site) => site.id === input.toSiteId);
-    if (!from || !to) throw Error("Choose two pubs in this organisation.");
-    const existing = payload.data.transfers.find((transfer) => transfer.id === input.requestId);
-    if (existing) {
-      if (existing.dispatchedById !== actor.id || existing.productId !== input.productId || existing.quantity !== input.quantity || existing.fromSiteId !== from.id || existing.toSiteId !== to.id) throw Error("This transfer reference has already been used.");
-      return existing;
-    }
-    const product = payload.data.products.find((item) => item.id === input.productId);
-    if (!product || product.archived || product.recipeId) throw Error("Choose an active stock product.");
-    if (input.itemQuantity !== undefined && individualTransferQuantity(product, input.itemQuantity) !== input.quantity) throw Error("Individual containers must match the stock-unit quantity.");
-    const transfer: StockTransfer = {
-      id: input.requestId, date: input.date, fromSiteId: from.id, toSiteId: to.id,
-      fromSiteName: from.name, toSiteName: to.name,
-      fromLocation: input.fromLocation?.trim() || "Pub stock", toLocation: input.toLocation?.trim() || "Pub stock",
-      productId: product.id, quantity: input.quantity, unit: productUnitLabel(product),
-      ...(input.itemQuantity !== undefined ? { itemQuantity: input.itemQuantity, itemsPerCase: transferCaseSize(product)! } : {}),
-      transferredBy: actor.name, dispatchedById: actor.id, dispatchedAt: new Date().toISOString(),
-      recordOnly: true, status: "Pending", notes: input.notes.trim(),
-    };
-    payload.data.transfers.unshift(transfer);
-    return transfer;
-  });
+}
+
+function recordTransfer(input: TransferInput, payload: CellarPayload, siteIds: string[], actor: { id: string; name: string }, allowInternal = false): StockTransfer {
+  if (!siteIds.includes(input.fromSiteId)) throw Error("Dispatch stock only from an assigned pub.");
+  const internal = input.fromSiteId === input.toSiteId;
+  if (internal && !allowInternal) throw Error("Use an internal handover for movements within one pub.");
+  const from = payload.data.sites.find((site) => site.id === input.fromSiteId);
+  const to = payload.data.sites.find((site) => site.id === input.toSiteId);
+  if (!from || !to) throw Error("Choose two pubs in this organisation.");
+  const fromLocation = input.fromLocation?.trim() || "Pub stock";
+  const toLocation = input.toLocation?.trim() || "Pub stock";
+  if (internal && fromLocation === toLocation) throw Error("Choose different areas for an internal handover.");
+  const existing = payload.data.transfers.find((transfer) => transfer.id === input.requestId);
+  if (existing) {
+    if (existing.dispatchedById !== actor.id || existing.productId !== input.productId || existing.quantity !== input.quantity || existing.fromSiteId !== from.id || existing.toSiteId !== to.id || existing.date !== input.date || existing.notes !== input.notes.trim() || existing.fromLocation !== fromLocation || existing.toLocation !== toLocation || existing.itemQuantity !== input.itemQuantity) throw Error("This transfer reference has already been used.");
+    return existing;
+  }
+  const product = payload.data.products.find((item) => item.id === input.productId);
+  if (!product || product.archived || product.recipeId) throw Error("Choose an active stock product.");
+  if (input.itemQuantity !== undefined && individualTransferQuantity(product, input.itemQuantity) !== input.quantity) throw Error("Individual containers must match the stock-unit quantity.");
+  const transfer: StockTransfer = {
+    id: input.requestId, date: input.date, fromSiteId: from.id, toSiteId: to.id,
+    fromSiteName: from.name, toSiteName: to.name,
+    fromLocation, toLocation,
+    productId: product.id, quantity: input.quantity, unit: productUnitLabel(product),
+    ...(input.itemQuantity !== undefined ? { itemQuantity: input.itemQuantity, itemsPerCase: transferCaseSize(product)! } : {}),
+    transferredBy: actor.name, dispatchedById: actor.id, dispatchedAt: new Date().toISOString(),
+    recordOnly: true, ...(internal ? {} : { status: "Pending" as const }), notes: input.notes.trim(),
+  };
+  payload.data.transfers.unshift(transfer);
+  return transfer;
+}
+
+export async function dispatchCellarTransfer(input: TransferInput, groupId: string) {
+  validateTransferInput(input);
+  return mutateTransfer(groupId, (payload, siteIds, actor) => recordTransfer(input, payload, siteIds, actor));
+}
+
+interface TransferBatchInput extends Omit<TransferInput, "requestId" | "productId" | "quantity" | "itemQuantity"> {
+  items: Pick<TransferInput, "requestId" | "productId" | "quantity" | "itemQuantity">[];
+}
+
+// One locked transaction: every line is recorded, or none are. Each line keeps its
+// own receipt status and stable retry reference for the existing receiving workflow.
+export async function dispatchCellarTransferBatch(input: TransferBatchInput, groupId: string) {
+  if (!input || !Array.isArray(input.items) || !input.items.length || input.items.length > 50
+    || input.items.some((item) => !item || typeof item.productId !== "string")
+    || new Set(input.items.map((item) => item.productId)).size !== input.items.length
+    || new Set(input.items.map((item) => item.requestId)).size !== input.items.length) throw Error("Choose 1–50 different products for this transfer.");
+  // Copy only line-level fields; untrusted item objects cannot override the header.
+  const rows = input.items.map((item) => ({ ...input, requestId: item.requestId, productId: item.productId, quantity: item.quantity, itemQuantity: item.itemQuantity }));
+  rows.forEach(validateTransferInput);
+  return mutateTransfer(groupId, (payload, siteIds, actor) => rows.map((row) => recordTransfer(row, payload, siteIds, actor, true)));
 }
 
 export async function receiveCellarTransfer(groupId: string, transferId: string, decision: "Accepted" | "Rejected") {
