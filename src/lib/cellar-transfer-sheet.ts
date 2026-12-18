@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 
 export interface StockTransferSheetDetails {
   recordOnly?: boolean;
+  items?: { product: string; pack: string; quantity: number; unit: string }[];
   reference: string;
   date: string;
   fromSite: string;
@@ -73,50 +74,62 @@ export function downloadStockTransferSheet(details: StockTransferSheetDetails): 
     pdf.text("Record only - no stock levels were adjusted.", margin, 241);
   }
 
-  const tableY = 257;
-  pdf.setFillColor(...green);
-  pdf.roundedRect(margin, tableY, contentWidth, 27, 4, 4, "F");
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(8);
-  pdf.setTextColor(255, 255, 255);
-  pdf.text("STOCK ITEM", margin + 12, tableY + 17);
-  pdf.text("QUANTITY", pageWidth - margin - 12, tableY + 17, { align: "right" });
-  pdf.setDrawColor(...rule);
-  pdf.line(margin, tableY + 66, pageWidth - margin, tableY + 66);
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(13);
-  pdf.setTextColor(...ink);
-  pdf.text(pdf.splitTextToSize(details.product, contentWidth - 150), margin + 12, tableY + 50);
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(9);
-  pdf.setTextColor(...muted);
-  pdf.text(details.pack, margin + 12, tableY + 82);
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(14);
-  pdf.setTextColor(...green);
-  pdf.text(`${details.quantity} ${details.unit}`, pageWidth - margin - 12, tableY + 50, { align: "right" });
-
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(8);
-  pdf.setTextColor(...muted);
-  pdf.text("TRANSFERRED BY", margin + 12, tableY + 119);
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(11);
-  pdf.setTextColor(...ink);
-  pdf.text(details.transferredBy || "Not recorded", margin + 12, tableY + 139);
-
-  if (details.notes.trim()) {
+  let y = 257;
+  const tableHeader = () => {
+    pdf.setFillColor(...green);
+    pdf.roundedRect(margin, y, contentWidth, 27, 4, 4, "F");
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(8);
-    pdf.setTextColor(...muted);
-    pdf.text("HANDOVER NOTE", margin + 12, tableY + 176);
+    pdf.setTextColor(255, 255, 255);
+    pdf.text("STOCK ITEM", margin + 12, y + 17);
+    pdf.text("QUANTITY", pageWidth - margin - 12, y + 17, { align: "right" });
+    y += 40;
+  };
+  const nextPage = () => { pdf.addPage(); y = 55; };
+  tableHeader();
+  for (const item of details.items ?? [details]) {
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(11);
+    const nameLines = pdf.splitTextToSize(item.product, contentWidth - 195);
+    const quantityLines = pdf.splitTextToSize(`${item.quantity} ${item.unit}`, 155);
     pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(10);
+    pdf.setFontSize(9);
+    const packLines = pdf.splitTextToSize(item.pack, contentWidth - 195);
+    const textHeight = Math.max(nameLines.length, quantityLines.length) * 14;
+    const height = textHeight + packLines.length * 11 + 20;
+    if (y + height > 750) { nextPage(); tableHeader(); }
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(11);
     pdf.setTextColor(...ink);
-    pdf.text(pdf.splitTextToSize(details.notes.trim(), contentWidth - 24), margin + 12, tableY + 195);
+    pdf.text(nameLines, margin + 12, y);
+    pdf.setTextColor(...green);
+    pdf.text(quantityLines, pageWidth - margin - 12, y, { align: "right" });
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(...muted);
+    pdf.text(packLines, margin + 12, y + textHeight + 2);
+    y += height;
+    pdf.setDrawColor(...rule);
+    pdf.line(margin, y - 10, pageWidth - margin, y - 10);
   }
-
-  const signatureY = 625;
+  if (y + 50 > 750) nextPage();
+  pdf.setFontSize(10);
+  pdf.setTextColor(...ink);
+  pdf.text(`Transferred by: ${details.transferredBy || "Not recorded"}`, margin + 12, y + 10);
+  y += 40;
+  if (details.notes.trim()) {
+    pdf.setFont("helvetica", "bold");
+    pdf.text("HANDOVER NOTE", margin + 12, y);
+    y += 18;
+    pdf.setFont("helvetica", "normal");
+    for (const line of pdf.splitTextToSize(details.notes.trim(), contentWidth - 24)) {
+      if (y > 750) nextPage();
+      pdf.text(line, margin + 12, y);
+      y += 14;
+    }
+  }
+  if (y + 90 > 750) nextPage();
+  const signatureY = Math.max(y + 10, 625);
   pdf.setDrawColor(...rule);
   pdf.line(margin + 8, signatureY + 40, margin + contentWidth / 2 - 22, signatureY + 40);
   pdf.line(margin + contentWidth / 2 + 22, signatureY + 40, pageWidth - margin - 8, signatureY + 40);

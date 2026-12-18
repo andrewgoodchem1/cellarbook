@@ -4,7 +4,7 @@ import { individualTransferQuantity, transferCaseSize, transferDisplay } from "@
 import { formatQuantity } from "@/lib/cellar-utils";
 
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, Check, Download } from "lucide-react";
+import { ArrowRightLeft, Check, Download, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -15,9 +15,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCellarBook } from "@/components/cellar-book/CellarBookProvider";
 import { productLabel, productUnitLabel, type Product, type Site, type StockTransfer } from "@/lib/cellar-data";
 import { downloadStockTransferSheet } from "@/lib/cellar-transfer-sheet";
-import { toast } from "sonner";
 
-import { dispatchCellarTransfer, listTransferDestinations } from "@/app/cellar-transfer-actions";
+import { dispatchCellarTransferBatch, listTransferDestinations } from "@/app/cellar-transfer-actions";
 
 const transferLocations = ["Pub stock", "Hop Pole Kitchen", "Old Restoration Kitchen"];
 
@@ -29,38 +28,46 @@ interface SiteTransferDialogProps {
 }
 
 export default function SiteTransferDialog({ sites, products, defaultFromSiteId, onClose }: SiteTransferDialogProps) {
-  const { addStockTransfer, groupId, saveStatus, refreshWorkspace } = useCellarBook();
+  const { groupId, saveStatus, refreshWorkspace } = useCellarBook();
   const [fromSiteId, setFromSiteId] = useState(defaultFromSiteId);
   const [toSiteId, setToSiteId] = useState(sites.find((site) => site.id !== defaultFromSiteId)?.id ?? defaultFromSiteId);
   const [fromLocation, setFromLocation] = useState("Pub stock");
   const [toLocation, setToLocation] = useState("Pub stock");
-  const [productId, setProductId] = useState("");
-  const [quantityMode, setQuantityMode] = useState("individual");
-  const [quantity, setQuantity] = useState("");
+  const [items, setItems] = useState(() => [{ requestId: crypto.randomUUID(), productId: "", quantityMode: "individual", quantity: "" }]);
+  const updateItem = (index: number, patch: Partial<(typeof items)[number]>) => setItems((current) => current.map((item, i) => i === index ? { ...item, ...patch } : item));
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
-  const [savedTransfer, setSavedTransfer] = useState<StockTransfer | null>(null);
+  const [savedTransfers, setSavedTransfers] = useState<StockTransfer[]>([]);
+  const savedTransfer = savedTransfers[0];
   const [destinations, setDestinations] = useState<Array<{ id: string; name: string; town?: string }>>(sites);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [requestId] = useState(() => crypto.randomUUID());
   useEffect(() => {
     let active = true;
     void listTransferDestinations(groupId).then((rows) => { if (active) setDestinations(rows); }).catch(() => { if (active) setError("Couldn’t load receiving pubs. Close and reopen to retry."); });
     return () => { active = false; };
   }, [groupId]);
-  const product = products.find((item) => item.id === productId);
-  const caseSize = product ? transferCaseSize(product) : null;
-  const individual = Boolean(caseSize && quantityMode === "individual");
-  const enteredAmount = Number(quantity);
-  const amount = individual && product ? individualTransferQuantity(product, enteredAmount) ?? NaN : enteredAmount;
-  const displayUnit = individual ? "individual cans/bottles" : product ? productUnitLabel(product) : "";
+  const lines = items.map((item) => {
+    const product = products.find((product) => product.id === item.productId);
+    const caseSize = product ? transferCaseSize(product) : null;
+    const individual = Boolean(caseSize && item.quantityMode === "individual");
+    const enteredAmount = Number(item.quantity);
+    const amount = individual && product ? individualTransferQuantity(product, enteredAmount) ?? NaN : enteredAmount;
+    return { ...item, product, caseSize, individual, enteredAmount, amount };
+  });
   const internalMove = fromSiteId === toSiteId;
-  const canSubmit = Boolean(product && fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date && Number.isFinite(amount) && amount > 0);
+  const canSubmit = Boolean(fromSiteId && toSiteId && (!internalMove || fromLocation !== toLocation) && date
+    && lines.every((line) => line.product && Number.isFinite(line.amount) && line.amount > 0)
+    && new Set(items.map((item) => item.productId)).size === items.length);
 
-  const downloadSheet = (transfer: StockTransfer) => {
+  const downloadSheet = () => {
+    const transfer = savedTransfers[0];
     const transferProduct = products.find((item) => item.id === transfer.productId);
     downloadStockTransferSheet({
+      items: savedTransfers.map((row) => {
+        const item = products.find((product) => product.id === row.productId);
+        return { product: item ? productLabel(item) : "Removed product", pack: item?.pack ?? "", ...transferDisplay(row) };
+      }),
       recordOnly: transfer.recordOnly,
       reference: transfer.id,
       date: transfer.date,
@@ -78,54 +85,50 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
   };
 
   const saveTransfer = async () => {
-    if (!product || !canSubmit || busy) return;
-    if (!internalMove && saveStatus !== "saved") { setError("Wait for your current edits to save before dispatching stock."); return; }
+    if (!canSubmit || busy) return;
+    if (saveStatus !== "saved") { setError("Wait for your current edits to save before recording transfers."); return; }
     setBusy(true); setError("");
-    if (!internalMove) {
-      try {
-        const dispatched = await dispatchCellarTransfer({ requestId, fromSiteId, fromLocation, toSiteId, toLocation, productId, quantity: amount, ...(individual ? { itemQuantity: enteredAmount } : {}), date, notes }, groupId);
-        await refreshWorkspace();
-        setSavedTransfer(dispatched); setBusy(false);
-      } catch (cause) { setError(cause instanceof Error ? cause.message : "Dispatch could not be confirmed. Refresh before retrying."); setBusy(false); }
-      return;
-    }
-    const saved = addStockTransfer({ fromSiteId, fromLocation, toSiteId, toLocation, productId, quantity: amount, ...(individual ? { itemQuantity: enteredAmount } : {}), date, notes });
-    setBusy(false);
-    if (!saved) {
-      toast.error("This transfer couldn’t be saved", { description: "Check the product, pubs and your transfer permissions, then try again." });
-      return;
-    }
-    setSavedTransfer(saved);
-    toast.success("Stock transfer recorded", { description: "Record only — neither pub’s stock balance is adjusted." });
+    try {
+      const saved = await dispatchCellarTransferBatch({ fromSiteId, fromLocation, toSiteId, toLocation, date, notes,
+        items: lines.map((line) => ({ requestId: line.requestId, productId: line.productId, quantity: line.amount, ...(line.individual ? { itemQuantity: line.enteredAmount } : {}) })),
+      }, groupId);
+      setSavedTransfers(saved);
+      try { await refreshWorkspace(); }
+      catch { setError("Your transfer was saved, but the workspace couldn’t refresh. Refresh the page to see the latest records; don’t record it again."); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Transfer could not be confirmed. Retry unchanged to avoid duplicates."); }
+    finally { setBusy(false); }
   };
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-h-[88dvh] max-w-lg overflow-y-auto">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {!internalMove && <p className="text-xs text-muted-foreground">Record only: stock levels are not adjusted at dispatch, acceptance or rejection. Save current edits before recording.</p>}
+        {!savedTransfer && <p className="text-xs text-muted-foreground">Record only: stock levels are not adjusted at dispatch, acceptance or rejection. Save current edits before recording.</p>}
         {savedTransfer ? <>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><Check size={20} className="text-primary" /> {savedTransfer.status === "Pending" ? "Awaiting acceptance" : "Transfer recorded"}</DialogTitle>
-            <DialogDescription>{savedTransfer.status === "Pending" ? "Transfer recorded for acceptance. Neither pub’s stock balance is adjusted." : "Your transfer record is saved without adjusting stock. Download a sheet to print or keep as a PDF."}</DialogDescription>
+            <DialogDescription>{savedTransfer.status === "Pending" ? "Transfer items recorded for acceptance. The receiving pub accepts each item separately. Neither pub’s stock balance is adjusted." : "Your transfer items are saved without adjusting stock. Download a sheet to print or keep as a PDF."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 rounded-md border border-border bg-muted/25 p-4 text-sm">
             <div className="grid gap-3 sm:grid-cols-2">
               <div><p className="text-xs text-muted-foreground">From</p><p className="mt-1 font-semibold">{sites.find((site) => site.id === savedTransfer.fromSiteId)?.name} · {savedTransfer.fromLocation}</p></div>
               <div><p className="text-xs text-muted-foreground">To</p><p className="mt-1 font-semibold">{destinations.find((site) => site.id === savedTransfer.toSiteId)?.name} · {savedTransfer.toLocation}</p></div>
-              <div><p className="text-xs text-muted-foreground">Stock item</p><p className="mt-1 font-semibold">{product ? productLabel(product) : "Removed product"}</p></div>
-              <div><p className="text-xs text-muted-foreground">Quantity · date</p><p className="mt-1 font-semibold tabular-nums">{formatQuantity(transferDisplay(savedTransfer).quantity)} {transferDisplay(savedTransfer).unit} · {savedTransfer.date}</p></div>
             </div>
+            <p className="text-xs text-muted-foreground">{savedTransfer.date} · {savedTransfers.length} item{savedTransfers.length === 1 ? "" : "s"}</p>
+            <ul className="divide-y divide-border">{savedTransfers.map((row) => {
+              const product = products.find((item) => item.id === row.productId);
+              return <li key={row.id} className="flex flex-wrap justify-between gap-2 py-2"><span className="font-semibold">{product ? productLabel(product) : "Removed product"}</span><span className="tabular-nums">{formatQuantity(transferDisplay(row).quantity)} {transferDisplay(row).unit}</span></li>;
+            })}</ul>
             {savedTransfer.notes && <p className="border-t border-border pt-3 text-xs leading-5 text-muted-foreground">{savedTransfer.notes}</p>}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={onClose}>Done</Button>
-            <Button className="gap-2" onClick={() => downloadSheet(savedTransfer)}><Download size={15} /> Download transfer sheet</Button>
+            <Button variant="outline" disabled={busy} onClick={onClose}>Done</Button>
+            <Button className="gap-2" onClick={downloadSheet}><Download size={15} /> Download transfer sheet</Button>
           </DialogFooter>
         </> : <>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 font-heading text-2xl"><ArrowRightLeft size={20} className="text-primary" /> Record transfer</DialogTitle>
-          <DialogDescription>Record a transfer between pubs or a kitchen handover, even when stock shows zero. Stock levels stay unchanged.</DialogDescription>
+          <DialogDescription>Add several items to one transfer between pubs or a kitchen handover. Stock levels stay unchanged, even when stock shows zero.</DialogDescription>
         </DialogHeader>
         <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -156,17 +159,26 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
               <SelectContent>{transferLocations.map((location) => <SelectItem key={location} value={location}>{location}</SelectItem>)}</SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="transfer-product">Product</Label>
-            <Select value={productId || "choose-product"} items={{ "choose-product": "Choose a product", ...getProductCategorySelectItems(products, (item) => `${productLabel(item)} · ${item.pack}`) }} onValueChange={(value) => { if (value) { setProductId(value === "choose-product" ? "" : value); setQuantity(""); setQuantityMode("individual"); } }}>
-              <SelectTrigger id="transfer-product" className="w-full"><SelectValue placeholder="Choose a product" /></SelectTrigger>
-              <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem><ProductCategorySelectOptions products={products} formatOption={(item) => `${productLabel(item)} · ${item.pack}`} /></SelectContent>
-            </Select>
-          </div>
-          {caseSize && <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="transfer-unit">Transfer quantity unit</Label><Select value={quantityMode} onValueChange={(value) => { if (value) { setQuantityMode(value); setQuantity(""); } }}><SelectTrigger id="transfer-unit" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="individual">Individual cans / bottles</SelectItem><SelectItem value="stock">Cases of {caseSize}</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">{caseSize} containers per case. Enter 1 for one can or bottle in individual mode; stock stays recorded in case equivalents.</p></div>}
-          <div className="space-y-1.5">
-            <Label htmlFor="transfer-quantity">Quantity {product ? `(${displayUnit})` : ""}</Label>
-            <Input id="transfer-quantity" type="number" min={individual ? "1" : "0.01"} step={individual ? "1" : "any"} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="e.g. 2" />
+          <div className="space-y-3 sm:col-span-2">
+            <p className="text-sm font-semibold">Stock items ({items.length}/50)</p>
+            {lines.map((line, index) => {
+              const { product, caseSize, individual } = line;
+              const choices = products.filter((product) => product.id === line.productId || !items.some((item) => item.productId === product.id));
+              const productId = index === 0 ? "transfer-product" : `transfer-product-${index}`;
+              const quantityId = index === 0 ? "transfer-quantity" : `transfer-quantity-${index}`;
+              const unitId = index === 0 ? "transfer-unit" : `transfer-unit-${index}`;
+              return <div key={line.requestId} className="space-y-3 rounded-md border border-border p-3">
+                <div className="flex items-center justify-between gap-2"><Label htmlFor={productId}>Item {index + 1}</Label><Button type="button" variant="ghost" size="sm" disabled={items.length === 1} aria-label={`Remove item ${index + 1}`} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}><Trash2 size={14} /> Remove</Button></div>
+                <Select value={line.productId || "choose-product"} items={{ "choose-product": "Choose a product", ...getProductCategorySelectItems(choices, (item) => `${productLabel(item)} · ${item.pack}`) }} onValueChange={(value) => { if (value) updateItem(index, { productId: value === "choose-product" ? "" : value, quantity: "", quantityMode: "individual" }); }}>
+                  <SelectTrigger id={productId} className="w-full min-w-0"><SelectValue placeholder="Choose a product" /></SelectTrigger>
+                  <SelectContent><SelectItem value="choose-product">Choose a product</SelectItem><ProductCategorySelectOptions products={choices} formatOption={(item) => `${productLabel(item)} · ${item.pack}`} /></SelectContent>
+                </Select>
+                {caseSize && <div className="space-y-1.5"><Label htmlFor={unitId}>Transfer quantity unit · item {index + 1}</Label><Select value={line.quantityMode} onValueChange={(value) => { if (value) updateItem(index, { quantityMode: value, quantity: "" }); }}><SelectTrigger id={unitId} className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="individual">Individual cans / bottles</SelectItem><SelectItem value="stock">Cases of {caseSize}</SelectItem></SelectContent></Select><p className="text-xs text-muted-foreground">{caseSize} containers per case.</p></div>}
+                <div className="space-y-1.5"><Label htmlFor={quantityId}>Quantity · item {index + 1} {product ? `(${individual ? "individual cans/bottles" : productUnitLabel(product)})` : ""}</Label><Input id={quantityId} type="number" min={individual ? "1" : "0.01"} step={individual ? "1" : "any"} value={line.quantity} onChange={(event) => updateItem(index, { quantity: event.target.value })} placeholder="e.g. 2" /></div>
+              </div>;
+            })}
+            <Button type="button" variant="outline" className="gap-2" disabled={items.length >= 50 || items.length >= products.length} onClick={() => setItems((current) => [...current, { requestId: crypto.randomUUID(), productId: "", quantityMode: "individual", quantity: "" }])}><Plus size={15} /> Add another item</Button>
+            <p className="text-xs text-muted-foreground">Save all items together. Between pubs, each item is accepted separately by the receiving pub.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="transfer-date">Transfer date</Label>
@@ -180,7 +192,7 @@ export default function SiteTransferDialog({ sites, products, defaultFromSiteId,
         </fieldset>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button onClick={() => void saveTransfer()} disabled={!canSubmit || busy || (!internalMove && saveStatus !== "saved")}>{internalMove ? "Record handover" : "Dispatch for acceptance"}</Button>
+          <Button onClick={() => void saveTransfer()} disabled={!canSubmit || busy || saveStatus !== "saved"}>{busy ? "Saving…" : internalMove ? "Record handover" : "Dispatch for acceptance"}</Button>
         </DialogFooter>
         </>}
       </DialogContent>

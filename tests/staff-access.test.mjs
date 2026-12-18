@@ -941,11 +941,12 @@ test('transfer dialog defaults a case of beer to individual cans and passes one-
   const states = []; let index = 0, submitted;
   const product = { id: 'beer', name: 'Beer', category: 'Bottled Beer', pack: '24 x 330ml', unit: 'case', bottlesPerCase: 24, stock: { pub: 1 } };
   const Dialog = component('SiteTransferDialog', {
-    react: { useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = value; }]; }, useEffect: () => {} },
+    react: { useState: initial => { const i = index++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; }, useEffect: () => {} },
     '@/lib/cellar-data': f.load('@/lib/cellar-data'),
     '@/lib/cellar-transfer-units': f.load('@/lib/cellar-transfer-units'),
     '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
-    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ addStockTransfer: input => { submitted = input; return { ...input, unit: 'case of 24', itemsPerCase: 24 }; } }) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ groupId: 'group', saveStatus: 'saved', refreshWorkspace: async () => {} }) },
+    '@/app/cellar-transfer-actions': { dispatchCellarTransferBatch: async input => { submitted = input.items[0]; return [{ ...input, ...submitted, id: submitted.requestId, unit: 'case of 24', itemsPerCase: 24 }]; } },
     sonner: { toast: { success: () => {}, error: () => {} } },
   });
   const render = () => { index = 0; return Dialog({ sites: [{ id: 'pub', name: 'Pub' }], products: [product], defaultFromSiteId: 'pub', onClose: () => {} }); };
@@ -957,7 +958,7 @@ test('transfer dialog defaults a case of beer to individual cans and passes one-
   assert.equal(input.props.step, '1'); assert.equal(input.props.max, undefined, 'record-only quantity is not capped by stock');
   input.props.onChange({ target: { value: '1' } }); tree = render();
   const button = nodes(tree).find(n => n.props?.children === 'Record handover');
-  assert.equal(button.props.disabled, false); button.props.onClick();
+  assert.equal(button.props.disabled, false); button.props.onClick(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(submitted.quantity, 1 / 24); assert.equal(submitted.itemQuantity, 1);
   tree = render(); assert.match(JSON.stringify(tree), /individual cans\/bottles/);
 }));
@@ -2423,7 +2424,7 @@ test('sender-only transfer dialog loads a names-only destination directory, disp
     '@/lib/cellar-transfer-units': f.load('@/lib/cellar-transfer-units'),
     '@/lib/cellar-utils': { formatQuantity: String },
     '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
-    '@/app/cellar-transfer-actions': { listTransferDestinations: async () => [source, destination], dispatchCellarTransfer: async (input, groupId) => { dispatched = { input, groupId }; return { ...input, id: input.requestId, status: 'Pending', unit: 'case of 24' }; } },
+    '@/app/cellar-transfer-actions': { listTransferDestinations: async () => [source, destination], dispatchCellarTransferBatch: async (input, groupId) => { dispatched = { input, groupId }; return input.items.map(item => ({ ...input, ...item, id: item.requestId, status: 'Pending', unit: 'case of 24' })); } },
     '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ groupId: 'group', saveStatus: 'saved', addStockTransfer: () => { local = true; }, refreshWorkspace: async () => { refreshed = true; } }) },
     sonner: { toast: { success() {}, error() {} } },
   });
@@ -2437,7 +2438,7 @@ test('sender-only transfer dialog loads a names-only destination directory, disp
   assert.doesNotMatch(JSON.stringify(tree), /Receiving balance after transfer/);
   const submit = nodes(tree).find(n => n.props?.children === 'Dispatch for acceptance'); assert.equal(submit.props.disabled, false); submit.props.onClick();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(dispatched.groupId, 'group'); assert.equal(dispatched.input.toSiteId, 'privatePub'); assert.equal(dispatched.input.quantity, 1 / 24);
+  assert.equal(dispatched.groupId, 'group'); assert.equal(dispatched.input.toSiteId, 'privatePub'); assert.equal(dispatched.input.items[0].quantity, 1 / 24);
   assert.equal(local, false); assert.equal(refreshed, true); assert.match(JSON.stringify(render()), /Awaiting acceptance/);
   assert.equal(product.stock.privatePub, undefined); cleanup();
 }));
@@ -3424,4 +3425,109 @@ test('large count history does not bypass staff permissions, pub scope or the in
   assert.deepEqual(stored.data.counts[0].audit, original.data.counts[0].audit);
   assert.deepEqual(stored.data.products, original.data.products);
   assert.equal(stored.operations.wastage[0].recordedBy, 'staff');
+}));
+
+test('multi-item transfer batches commit together, retry safely and retain per-item receipt with no stock changes', () => withFixture(async f => {
+  const actions = await transferFixture(f);
+  const [row] = await f.db.select().from(f.schema.cellarWorkspace);
+  row.payload.data.products.push({ ...row.payload.data.products[0], id: 'cider', name: 'Cider' });
+  await f.db.update(f.schema.cellarWorkspace).set({ payload: row.payload });
+  const input = { ...transferInput(), items: [transferInput(), { ...transferInput('22222222-2222-4222-8222-222222222222'), productId: 'cider', quantity: 3, itemQuantity: 72 }] };
+  f.as('staff');
+  const sent = await actions.dispatchCellarTransferBatch(input, 'group');
+  assert.equal(sent.length, 2); assert.ok(sent.every(t => t.status === 'Pending' && t.recordOnly && t.transferredBy === 'staff'));
+  assert.deepEqual(await actions.dispatchCellarTransferBatch(input, 'group'), sent);
+  let [stored] = await f.db.select().from(f.schema.cellarWorkspace);
+  assert.equal(stored.payload.data.transfers.length, 2);
+  assert.deepEqual(stored.payload.data.products.map(p => p.stock), row.payload.data.products.map(p => p.stock));
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, notes: 'Changed after dispatch' }, 'group'), /reference/);
+  f.as('wrongEmail');
+  await actions.receiveCellarTransfer('group', sent[0].id, 'Accepted');
+  await actions.receiveCellarTransfer('group', sent[1].id, 'Rejected');
+  [stored] = await f.db.select().from(f.schema.cellarWorkspace);
+  assert.deepEqual(stored.payload.data.products.map(p => p.stock), row.payload.data.products.map(p => p.stock));
+  assert.deepEqual(stored.payload.data.transfers.map(t => t.status).sort(), ['Accepted', 'Rejected']);
+}));
+
+test('invalid batch lines roll back all records and revision; duplicate products, bad conversion and unauthorised sends are refused', () => withFixture(async f => {
+  const actions = await transferFixture(f); f.as('staff');
+  const input = { ...transferInput(), items: [transferInput(), { ...transferInput('22222222-2222-4222-8222-222222222222'), productId: 'missing' }] };
+  const [before] = await f.db.select().from(f.schema.cellarWorkspace);
+  await assert.rejects(actions.dispatchCellarTransferBatch(input, 'group'), /active stock product/);
+  const [after] = await f.db.select().from(f.schema.cellarWorkspace);
+  assert.equal(after.revision, before.revision); assert.deepEqual(after.payload, before.payload);
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, items: [transferInput(), { ...input.items[1], productId: 'beer' }] }, 'group'), /different products/);
+  for (const items of [[], Array(51).fill(transferInput()), [{ ...transferInput(), quantity: 0 }], [{ ...transferInput(), itemQuantity: 2 }]]) {
+    await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, items }, 'group'));
+  }
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, fromSiteId: 'privatePub', toSiteId: 'pub', items: [transferInput()] }, 'group'), /assigned pub/);
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, toSiteId: 'foreign', items: [transferInput()] }, 'group'), /two pubs/);
+  f.as('otherAdmin'); await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, items: [transferInput()] }, 'group'), /access/);
+  f.as('admin');
+  before.payload.rolePermissionOverrides = { 'Site Manager': { 'transfer-stock': false } };
+  await f.db.update(f.schema.cellarWorkspace).set({ payload: before.payload });
+  f.as('staff'); await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, items: [transferInput()] }, 'group'), /role/);
+}));
+
+test('batched internal handovers save immediately, remain retry-safe and never change stock', () => withFixture(async f => {
+  const actions = await transferFixture(f); f.as('staff');
+  const input = { ...transferInput(), toSiteId: 'pub', toLocation: 'Hop Pole Kitchen', items: [transferInput()] };
+  const saved = await actions.dispatchCellarTransferBatch(input, 'group');
+  assert.equal(saved[0].status, undefined); assert.equal(saved[0].recordOnly, true);
+  await actions.dispatchCellarTransferBatch(input, 'group');
+  const [row] = await f.db.select().from(f.schema.cellarWorkspace);
+  assert.equal(row.payload.data.transfers.length, 1); assert.deepEqual(row.payload.data.products[0].stock, { pub: 2, privatePub: 3 });
+  await assert.rejects(actions.dispatchCellarTransferBatch({ ...input, toLocation: 'Pub stock' }, 'group'), /different areas/);
+}));
+
+test('multi-item transfer PDF includes all quantities, wraps long products and paginates without dropping notes', () => withFixture(async f => {
+  const { jsPDF } = nativeRequire('jspdf');
+  const originalSave = jsPDF.API.save;
+  let output, pages;
+  jsPDF.API.save = function () { output = this.output(); pages = this.getNumberOfPages(); return this; };
+  try {
+    const items = Array.from({ length: 50 }, (_, i) => ({ product: `Product ${i} ${'long name '.repeat(6)}`, pack: '24 x 330ml', quantity: i + 1, unit: 'individual cans/bottles' }));
+    f.load('@/lib/cellar-transfer-sheet').downloadStockTransferSheet({ ...items[0], items, reference: 'test', date: '2026-11-18', fromSite: 'Sender', fromLocation: 'Pub stock', toSite: 'Receiver', toLocation: 'Pub stock', recordOnly: true, transferredBy: 'Alex', notes: 'Final handover note' });
+    assert.ok(pages > 1); assert.match(output, /Product 0/); assert.match(output, /Product 49/); assert.match(output, /Final handover note/); assert.match(output, /50 individual/);
+  } finally { jsPDF.API.save = originalSave; }
+}));
+
+test('multi-item dialog adds/removes rows, validates every quantity and retries unchanged without false success', () => withFixture(async f => {
+  let hooks = [], index, saveStatus = 'saved', fail = true, calls = [], sheet;
+  const products = [
+    { id: 'beer', name: 'Beer', category: 'Bottled Beer', pack: '24 x 330ml', unit: 'case', bottlesPerCase: 24, stock: { pub: 0 } },
+    { id: 'gin', name: 'Gin', category: 'Spirits', pack: '700ml', unit: 'bottle', stock: { pub: 0 } },
+  ];
+  const View = component('SiteTransferDialog', {
+    react: { useState: initial => { const i = index++; if (!(i in hooks)) hooks[i] = typeof initial === 'function' ? initial() : initial; return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next; }]; }, useEffect: () => {} },
+    '@/lib/cellar-data': f.load('@/lib/cellar-data'),
+    '@/lib/cellar-transfer-units': f.load('@/lib/cellar-transfer-units'),
+    '@/lib/cellar-utils': { formatQuantity: String },
+    '@/lib/cellar-transfer-sheet': { downloadStockTransferSheet: details => { sheet = details; } },
+    '@/components/cellar-book/ProductCategorySelectOptions': { getProductCategorySelectItems: () => ({}) },
+    '@/components/cellar-book/CellarBookProvider': { useCellarBook: () => ({ groupId: 'group', saveStatus, refreshWorkspace: async () => { throw Error('Refresh unavailable'); } }) },
+    '@/app/cellar-transfer-actions': { dispatchCellarTransferBatch: async input => { calls.push(structuredClone(input)); if (fail) throw Error('Try again'); return input.items.map(item => ({ ...input, ...item, id: item.requestId, recordOnly: true, status: 'Pending', unit: 'bottle' })); } },
+  });
+  const render = () => { index = 0; return View({ products, sites: [{ id: 'pub', name: 'Sender' }, { id: 'other', name: 'Receiver' }], defaultFromSiteId: 'pub', onClose() {} }); };
+  let tree = render();
+  const button = text => nodes(tree).find(n => n.props?.onClick && [n.props.children].flat().some(child => typeof child === 'string' && child.trim() === text));
+  const select = id => nodes(tree).find(n => typeof n.props?.onValueChange === 'function' && nodes(n).some(c => c.props?.id === id));
+  const enter = (id, value) => nodes(tree).find(n => n.props?.id === id).props.onChange({ target: { value } });
+  select('transfer-product').props.onValueChange('beer'); tree = render(); enter('transfer-quantity', '2'); tree = render();
+  button('Add another item').props.onClick(); tree = render();
+  assert.equal(button('Dispatch for acceptance').props.disabled, true);
+  select('transfer-product-1').props.onValueChange('gin'); tree = render(); enter('transfer-quantity-1', '3'); tree = render();
+  assert.equal(button('Dispatch for acceptance').props.disabled, false);
+  saveStatus = 'saving'; tree = render(); assert.equal(button('Dispatch for acceptance').props.disabled, true);
+  saveStatus = 'saved'; tree = render();
+  button('Dispatch for acceptance').props.onClick(); await new Promise(resolve => setImmediate(resolve)); tree = render();
+  assert.match(JSON.stringify(tree), /Try again/); assert.doesNotMatch(JSON.stringify(tree), /Awaiting acceptance/);
+  assert.deepEqual(calls[0].items.map(item => item.quantity), [2 / 24, 3]);
+  fail = false; button('Dispatch for acceptance').props.onClick(); await new Promise(resolve => setImmediate(resolve)); tree = render();
+  assert.deepEqual(calls[1], calls[0]); assert.match(JSON.stringify(tree), /Awaiting acceptance/); assert.match(JSON.stringify(tree), /was saved, but the workspace/);
+  button('Download transfer sheet').props.onClick(); assert.equal(sheet.items.length, 2); assert.equal(sheet.items[0].quantity, 2); assert.equal(sheet.items[1].quantity, 3);
+  // A fresh unsaved form can remove a row without losing the remaining quantity.
+  hooks = []; tree = render(); button('Add another item').props.onClick(); tree = render();
+  nodes(tree).find(n => n.props?.['aria-label'] === 'Remove item 2').props.onClick(); tree = render();
+  assert.equal(nodes(tree).filter(n => n.props?.['aria-label']?.startsWith('Remove item')).length, 1);
 }));
