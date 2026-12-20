@@ -44,3 +44,9 @@ red for contrast. Body copy is never red-on-black. Success/warning/info keep
 separate accessible semantic colours and text labels. Existing organisations keep
 the amber palette. Theme boundary covers portalled menus/dialogs/mobile sheets and
 is cleaned up when leaving the workspace; no data, role or membership changes.
+
+## Saved-site icon
+Phone home-screen shortcuts and browser bookmarks use a black barrel on a solid
+yellow (#F5C842) square. Keep the barrel inside the central mask-safe area; the
+phone supplies its own rounded corners. This shared site icon is independent of
+the signed-in organisation palette.

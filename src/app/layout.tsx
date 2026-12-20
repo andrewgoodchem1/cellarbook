@@ -9,6 +9,7 @@ import "./globals.css";
 // hangs at compile and the preview renders blank. Use the zero-network stack in
 // globals.css, or self-host a .woff2 via next/font/local.
 export const metadata: Metadata = {
+  applicationName: "CellarBook",
   title: "CellarBook | Pub stock, all in one place",
   description: "Keep deliveries, supplier credits and pub stock counts together across every site.",
 };
