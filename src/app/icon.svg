@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <title>CellarBook barrel</title>
+  <path fill="#F5C842" d="M0 0h512v512H0z"/>
+  <g stroke="#000" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M176 120c-27 36-40 82-40 136s13 100 40 136h160c27-36 40-82 40-136s-13-100-40-136Z"/>
+    <path d="M151 184h210M151 328h210M208 124c-19 81-19 183 0 264M304 124c19 81 19 183 0 264M256 124v264"/>
+    <circle cx="256" cy="256" r="15" fill="#F5C842"/>
+  </g>
+</svg>
